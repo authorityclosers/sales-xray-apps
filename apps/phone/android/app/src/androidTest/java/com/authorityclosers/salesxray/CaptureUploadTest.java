@@ -26,8 +26,14 @@ public class CaptureUploadTest {
 
     public static class SeededWorker extends CaptureUploadWorker {
         public SeededWorker(Context c, WorkerParameters p) { super(c, p); }
+        @Override void queueAnalysis(Context c, String id) { /* Analysis is driven explicitly below. */ }
         @Override CaptureApi api(Context c) { return fake; }
         @Override InputStream source(Context c, JSONObject job) throws Exception { return new FileInputStream(recording); }
+    }
+    public static class SeededAnalysisWorker extends SeededWorker {
+        public SeededAnalysisWorker(Context c, WorkerParameters p) { super(c, p); }
+        @Override boolean analysisOnly() { return true; }
+        @Override InputStream source(Context c, JSONObject job) { throw new AssertionError("analysis must not open audio"); }
     }
     static class FakeApi extends CaptureApi {
         int uploads, plans, attaches; boolean consent = true, report, uploaded, loseReply, otherWorkspace, held;
@@ -56,7 +62,7 @@ public class CaptureUploadTest {
                 return new JSONObject().put("lead_id", ID).put("event_id", ID);
             }
             if (path.endsWith("/recordings")) { attaches++; lastAttach = body; return new JSONObject(); }
-            if (path.endsWith("/plan/quote")) return new JSONObject().put("id", ID).put("plan_fingerprint", HASH).put("privacy_revision", "sales-xray-processing-plan-v1");
+            if (path.endsWith("/plan/quote")) return new JSONObject().put("accepted", plans > 0).put("id", ID).put("plan_fingerprint", HASH).put("privacy_revision", "sales-xray-processing-plan-v1");
             if (path.endsWith("/plan")) { assertTrue(standing); plans++; return new JSONObject(); }
             if (!uploaded) throw new Failure(404);
             return new JSONObject().put("source_sha256", sha).put("local_state", "completed").put("has_report", report).put("state", held ? "held" : "processing");
@@ -91,22 +97,39 @@ public class CaptureUploadTest {
         return TestWorkerBuilder.from(c, SeededWorker.class, Executors.newSingleThreadExecutor())
             .setInputData(new Data.Builder().putString("id", ID).build()).build();
     }
+    SeededAnalysisWorker analysisWorker() {
+        return TestWorkerBuilder.from(c, SeededAnalysisWorker.class, Executors.newSingleThreadExecutor())
+            .setInputData(new Data.Builder().putString("id", ID).build()).build();
+    }
     @After public void cleanup() { AutoCapture.prefs(c).edit().clear().commit(); recording.delete(); }
     @Test public void uploadReconcilesAfterRestartAndAcceptsOneStandingPlan() throws Exception {
         worker().doWork(); assertEquals(1, fake.uploads); assertEquals(0, fake.plans);
-        worker().doWork(); assertEquals(1, fake.uploads); assertEquals(1, fake.plans);
+        analysisWorker().doWork(); assertEquals(1, fake.uploads); assertEquals(1, fake.plans);
         fake.report = true;
-        worker().doWork(); assertEquals(1, fake.uploads); assertEquals(1, fake.plans);
+        analysisWorker().doWork(); assertEquals(1, fake.uploads); assertEquals(1, fake.plans);
         assertEquals("report_ready", AutoCapture.job(c, ID).getString("state"));
     }
     // Mac, 26 Nov 2026 02:16 (Redmi, 1.0.158): the run that follows the analysis said "uploading" again and looked like
     // a second upload. It sends no bytes and the call stays "analysing" (Settings showed "Uploading" meanwhile).
     @Test public void followingTheAnalysisNeitherUploadsAgainNorSaysUploading() throws Exception {
-        worker().doWork(); worker().doWork();
+        worker().doWork(); analysisWorker().doWork();
         assertEquals("analysing", AutoCapture.job(c, ID).getString("state"));
         worker().doWork();
         assertEquals(1, fake.uploads);
         assertEquals("analysing", AutoCapture.job(c, ID).getString("state"));
+    }
+    @Test public void successfulUploadFinishesAndAnalysisCannotReplayIt() throws Exception {
+        assertEquals(ListenableWorker.Result.success(), worker().doWork());
+        assertEquals(1, fake.uploads); assertEquals(1, fake.attaches);
+        for (int i = 0; i < 3; i++) {
+            assertEquals(ListenableWorker.Result.success(), worker().doWork());
+            analysisWorker().doWork();
+        }
+        assertEquals(1, fake.uploads); assertEquals(1, fake.attaches);
+        assertEquals(1, fake.plans);
+        fake.report = true;
+        assertEquals(ListenableWorker.Result.success(), analysisWorker().doWork());
+        assertEquals("report_ready", AutoCapture.job(c, ID).getString("state"));
     }
     @Test public void noConsentMeansNoUploadOrPlan() throws Exception {
         fake.consent = false; worker().doWork(); assertEquals(0, fake.uploads); assertEquals(0, fake.plans);
@@ -116,7 +139,7 @@ public class CaptureUploadTest {
     @Test public void lostUploadResponseReconcilesWithoutASecondPut() throws Exception {
         fake.loseReply = true;
         worker().doWork(); assertEquals(1, fake.uploads); assertEquals(0, fake.plans);
-        worker().doWork(); assertEquals(1, fake.uploads); assertEquals(1, fake.plans);
+        analysisWorker().doWork(); assertEquals(1, fake.uploads); assertEquals(1, fake.plans);
     }
     @Test public void anotherWorkspaceMeansNoAudioLeavesThePhone() throws Exception {
         fake.otherWorkspace = true; worker().doWork();
@@ -128,7 +151,7 @@ public class CaptureUploadTest {
         android.app.NotificationManager manager = c.getSystemService(android.app.NotificationManager.class);
         manager.cancelAll();
         worker().doWork(); assertEquals(1, fake.uploads);
-        fake.held = true; worker().doWork();
+        fake.held = true; analysisWorker().doWork();
         assertEquals("received", AutoCapture.job(c, ID).getString("state"));
         assertFalse(AutoCapture.job(c, ID).has("hold"));
         worker().doWork(); assertEquals(1, fake.uploads); assertEquals(0, fake.plans);

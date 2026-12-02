@@ -578,6 +578,14 @@ final class AutoCapture {
         else if (android.os.Build.VERSION.SDK_INT >= 31) upload.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST);
         WorkManager.getInstance(c).enqueueUniqueWork("sx-capture:" + id, ExistingWorkPolicy.KEEP, upload.build());
     }
+    static void enqueueAnalysis(Context c, String id) {
+        OneTimeWorkRequest analysis = new OneTimeWorkRequest.Builder(CaptureAnalysisWorker.class)
+            .addTag("sx-auto-capture")
+            .setInputData(new Data.Builder().putString("id", id).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build();
+        WorkManager.getInstance(c).enqueueUniqueWork("sx-capture-analysis:" + id, ExistingWorkPolicy.KEEP, analysis);
+    }
     /**
      * Every call on its way (waiting, uploading, analysing) has its upload job again: run at the start of every look,
      * when the app opens and on Try again, before anything that can stop a look early (consent, workspace, an error).
@@ -587,7 +595,8 @@ final class AutoCapture {
         int queued = 0;
         for (JSONObject job : jobs(c)) {
             if (!Arrays.asList("waiting", "uploading", "analysing").contains(job.optString("state"))) continue;
-            enqueue(c, job.optString("id"), Math.max(0, job.optLong("due") - now));
+            if (job.optBoolean("attached") || "analysing".equals(job.optString("state"))) enqueueAnalysis(c, job.optString("id"));
+            else enqueue(c, job.optString("id"), Math.max(0, job.optLong("due") - now));
             queued++;
         }
         if (queued > 0) log("flush", queued + " on their way");

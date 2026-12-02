@@ -114,6 +114,8 @@ public class CaptureUploadWorker extends Worker {
         };
     }
     CaptureApi api(Context c) throws Exception { return new CaptureApi(c); }
+    void queueAnalysis(Context c, String id) { AutoCapture.enqueueAnalysis(c, id); }
+    boolean analysisOnly() { return false; }
     @NonNull public Result doWork() {
         Context c = getApplicationContext(); String id = getInputData().getString("id");
         JSONObject job = null;
@@ -124,6 +126,10 @@ public class CaptureUploadWorker extends Worker {
             if (id == null || !job.has("id")) return Result.success();
             AutoCapture.log(id, "run " + job.optString("state") + " attempt " + getRunAttemptCount() + " due " + (job.optLong("due") - System.currentTimeMillis()) + "ms");
             if (Arrays.asList("cancelled", "held", "report_ready", "received").contains(job.optString("state"))) return Result.success();
+            if (!analysisOnly() && (job.optBoolean("attached") || "analysing".equals(job.optString("state")))) {
+                queueAnalysis(c, id);
+                return Result.success();
+            }
             if (System.currentTimeMillis() < job.optLong("due")) {
                 if (!CaptureRules.waitInJob(job.optLong("due"), System.currentTimeMillis())) return Result.retry();
                 // The Undo minute runs out here, in the job that uploads (CaptureRules.waitInJob).
@@ -141,6 +147,12 @@ public class CaptureUploadWorker extends Worker {
             if (!CaptureNet.await(c, this)) { AutoCapture.log(id, "no network"); return Result.retry(); }
             api = api(c);
             JSONObject policy = gate(c, api, job);
+            if (analysisOnly()) {
+                if (!job.optBoolean("attached") && !"analysing".equals(job.optString("state"))) return Result.success();
+                AutoCapture.log(id, "analysis status, no upload or attach");
+                JSONObject progress = api.json("GET", API + AutoCapture.submission(job), null, null, false);
+                return followAnalysis(c, api, job, progress);
+            }
             // No bytes before the Undo state has been read again.
             synchronized (AutoCapture.class) {
                 if ("cancelled".equals(AutoCapture.job(c, id).optString("state"))) return Result.success();
@@ -206,40 +218,13 @@ public class CaptureUploadWorker extends Worker {
             if (!job.optBoolean("onLead")) attach.put("call_event_id", job.getString("eventId"));
             api.json("POST", "/v1/lead-desk/leads/" + job.getString("leadId") + "/recordings", attach, null, false);
             AutoCapture.log(id, "uploaded");
-            if (progress.optBoolean("has_report")) {
-                AutoCapture.save(c, job, "report_ready");
-                AutoCapture.notice(c, id, "Call with " + job.optString("leadName", "lead") + " analysed", "Its report is ready. Tap to open the lead.", false);
-                return Result.success();
-            }
-            // The server has this call's recording (its hash matched above) and its own rules ended it without a
-            // report: a short call (transcript and lead details only), a held plan, a run that failed there. Nothing
-            // here is for the seller to upload by hand (FGS session on the Redmi, 3 Nov 2026: a 42 s call held as
-            // ai_short_call said "A call needs you · upload its recording by hand" after "uploaded for analysis").
-            if (Arrays.asList("failed", "cancelled").contains(progress.optString("local_state")) ||
-                Arrays.asList("held", "cancelled", "completed").contains(progress.optString("state"))) {
-                AutoCapture.save(c, job, "received");
-                AutoCapture.notice(c, id, "Call with " + job.optString("leadName", "lead") + " uploaded", "Tap to open the lead.", false);
-                return Result.success();
-            }
-            if (progress.optBoolean("automatic_progression")) {
-                boolean first = !"analysing".equals(job.optString("state"));
-                AutoCapture.save(c, job, "analysing");
-                if (first) AutoCapture.notice(c, id, "Call with " + job.optString("leadName", "lead") + " uploaded for analysis", "Open the lead to see its report when ready.", false);
-                return Result.retry();
-            }
-            if (!"completed".equals(progress.optString("local_state"))) return Result.retry();
-            gate(c, api, job);
-            JSONObject plan = api.json("POST", API + sid + "/plan/quote", new JSONObject().put("report_language", "en"), "capture-quote:" + sid, false);
-            if (!plan.optBoolean("accepted")) {
-                gate(c, api, job);
-                api.json("POST", API + sid + "/plan", new JSONObject().put("plan_id", plan.getString("id"))
-                    .put("plan_fingerprint", plan.getString("plan_fingerprint"))
-                    .put("privacy_revision", plan.getString("privacy_revision")).put("accepted", true),
-                    "accept-plan:" + plan.getString("id"), true);
-            }
+            // A successful source upload + attach ends the upload work. Analysis has its own
+            // read/plan job, so a processing response never replays this attach or uploads bytes.
+            job.put("attached", true);
             AutoCapture.save(c, job, "analysing");
             AutoCapture.notice(c, id, "Call with " + job.optString("leadName", "lead") + " uploaded for analysis", "Open the lead to see its report when ready.", false);
-            return Result.retry();
+            queueAnalysis(c, id);
+            return Result.success();
         } catch (CaptureApi.Hold hold) {
             AutoCapture.log(id, "held " + hold.reason);
             AutoCapture.hold(c, job, hold.reason);
@@ -260,6 +245,45 @@ public class CaptureUploadWorker extends Worker {
             return Result.retry();
         }
         finally { CaptureNet.end(); }
+    }
+    /** Analysis may retry; this path cannot read a recording or POST an attach. */
+    Result followAnalysis(Context c, CaptureApi api, JSONObject job, JSONObject progress) throws Exception {
+        String id = job.getString("id"), sid = AutoCapture.submission(job);
+        if (!job.getString("sha").equals(progress.optString("source_sha256"))) throw new CaptureApi.Hold(CaptureRules.REVIEW);
+        if (progress.optBoolean("has_report")) {
+            AutoCapture.save(c, job, "report_ready");
+            AutoCapture.notice(c, id, "Call with " + job.optString("leadName", "lead") + " analysed", "Its report is ready. Tap to open the lead.", false);
+            return Result.success();
+        }
+        // The server has this call's recording (its hash matched above) and its own rules ended it without a
+        // report: a short call (transcript and lead details only), a held plan, a run that failed there. Nothing
+        // here is for the seller to upload by hand (FGS session on the Redmi, 3 Nov 2026: a 42 s call held as
+        // ai_short_call said "A call needs you · upload its recording by hand" after "uploaded for analysis").
+        if (Arrays.asList("failed", "cancelled").contains(progress.optString("local_state")) ||
+            Arrays.asList("held", "cancelled", "completed").contains(progress.optString("state"))) {
+            AutoCapture.save(c, job, "received");
+            AutoCapture.notice(c, id, "Call with " + job.optString("leadName", "lead") + " uploaded", "Tap to open the lead.", false);
+            return Result.success();
+        }
+        if (progress.optBoolean("automatic_progression")) {
+            boolean first = !"analysing".equals(job.optString("state"));
+            AutoCapture.save(c, job, "analysing");
+            if (first) AutoCapture.notice(c, id, "Call with " + job.optString("leadName", "lead") + " uploaded for analysis", "Open the lead to see its report when ready.", false);
+            return Result.retry();
+        }
+        if (!"completed".equals(progress.optString("local_state"))) return Result.retry();
+        gate(c, api, job);
+        JSONObject plan = api.json("POST", API + sid + "/plan/quote", new JSONObject().put("report_language", "en"), "capture-quote:" + sid, false);
+        if (!plan.optBoolean("accepted")) {
+            gate(c, api, job);
+            api.json("POST", API + sid + "/plan", new JSONObject().put("plan_id", plan.getString("id"))
+                .put("plan_fingerprint", plan.getString("plan_fingerprint"))
+                .put("privacy_revision", plan.getString("privacy_revision")).put("accepted", true),
+                "accept-plan:" + plan.getString("id"), true);
+        }
+        AutoCapture.save(c, job, "analysing");
+        AutoCapture.notice(c, id, "Call with " + job.optString("leadName", "lead") + " uploaded for analysis", "Open the lead to see its report when ready.", false);
+        return Result.retry();
     }
     /** Waits until {@code due}; false once the seller tapped Undo or the system stopped this job. */
     boolean untilDue(Context c, String id, long due) throws JSONException {
