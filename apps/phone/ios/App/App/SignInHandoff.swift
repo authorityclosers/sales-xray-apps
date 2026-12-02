@@ -7,10 +7,21 @@ import WebKit
 final class MainViewController: CAPBridgeViewController {
 
     private var quieter: QuietCancelledLoads?
+    private var pendingAppLink: URL?
+
+    func openAppLink(_ url: URL) {
+        guard SignInRules.isAppLink(url) else { return }
+        pendingAppLink = url
+        if let web = webView {
+            pendingAppLink = nil
+            web.load(URLRequest(url: url))
+        }
+    }
 
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(SignInHandoffPlugin())
+        if let url = pendingAppLink { openAppLink(url) }
         if let web = webView, let capacitor = web.navigationDelegate {
             let wrapper = QuietCancelledLoads(capacitor)
             quieter = wrapper

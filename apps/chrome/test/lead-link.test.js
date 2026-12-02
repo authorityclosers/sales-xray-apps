@@ -31,7 +31,7 @@ test("puts the lead after # so it never reaches a server", () => {
     note: "Added from linkedin.com",
   });
   const url = new URL(link);
-  assert.equal(url.origin, "https://salesxray.authorityclosers.com");
+  assert.equal(url.origin, "https://app.salesxray.in");
   assert.equal(url.pathname, "/leads");
   assert.equal(url.search, "");
   const params = new URLSearchParams(url.hash.slice(1));
@@ -49,10 +49,10 @@ test("bounds every field and picks the site", () => {
   assert.ok(
     leadLink("dev", { name: "A" }).startsWith("https://salesxray-dev."),
   );
-  assert.ok(leadLink("other", { name: "A" }).startsWith("https://salesxray."));
+  assert.ok(leadLink("other", { name: "A" }).startsWith("https://app.salesxray.in/"));
   assert.equal(
     deskLink("live"),
-    "https://salesxray.authorityclosers.com/leads",
+    "https://app.salesxray.in/leads",
   );
 });
 

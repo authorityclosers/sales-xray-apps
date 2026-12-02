@@ -94,7 +94,7 @@ jobs:
           path: platform
           persist-credentials: false
       - name: The web app inside the app (its static export, served from the phone; S9)
-        run: bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web salesxray.authorityclosers.com
+        run: bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
       - name: Upload key
         env:
           STORE_BASE64: ${{ secrets.SX_PLAY_UPLOAD_STORE_BASE64 || secrets.SX_ANDROID_SIGNING_STORE_BASE64 }}

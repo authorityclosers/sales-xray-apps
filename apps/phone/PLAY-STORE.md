@@ -28,7 +28,7 @@ All secrets go into the GitHub environment `play-release` from the owner's lapto
 
 | Form | Answer |
 | --- | --- |
-| Privacy policy | https://salesxray.authorityclosers.com/privacy |
+| Privacy policy | https://app.salesxray.in/privacy |
 | Ads | No ads |
 | App access | Sign-in required; reviewer account (item 8) |
 | Content rating | Business / productivity questionnaire: no violence, no user-to-user public content |
@@ -55,7 +55,7 @@ If Google refuses the Call log declaration, the Play build drops `READ_CALL_LOG`
 - **App name:** Sales Xray
 - **Short description (80):** Call leads, log every call and get an AI Report and coaching for each sales call.
 - **Full description:** Sales Xray is the calling desk for sales teams. Leads arrive from your forms, Meta and Google Ads; call them in one tap; say how each call went; and Sales Xray logs the call on the lead. Choose a call's recording and get its Report: what the prospect needs, how the call went, and coaching on what to say next time. Managers see the team's calls and follow-ups in one place.
-- **Category:** Business. **Contact:** support email and website https://salesxray.authorityclosers.com
+- **Category:** Business. **Contact:** support email and website https://salesxray.in
 - **Graphics:** icon 512×512 (from the app icon), feature graphic 1024×500, and 4–8 phone screenshots (we capture them from the emulator matrix once the onboarding build is live).
 
 ## Live web updates and Google Play's Device and Network Abuse policy

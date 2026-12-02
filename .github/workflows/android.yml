@@ -139,7 +139,7 @@ jobs:
           path: platform
           persist-credentials: false
       - name: The web app inside the app (its static export, served from the phone; S9)
-        run: bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web salesxray.authorityclosers.com
+        run: bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
       - name: Sync the web shell into Android (live site)
         run: npx cap sync android
       - name: Unit tests
@@ -295,7 +295,7 @@ jobs:
           path: platform
           persist-credentials: false
       - name: The web app inside the app (its static export, served from the phone; S9)
-        run: bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web salesxray.authorityclosers.com
+        run: bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
       - name: Sync the web shell into Android (live site)
         run: npx cap sync android
       - name: Build Sales Xray
@@ -363,7 +363,7 @@ jobs:
           cp "sales-xray-android-$VERSION.apk" sales-xray-android.apk
           sha256sum sales-xray-android.apk > SHA256SUMS.txt
           title="Sales Xray for Android $VERSION"
-          notes="Built from $GITHUB_SHA and signed with Authority Closers' key. Install help: https://salesxray.authorityclosers.com/apps"
+          notes="Built from $GITHUB_SHA and signed with Authority Closers' key. Install help: https://app.salesxray.in/apps"
           # A normal release marked latest (owner, 18 Oct): /releases/latest/download/sales-xray-android.apk
           # and the /apps page read it, so a publish must never turn it back into a pre-release.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then

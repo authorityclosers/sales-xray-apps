@@ -90,7 +90,7 @@ jobs:
       - name: The web app inside the app (its static export; the app's own copy)
         working-directory: apps/phone
         run: |
-          bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web salesxray.authorityclosers.com
+          bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
           # The same export, kept for the bundles (build-web-shell.sh copies it).
           cp -R "$GITHUB_WORKSPACE/platform/apps/sales-xray-web/out" "$RUNNER_TEMP/export"
       - name: The test build reads live web updates from this runner
@@ -100,7 +100,7 @@ jobs:
         run: |
           public=$(python3 "$GITHUB_WORKSPACE/platform/infra/application/scripts/sx-web-bundle" public-key)
           mkdir -p android/app/src/debug/assets
-          printf '{"sites":{"salesxray.authorityclosers.com":{"manifest":"http://10.0.2.2:8787/v1/app-web/manifest.json","keys":["%s"]}}}\n' "$public" > android/app/src/debug/assets/live-web.json
+          printf '{"sites":{"app.salesxray.in":{"manifest":"http://10.0.2.2:8787/v1/app-web/manifest.json","keys":["%s"]}}}\n' "$public" > android/app/src/debug/assets/live-web.json
           npx cap sync android
       - name: Build Sales X-Ray (debug)
         working-directory: apps/phone/android

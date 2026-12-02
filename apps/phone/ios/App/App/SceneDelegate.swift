@@ -10,6 +10,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window = UIWindow(windowScene: windowScene)
         window?.rootViewController = MainViewController()
         window?.makeKeyAndVisible()
+        if let activity = connectionOptions.userActivities.first {
+            openAppLink(activity)
+        }
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
@@ -19,6 +22,18 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-        SceneDelegateProxy.shared.scene(scene, continue: userActivity)
+        if !openAppLink(userActivity) {
+            SceneDelegateProxy.shared.scene(scene, continue: userActivity)
+        }
+    }
+
+    @discardableResult
+    private func openAppLink(_ activity: NSUserActivity) -> Bool {
+        guard activity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = activity.webpageURL,
+              SignInRules.isAppLink(url),
+              let controller = window?.rootViewController as? MainViewController else { return false }
+        controller.openAppLink(url)
+        return true
     }
 }

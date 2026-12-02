@@ -436,6 +436,10 @@ public class MainActivity extends BridgeActivity {
         if (intent == null) return;
         String path = intent.getStringExtra(LeadAlerts.EXTRA_OPEN);
         intent.removeExtra(LeadAlerts.EXTRA_OPEN);
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
+            String linked = AppLinkRules.path(intent.getData().toString(), LeadAlerts.serverUrl(this));
+            if (linked != null) pendingOpen = linked;
+        }
         if (path != null && (opensInApp(path) || ReviewAlertRules.isPath(path))) pendingOpen = path;
     }
 
