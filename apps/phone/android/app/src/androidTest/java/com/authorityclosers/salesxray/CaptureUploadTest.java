@@ -138,7 +138,10 @@ public class CaptureUploadTest {
     }
     @Test public void lostUploadResponseReconcilesWithoutASecondPut() throws Exception {
         fake.loseReply = true;
-        worker().doWork(); assertEquals(1, fake.uploads); assertEquals(0, fake.plans);
+        assertEquals(ListenableWorker.Result.retry(), worker().doWork());
+        assertEquals(1, fake.uploads); assertEquals(0, fake.attaches);
+        assertEquals(ListenableWorker.Result.success(), worker().doWork());
+        assertEquals(1, fake.attaches);
         analysisWorker().doWork(); assertEquals(1, fake.uploads); assertEquals(1, fake.plans);
     }
     @Test public void anotherWorkspaceMeansNoAudioLeavesThePhone() throws Exception {
@@ -405,6 +408,7 @@ public class CaptureUploadTest {
     /** The real source check, with the own API mocked: a shared recording (ShareIn) is read only from the app's copy. */
     public static class SharedWorker extends CaptureUploadWorker {
         public SharedWorker(Context c, WorkerParameters p) { super(c, p); }
+        @Override void queueAnalysis(Context c, String id) { /* Explicit analysis tests above. */ }
         @Override CaptureApi api(Context c) { return fake; }
     }
     JSONObject sharedJob(File file) throws Exception {
@@ -426,7 +430,7 @@ public class CaptureUploadTest {
             // A "shared" job pointing anywhere else is never read.
             fake.uploaded = false; fake.uploads = 0;
             JSONObject elsewhere = sharedJob(recording).put("state", "waiting");
-            elsewhere.remove("sha");
+            elsewhere.remove("sha"); elsewhere.remove("attached");
             AutoCapture.prefs(c).edit().putString("job:" + ID, elsewhere.toString()).commit();
             TestWorkerBuilder.from(c, SharedWorker.class, Executors.newSingleThreadExecutor())
                 .setInputData(new Data.Builder().putString("id", ID).build()).build().doWork();
