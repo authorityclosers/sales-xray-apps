@@ -9,7 +9,7 @@ struct ShareCandidate: Equatable {
 }
 
 enum ShareRules {
-    static let maxBytes: Int64 = 100 * 1024 * 1024
+    static let maxBytes: Int64 = 100_000_000
     static let origin: String = {
         let configured = Bundle.main.object(forInfoDictionaryKey: "SXShareOrigin") as? String ?? "https://salesxray.authorityclosers.com"
         let allowed = ["https://salesxray.authorityclosers.com", "https://app.salesxray.in", "https://salesxray-staging.authorityclosers.com", "https://salesxray-dev.authorityclosers.com"]

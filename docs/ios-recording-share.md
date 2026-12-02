@@ -2,7 +2,7 @@
 
 For a seller: choose the call for an m4a/caf/wav recording, then tap Upload recording. This is a deliberate share from Notes or Files; iOS does not expose Phone recordings for automatic collection.
 
-The App embeds RecordingShare.appex. Its Share activation predicate accepts one audio attachment. Unsupported types, zero-length files and files over 100 MiB are refused by the controller before upload. Provider URLs are copied inside their callback, protected while locked and removed on close. The extension stays open until upload finishes; interruption is recoverable by sharing again.
+The App embeds RecordingShare.appex. Its Share activation predicate accepts one audio attachment. Unsupported types, zero-length files and files over 100 MB are refused by the controller before upload. Provider URLs are copied inside their callback, protected while locked and removed on close. The extension stays open until upload finishes; interruption is recoverable by sharing again.
 
 Recording time comes from audio metadata when available. If missing, no call is preselected until the seller sets the time or chooses a lead. Calls in the seller's recent activity are sorted by distance; only a unique closest call within two hours is preselected. Search uses the seller's own leads. Every call choice carries the exact lead and call event id. A lead chosen by search attaches a new recording without inventing a call event.
 
