@@ -87,7 +87,7 @@ final class ShareAPI: NSObject, URLSessionTaskDelegate {
         let policy = try await json("GET", "/v1/conversation/acquisition/upload-policy") ?? [:]
         guard consent["state"] as? String == "on", consent["can_start"] as? Bool == true,
             let terms = policy["policy_sha256"] as? String, consent["terms_sha256"] as? String == terms else {
-            throw ShareError.message("In Sales X-Ray, agree to Automatic call uploads in Settings, then share again.")
+            throw ShareError.message("In Sales X-Ray, turn on Analyse my calls automatically in Settings → Privacy, then share again.")
         }
         let hash = try ShareRules.hash(file)
         let sid = ShareRules.id(identity + ":ios-share:" + candidate.leadID.uuidString + ":" + (candidate.callID?.uuidString ?? "") + ":" + hash)
