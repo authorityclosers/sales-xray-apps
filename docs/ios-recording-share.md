@@ -1,0 +1,19 @@
+# Share a call recording from iPhone
+
+For a seller: choose the call for an m4a/caf/wav recording, then tap Upload recording. This is a deliberate share from Notes or Files; iOS does not expose Phone recordings for automatic collection.
+
+The App embeds RecordingShare.appex. Its Share activation predicate accepts one audio attachment. Unsupported types, zero-length files and files over 100 MiB are refused by the controller before upload. Provider URLs are copied inside their callback, protected while locked and removed on close. The extension stays open until upload finishes; interruption is recoverable by sharing again.
+
+Recording time comes from audio metadata when available. If missing, no call is preselected until the seller sets the time or chooses a lead. Calls in the seller's recent activity are sorted by distance; only a unique closest call within two hours is preselected. Search uses the seller's own leads. Every call choice carries the exact lead and call event id. A lead chosen by search attaches a new recording without inventing a call event.
+
+The host observes WKHTTPCookieStore, writing applicable secure session cookies into a shared keychain access group. Both targets have the same entitlement. The keychain item is device-only, available while unlocked, scoped to the configured origin, expires after at most 24 hours and refreshes on sign-in/sign-out cookie changes. No credentials go into preferences, files, logs or test artifacts. All requests use an ephemeral URLSession with redirects and automatic cookie persistence disabled. Server authorization still applies on every request; workspace identity is bound after phone-book lookup and sent with the upload.
+
+Upload requires the seller's current standing analysis consent. Source PUT uses ios_share (manual-share attribution), X-Source-Sha256, the current upload policy and a stable UUID derived from identity + lead + call + audio hash. An interrupted request reconciles with GET before another PUT. Attachment replays use the same command id and the server's existing recording hash/call guard. A 2xx source and attach finish the sheet; report readiness belongs to the server. Audio is not sent to a new provider.
+
+Tests: rules-check has supported-type, size, scoped id and nearest-call rules. RecordingShareTests is a hostless iOS XCTest target with a simulator URLProtocol test of the real ShareAPI's upload/attach path, replay reconciliation and consent refusal. iphone.yml runs it on its existing macOS runner, builds App with the embedded extension, and verifies the extension in simulator/device artifacts.
+
+Build: npm ci in apps/phone, npx cap sync ios, then the existing iphone.yml (testflight=false). For staging set SX_SHARE_ORIGIN=https://salesxray-staging.authorityclosers.com for both app and extension and set capacitor.config.json server.url to that same origin before sync. Allowed origins are explicitly enumerated; no arbitrary host is accepted. For a signed phone install both bundle IDs must use the same Apple team and keychain group prefix. Sign App and embedded extension together. Never install an extension alone.
+
+Web hint is a separate platform change and is BLOCKED by that repository's BUSY lane gate. Required copy on the iPhone lead call sheet: "Record the call, then Share → Sales X-Ray." One-time dismissible card; do not claim automatic access. UI screenshot review for the extension awaits the Mac/device build; no score is claimed without screenshots.
+
+Apple references: [shared keychain access](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps), [Keychain Access Groups entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/keychain-access-groups), [share activation rules](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/ExtensionScenarios.html).

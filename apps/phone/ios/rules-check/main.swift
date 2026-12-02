@@ -56,5 +56,18 @@ check(SignInRules.isCancelledLoad(domain: "WebKitErrorDomain", code: 102), "poli
 check(!SignInRules.isCancelledLoad(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), "offline still shows the error page")
 check(!SignInRules.isCancelledLoad(domain: NSURLErrorDomain, code: NSURLErrorTimedOut), "a timeout still shows the error page")
 
+// Recording sharing rules: stable scoped IDs, supported types, nearest real call only.
+check(ShareRules.accepts(URL(fileURLWithPath: "/synthetic.m4a"), bytes: 44), "m4a accepted")
+check(ShareRules.accepts(URL(fileURLWithPath: "/synthetic.caf"), bytes: 44), "caf accepted")
+check(!ShareRules.accepts(URL(fileURLWithPath: "/synthetic.wav"), bytes: 0), "empty audio refused")
+check(!ShareRules.accepts(URL(fileURLWithPath: "/synthetic.mp3"), bytes: 44), "other types refused")
+check(!ShareRules.accepts(URL(fileURLWithPath: "/synthetic.wav"), bytes: ShareRules.maxBytes + 1), "oversize refused")
+check(ShareRules.id("scope:call:hash") == ShareRules.id("scope:call:hash"), "same recording replays same id")
+check(ShareRules.id("scope:call:hash") != ShareRules.id("other:call:hash"), "ids bind workspace and call")
+let recordedAt = Date(timeIntervalSince1970: 10000)
+let candidate = ShareCandidate(leadID: UUID(), name: "Asha Example", callID: UUID(), time: recordedAt)
+check(ShareRules.nearest([candidate], to: recordedAt) == candidate, "closest call selected")
+check(ShareRules.nearest([candidate], to: recordedAt.addingTimeInterval(8000)) == nil, "distant call not guessed")
+
 print(failures == 0 ? "all sign-in rules hold" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

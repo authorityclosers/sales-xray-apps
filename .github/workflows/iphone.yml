@@ -48,7 +48,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Sign-in rules (no simulator needed)
         run: |
-          swiftc -o "$RUNNER_TEMP/rules-check" ios/App/App/SignInRules.swift ios/rules-check/main.swift
+          swiftc -o "$RUNNER_TEMP/rules-check" ios/App/App/SignInRules.swift ios/App/RecordingShare/ShareRules.swift ios/rules-check/main.swift
           "$RUNNER_TEMP/rules-check"
       - name: Sync the web shell into iOS (live site)
         run: npx cap sync ios
@@ -67,6 +67,10 @@ jobs:
           device=$(xcrun simctl list devices available -j | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")).devices; const phone = Object.entries(d).filter(([runtime]) => runtime.includes("iOS")).flatMap(([, list]) => list).find((x) => x.name.startsWith("iPhone")); if (!phone) process.exit(1); console.log(phone.udid);')
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
+          xcodebuild -project ios/App/App.xcodeproj -scheme RecordingShareTests -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/share-tests" \
+            -resultBundlePath dist/recording-share-tests.xcresult CODE_SIGNING_ALLOWED=NO test
+          test -d "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/App.app/PlugIns/RecordingShare.appex"
           xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/App.app"
           xcrun simctl launch "$device" com.authorityclosers.salesxray
           # A fresh simulator's first web page can take a while; look twice and keep the app's log.
@@ -112,7 +116,7 @@ jobs:
       - name: Sync the web shell into iOS (live site)
         run: npx cap sync ios
       - name: Check the plists
-        run: plutil -lint ios/App/App/Info.plist ios/App/App/PrivacyInfo.xcprivacy
+        run: plutil -lint ios/App/App/Info.plist ios/App/App/PrivacyInfo.xcprivacy ios/App/RecordingShare/Info.plist ios/App/App/App.entitlements ios/App/RecordingShare/RecordingShare.entitlements
       - name: Is the Apple account set up here?
         id: apple
         env:
@@ -179,6 +183,7 @@ jobs:
         run: |
           app="$RUNNER_TEMP/SalesXRay.xcarchive/Products/Applications/App.app"
           test -f "$app/PrivacyInfo.xcprivacy"
+          test -d "$app/PlugIns/RecordingShare.appex"
           plutil -p "$app/Info.plist" | grep -E 'CFBundleIdentifier|CFBundleShortVersionString|CFBundleVersion|ITSAppUsesNonExemptEncryption|MinimumOSVersion|UIDeviceFamily' -A1
           lipo -archs "$app/App"
           mkdir -p dist
