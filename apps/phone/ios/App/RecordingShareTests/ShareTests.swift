@@ -1,5 +1,8 @@
 import XCTest
 import Foundation
+#if canImport(ShareCore)
+@testable import ShareCore
+#endif
 
 final class ShareRulesTests: XCTestCase {
     func testAllowedAudioAndLimits() {

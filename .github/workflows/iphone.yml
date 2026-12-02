@@ -50,6 +50,8 @@ jobs:
         run: |
           swiftc -o "$RUNNER_TEMP/rules-check" ios/App/App/SignInRules.swift ios/App/RecordingShare/ShareRules.swift ios/rules-check/main.swift
           "$RUNNER_TEMP/rules-check"
+      - name: Share API and rules tests (independent of Simulator boot)
+        run: swift test --package-path ios
       - name: Sync the web shell into iOS (live site)
         run: npx cap sync ios
       - name: Build for the simulator
@@ -62,14 +64,20 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build
           mkdir -p dist
           ditto -c -k --keepParent "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/App.app" "dist/sales-xray-iphone-simulator-$VERSION.zip"
+      - name: Compile the simulator upload tests before boot
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme RecordingShareTests -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/share-tests" \
+            CODE_SIGNING_ALLOWED=NO build-for-testing
       - name: Open it in a simulator (smoke check)
+        timeout-minutes: 15
         run: |
           device=$(xcrun simctl list devices available -j | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")).devices; const phone = Object.entries(d).filter(([runtime]) => runtime.includes("iOS")).flatMap(([, list]) => list).find((x) => x.name.startsWith("iPhone")); if (!phone) process.exit(1); console.log(phone.udid);')
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           xcodebuild -project ios/App/App.xcodeproj -scheme RecordingShareTests -configuration Debug \
             -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/share-tests" \
-            -resultBundlePath dist/recording-share-tests.xcresult CODE_SIGNING_ALLOWED=NO test
+            -resultBundlePath dist/recording-share-tests.xcresult CODE_SIGNING_ALLOWED=NO test-without-building
           test -d "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/App.app/PlugIns/RecordingShare.appex"
           xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/App.app"
           xcrun simctl launch "$device" com.authorityclosers.salesxray
