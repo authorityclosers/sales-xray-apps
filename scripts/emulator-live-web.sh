@@ -15,7 +15,7 @@ platform=$2
 export_dir=$3
 out=$4
 P=com.authorityclosers.salesxray
-HOST=salesxray.authorityclosers.com
+HOST=app.salesxray.in
 TOOL="$platform/infra/application/scripts/sx-web-bundle"
 SERVE="$out/serve"
 mkdir -p "$out/shots" "$SERVE/v1/app-web"

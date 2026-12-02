@@ -1,6 +1,6 @@
 # Sales Xray for Android and iPhone
 
-The Sales Xray web app (https://salesxray.authorityclosers.com) in a Capacitor 8 shell. On Android it adds calling from the app and **Calls on this phone**, which work only on phones that record calls by themselves (owner order, 5 Oct 2026; AUT-1210). The iPhone app (`ios/`) is the same shell with no phone features yet, built for the iPhone Simulator.
+The Sales Xray web app (https://app.salesxray.in) in a Capacitor 8 shell. On Android it adds calling from the app and **Calls on this phone**, which work only on phones that record calls by themselves (owner order, 5 Oct 2026; AUT-1210). The iPhone app (`ios/`) is the same shell with no phone features yet, built for the iPhone Simulator.
 
 ## What it does
 

@@ -17,9 +17,19 @@ enum SignInRules {
     static let hosts: Set<String> = [
         "salesxray.authorityclosers.com",
         "app.salesxray.in",
+        "app-staging.salesxray.in",
         "salesxray-staging.authorityclosers.com",
         "salesxray-dev.authorityclosers.com",
     ]
+
+    static func isAppLink(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.host == "app.salesxray.in",
+              url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
+              !url.path.contains(".."), !url.path.contains("\\") else { return false }
+        return url.path == "/leads" || url.path.hasPrefix("/leads/") ||
+            url.path == "/analysis" || url.path.hasPrefix("/analysis/") ||
+            url.path == "/dashboard" || url.path == "/dashboard/"
+    }
 
     static let returnScheme = "com.authorityclosers.salesxray"
     static let returnPath = "/auth/return"

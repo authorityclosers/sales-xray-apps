@@ -58,3 +58,8 @@ check(!SignInRules.isCancelledLoad(domain: NSURLErrorDomain, code: NSURLErrorTim
 
 print(failures == 0 ? "all sign-in rules hold" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)
+
+check(SignInRules.isAppLink(URL(string: "https://app.salesxray.in/leads/fictional?tab=notes")!), "canonical app links open their page")
+for value in ["https://app.salesxray.in.evil.example/leads", "https://app-staging.salesxray.in/leads", "https://app.salesxray.in/v1/auth/google/callback", "https://user@app.salesxray.in/leads", "https://app.salesxray.in:443/leads"] {
+    check(!SignInRules.isAppLink(URL(string: value)!), "untrusted or unscoped link is refused")
+}

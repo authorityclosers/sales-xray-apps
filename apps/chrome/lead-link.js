@@ -7,7 +7,7 @@
  */
 
 export const SITES = {
-  live: "https://salesxray.authorityclosers.com",
+  live: "https://app.salesxray.in",
   dev: "https://salesxray-dev.authorityclosers.com",
 };
 

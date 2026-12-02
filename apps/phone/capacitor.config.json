@@ -4,7 +4,7 @@
   "webDir": "www",
   "appendUserAgent": "SalesXrayApp/0.3",
   "server": {
-    "url": "https://salesxray.authorityclosers.com",
+    "url": "https://app.salesxray.in",
     "cleartext": false,
     "errorPath": "offline.html"
   },

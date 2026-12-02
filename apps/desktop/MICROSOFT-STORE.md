@@ -51,10 +51,10 @@ The package declares `en-IN`, so the listing language is English (India).
 | Short title | Sales X-Ray |
 | Short description | Sales CRM with AI coaching on every call. Keep leads, calls and follow-ups in one place, and get a clear Report on what to do next. |
 | Category | Business → CRM |
-| Privacy policy URL | https://salesxray.authorityclosers.com/privacy |
+| Privacy policy URL | https://app.salesxray.in/privacy |
 | Website | https://authorityclosers.com |
-| Support contact | https://salesxray.authorityclosers.com/contact |
-| Additional license terms | https://salesxray.authorityclosers.com/terms |
+| Support contact | https://app.salesxray.in/contact |
+| Additional license terms | https://app.salesxray.in/terms |
 | Copyright | © 2026 Authority Closers. All rights reserved. |
 | Developed by | Authority Closers |
 | Pricing | Free. No in-app purchases. |

@@ -40,6 +40,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="app.salesxray.in" />
+                <data android:pathPrefix="/leads" />
+                <data android:pathPrefix="/analysis" />
+                <data android:pathPrefix="/dashboard" />
+            </intent-filter>
+
             <!-- Google sign-in (GoogleSignIn.java) and Connect (ConnectFlow.java) come back here from the browser. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

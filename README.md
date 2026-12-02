@@ -1,6 +1,6 @@
 # Sales Xray apps
 
-The Sales Xray apps for phones, computers and Chrome, by Authority Closers. Each app opens the Sales Xray web app (https://salesxray.authorityclosers.com), so every web release reaches all of them at once. Each adds only what a browser can't do on that device.
+The Sales Xray apps for phones, computers and Chrome, by Authority Closers. Each app opens the Sales Xray web app (https://app.salesxray.in), so every web release reaches all of them at once. Each adds only what a browser can't do on that device.
 
 This repo holds app code and build workflows only. The web app, the server and everything private live elsewhere. There are no keys, keystores, certificates, passwords or `.env` files here, and the [No secrets](.github/workflows/no-secrets.yml) check fails any push that adds one.
 

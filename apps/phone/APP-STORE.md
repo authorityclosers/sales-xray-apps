@@ -92,8 +92,8 @@ TestFlight internal testing can start without these. App Store review will check
 | Subtitle (30) | Calls, leads and AI coaching |
 | Primary category | Business |
 | Secondary category | Productivity |
-| Privacy Policy URL | https://salesxray.authorityclosers.com/privacy |
-| Support URL | https://salesxray.authorityclosers.com/contact |
+| Privacy Policy URL | https://app.salesxray.in/privacy |
+| Support URL | https://app.salesxray.in/contact |
 | Marketing URL | https://authorityclosers.com |
 | Copyright | 2026 Authority Closers |
 | Price | Free. No in-app purchases. |

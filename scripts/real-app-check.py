@@ -18,7 +18,7 @@ import time
 import zipfile
 
 PACKAGE = 'com.authorityclosers.salesxray.staging'
-HOST = 'salesxray-staging.authorityclosers.com'
+HOST = 'app-staging.salesxray.in'
 REPO = 'authorityclosers/sales-xray-apps'
 
 
