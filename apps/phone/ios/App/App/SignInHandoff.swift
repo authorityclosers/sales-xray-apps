@@ -6,11 +6,15 @@ import WebKit
 /// The app's view controller: Capacitor's, plus the sign-in hand-off and quiet cancels.
 final class MainViewController: CAPBridgeViewController {
 
+    private var recordingSession: RecordingSessionBridge?
     private var quieter: QuietCancelledLoads?
 
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(SignInHandoffPlugin())
+        if let store = webView?.configuration.websiteDataStore.httpCookieStore {
+            recordingSession = RecordingSessionBridge(store)
+        }
         if let web = webView, let capacitor = web.navigationDelegate {
             let wrapper = QuietCancelledLoads(capacitor)
             quieter = wrapper
