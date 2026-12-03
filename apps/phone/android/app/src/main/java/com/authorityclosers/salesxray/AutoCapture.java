@@ -407,9 +407,14 @@ final class AutoCapture {
         return reason.isEmpty() ? CaptureRules.ACCESS : reason;
     }
     /** A call waits on this phone: the seller hears why, and the watch retries it when it can. */
-    static void hold(Context c, JSONObject job, String reason) {
+    static synchronized void hold(Context c, JSONObject job, String reason) {
         if (job == null || !job.has("id")) return;
         try {
+            JSONObject current = job(c, job.getString("id"));
+            // A gate can fail after the rep declined or the Wi-Fi cap replaced this worker.
+            // That stale refusal must never revive a cancelled job for a later automatic retry.
+            if ("cancelled".equals(current.optString("state")) ||
+                current.optInt("generation") != job.optInt("generation")) return;
             job.put("hold", reason).put("heldAt", System.currentTimeMillis());
             save(c, job, "held");
         } catch (JSONException unreadable) { return; }

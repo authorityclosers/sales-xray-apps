@@ -30,14 +30,17 @@ public class CaptureUploadTest {
         @Override InputStream source(Context c, JSONObject job) throws Exception { return new FileInputStream(recording); }
     }
     static class FakeApi extends CaptureApi {
+        final Context context;
+        boolean declineOnBook;
         int uploads, plans, attaches; boolean consent = true, report, uploaded, loseReply, otherWorkspace, held;
         String sha;
         // A refusal before any byte is accepted, as the edge and the API send them (Redmi test, 30 Oct 2026).
         int refuse; String refusal = ""; boolean profileComplete = true; Boolean minutes = true;
         // v1.99.0 refuses any call outside the workspace's work hours at /recording-call (Mac, 26 Nov 2026 02:04).
         boolean outsideHours; int recordingCalls, matches; JSONObject lastAttach;
-        FakeApi(Context c) throws Exception { super(c); }
+        FakeApi(Context c) throws Exception { super(c); context = c; }
         @Override JSONObject book() throws Exception {
+            if (declineOnBook) { declineOnBook = false; assertTrue(AutoCapture.decline(context, ID)); }
             return new JSONObject().put("organisation_workspace", true).put("tenant_id", SCOPE.split(":")[0])
                 .put("person_id", otherWorkspace ? ID : SCOPE.split(":")[1]).put("numbers", new JSONArray().put("+12025550123"));
         }
@@ -169,11 +172,25 @@ public class CaptureUploadTest {
         assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls); assertEquals(0, fake.attaches);
     }
 
+    @Test public void aGateRefusalAfterDeclineCannotReviveTheJobForRetry() throws Exception {
+        fake.declineOnBook = true; fake.otherWorkspace = true;
+        worker().doWork();
+        assertEquals("cancelled", AutoCapture.job(c, ID).optString("state"));
+        fake.otherWorkspace = false;
+        AutoCapture.release(c, fake, SCOPE, System.currentTimeMillis());
+        AutoCapture.flush(c); worker().doWork();
+        assertEquals("cancelled", AutoCapture.job(c, ID).optString("state"));
+        assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls); assertEquals(0, fake.attaches);
+    }
+
     @Test public void staleWorkerCannotUploadAfterWifiCapRearmedItsGeneration() throws Exception {
         JSONObject job = AutoCapture.job(c, ID).put("generation", 1);
         AutoCapture.prefs(c).edit().putString("job:" + ID, job.toString()).commit();
         worker().doWork();
         assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls);
+        assertEquals("waiting", AutoCapture.job(c, ID).optString("state"));
+        fake.otherWorkspace = true;
+        worker().doWork();
         assertEquals("waiting", AutoCapture.job(c, ID).optString("state"));
     }
 
