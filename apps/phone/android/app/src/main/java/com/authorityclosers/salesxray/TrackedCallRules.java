@@ -25,6 +25,13 @@ final class TrackedCallRules {
         }
         return out;
     }
+    static boolean acknowledgedPin(JSONObject answer, String appId) {
+        if (!PendingCallRules.complete(answer, 1)) return false;
+        JSONArray pins = answer.optJSONArray("tracked_ids");
+        for (int i = 0; pins != null && i < pins.length(); i++)
+            if (appId.equals(pins.optString(i))) return true;
+        return false;
+    }
     static boolean acknowledged(JSONObject answer, String logId) {
         if (!PendingCallRules.complete(answer, 1)) return false;
         JSONArray timed = answer.optJSONArray("timed");

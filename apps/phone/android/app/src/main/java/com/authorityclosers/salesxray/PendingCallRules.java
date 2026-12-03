@@ -63,10 +63,15 @@ final class PendingCallRules {
         Set<String> timed = new HashSet<>();
         JSONArray ids = answer.optJSONArray("timed");
         for (int i = 0; ids != null && i < ids.length(); i++) timed.add(ids.getString(i));
+        Set<String> pins = new HashSet<>();
+        JSONArray accepted = answer.optJSONArray("tracked_ids");
+        for (int i = 0; accepted != null && i < accepted.length(); i++) pins.add(accepted.getString(i));
         Set<String> done = new HashSet<>();
         for (int i = 0; i < sent.length(); i++) {
             JSONObject row = sent.getJSONObject(i);
-            if (!row.optBoolean("in_app") || timed.contains(row.getString("log_id"))) done.add(key(row));
+            String pin = row.optString("app_call_id");
+            boolean acknowledged = pin.isEmpty() ? !row.optBoolean("in_app") || timed.contains(row.getString("log_id")) : pins.contains(pin);
+            if (acknowledged) done.add(key(row));
         }
         JSONArray kept = new JSONArray();
         for (int i = 0; i < saved.length(); i++) {

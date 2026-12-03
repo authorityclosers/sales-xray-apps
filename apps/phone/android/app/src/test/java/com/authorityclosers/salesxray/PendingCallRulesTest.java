@@ -97,4 +97,19 @@ public class PendingCallRulesTest {
     @Test(expected = JSONException.class) public void corruptStoredRowStopsRatherThanLosingTheQueue() throws Exception {
         PendingCallRules.merge(new JSONArray().put(new JSONObject().put("log_id", "1")), new JSONArray());
     }
+    @Test public void reusedProviderIdsCannotAcknowledgeAnUnacceptedNativePin() throws Exception {
+        JSONObject first = row("77", "a", true).put("app_call_id", "accepted-pin");
+        JSONObject second = row("77", "b", true).put("app_call_id", "retained-pin");
+        JSONArray saved = new JSONArray().put(first).put(second);
+        JSONObject response = ack(1, 0, 1).put("timed", new JSONArray().put("77"))
+            .put("tracked_ids", new JSONArray().put("accepted-pin"));
+        JSONArray kept = PendingCallRules.acknowledge(saved, saved, response);
+        assertEquals(1, kept.length());
+        assertEquals("retained-pin", kept.getJSONObject(0).getString("app_call_id"));
+        assertTrue(TrackedCallRules.acknowledgedPin(ack(1, 0, 0)
+            .put("tracked_ids", new JSONArray().put("accepted-pin")), "accepted-pin"));
+        assertFalse(TrackedCallRules.acknowledgedPin(ack(1, 0, 0)
+            .put("timed", new JSONArray().put("77")), "accepted-pin"));
+    }
+
 }
