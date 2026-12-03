@@ -301,4 +301,23 @@ public class CaptureRulesTest {
         assertEquals("/settings/privacy#automatic-call-uploads", words[2]);
         assertEquals(CaptureRules.CONSENT, CaptureScanRules.holdReason(CaptureRules.TERMS));
     }
+    @Test public void wifiOnlyFallsBackToMobileAfterTwelveHours() {
+        long queued = 1_800_000_000_000L;
+        assertTrue(CaptureRules.waitingForWifi(true, false, queued, queued));
+        assertTrue(CaptureRules.waitingForWifi(true, false, queued, queued + CaptureRules.WIFI_CAP_MS - 1));
+        assertFalse(CaptureRules.waitingForWifi(true, false, queued, queued + CaptureRules.WIFI_CAP_MS));
+        assertFalse(CaptureRules.waitingForWifi(true, false, queued, queued + CaptureRules.WIFI_CAP_MS + 1));
+        assertFalse(CaptureRules.waitingForWifi(true, true, queued, queued));
+        assertFalse(CaptureRules.waitingForWifi(false, false, queued, queued));
+        assertTrue(CaptureRules.waitingForWifi(true, false, queued, queued - 1));
+        assertTrue(CaptureRules.waitingForWifi(true, false, 0, queued));
+    }
+
+    @Test public void oldJobWifiAgeIsAnchoredAtOriginalUndoStart() throws Exception {
+        JSONObject old = new JSONObject().put("due", 1_800_000_060_000L);
+        assertEquals(1_800_000_000_000L, CaptureRules.queuedAt(old));
+        old.put("queuedAt", 1_800_000_001_000L).put("due", 1_900_000_000_000L);
+        assertEquals(1_800_000_001_000L, CaptureRules.queuedAt(old));
+    }
+
 }

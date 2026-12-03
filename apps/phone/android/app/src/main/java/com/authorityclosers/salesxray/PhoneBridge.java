@@ -439,6 +439,18 @@ final class PhoneBridge {
                     });
                     break;
                 }
+                case "autoCaptureDecline": {
+                    final String asked = id;
+                    final String job = args.optString("id");
+                    io.execute(() -> {
+                        try {
+                            String identity = CaptureRules.identity(new CaptureApi(activity).book());
+                            boolean declined = !identity.isEmpty() && AutoCapture.decline(activity, job, identity);
+                            reply(reply, asked, new JSONObject().put("declined", declined));
+                        } catch (Exception e) { fail(reply, asked, "capture_unavailable"); }
+                    });
+                    break;
+                }
                 case "autoCaptureStatus": {
                     final String asked = id;
                     io.execute(() -> {

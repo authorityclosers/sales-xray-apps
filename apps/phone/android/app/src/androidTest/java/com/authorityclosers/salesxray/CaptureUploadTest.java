@@ -141,6 +141,22 @@ public class CaptureUploadTest {
         worker().doWork(); assertEquals(0, fake.uploads); assertEquals(0, fake.plans);
         assertEquals("cancelled", AutoCapture.job(c, ID).getString("state"));
     }
+    @Test public void afterCallDeclineSurvivesRestartAndNeverSendsAudio() throws Exception {
+        assertFalse(AutoCapture.decline(c, ID, "other:person"));
+        assertTrue(AutoCapture.decline(c, ID, SCOPE));
+        assertEquals("cancelled", AutoCapture.job(c, ID).optString("state"));
+        AutoCapture.flush(c);
+        worker().doWork();
+        assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls); assertEquals(0, fake.attaches);
+        assertFalse(AutoCapture.decline(c, ID, SCOPE));
+    }
+
+    @Test public void afterCallDeclineReportsTooLateOnceUploadStarted() throws Exception {
+        AutoCapture.save(c, AutoCapture.job(c, ID), "uploading");
+        assertFalse(AutoCapture.decline(c, ID, SCOPE));
+        assertEquals("uploading", AutoCapture.job(c, ID).optString("state"));
+    }
+
     void dueIn(long ms) throws Exception {
         AutoCapture.prefs(c).edit().putString("job:" + ID, AutoCapture.job(c, ID).put("due", System.currentTimeMillis() + ms).toString()).commit();
     }

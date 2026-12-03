@@ -117,9 +117,8 @@ final class RecordingMatch {
         if (item == null || !item.optBoolean("supported", true)) return NONE;
         long endedMs = startedMs + Math.max(0, seconds) * 1000L;
         long saved = item.optLong("addedMs");
-        // A known length that is far from the talk time is another call.
-        long length = item.optLong("durationMs");
-        if (length > 0 && Math.abs(length / 1000 - seconds) > Math.max(15, seconds / 4)) return NONE;
+        // Unknown duration cannot prove a match; a short ring-only file must never pass.
+        if (!lengthFits(item.optLong("durationMs"), seconds * 1000L)) return NONE;
         Name name = read(item.optString("name"), zone);
         boolean stampFits = name.stampMs > 0 && name.stampMs >= startedMs - STAMP_BEFORE_MS && name.stampMs <= startedMs + STAMP_AFTER_MS;
         boolean savedFits = saved >= startedMs - SAVED_BEFORE_MS && saved <= endedMs + SAVED_AFTER_MS;
@@ -143,24 +142,23 @@ final class RecordingMatch {
      * too close to tell apart: neither is used.
      */
     static JSONObject best(List<JSONObject> items, String key, long startedMs, long seconds, Set<String> used, TimeZone zone) {
-        long endedMs = startedMs + Math.max(0, seconds) * 1000L;
-        JSONObject chosen = null;
-        int chosenFit = NONE;
-        int plain = 0;
+        List<JSONObject> matches = candidates(items, key, startedMs, seconds, used, zone);
+        return matches.size() == 1 ? matches.get(0) : null;
+    }
+
+    static boolean lengthFits(long audioMs, long talkMs) {
+        return audioMs > 0 && talkMs > 0 && Math.abs(audioMs - talkMs) <= talkMs * 0.15;
+    }
+
+    /** Every plausible file, so callers can say "pick one" instead of guessing by rank or recency. */
+    static List<JSONObject> candidates(List<JSONObject> items, String key, long startedMs, long seconds, Set<String> used, TimeZone zone) {
+        List<JSONObject> matches = new ArrayList<>();
+        Set<String> sources = new java.util.HashSet<>();
         for (JSONObject item : items) {
-            if (used != null && used.contains(item.optString("source"))) continue;
-            int fit = fit(item, key, startedMs, seconds, zone);
-            if (fit == NONE) continue;
-            if (fit == PLAIN) plain++;
-            boolean better = fit > chosenFit ||
-                (fit == chosenFit && chosen != null &&
-                    Math.abs(item.optLong("addedMs") - endedMs) < Math.abs(chosen.optLong("addedMs") - endedMs));
-            if (better) {
-                chosen = item;
-                chosenFit = fit;
-            }
+            if (item == null || (used != null && used.contains(item.optString("source")))) continue;
+            if (fit(item, key, startedMs, seconds, zone) == NONE) continue;
+            if (sources.add(item.optString("source"))) matches.add(item);
         }
-        if (chosenFit == PLAIN && plain > 1) return null;
-        return chosen;
+        return matches;
     }
 }

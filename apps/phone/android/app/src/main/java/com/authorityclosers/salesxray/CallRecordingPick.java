@@ -18,12 +18,12 @@ import org.json.JSONObject;
  * one), and did not remember what it had already given to a call. Now:
  * - a file saved before the call started (2 s of clock slack) belongs to an earlier call;
  * - a file whose name holds another phone number, or a clock from before the call, is another call's;
- * - a file whose length is far from the talk time (20 %, at least 5 s), or longer than the whole
+ * - a file whose length is far from the talk time (15 %), or longer than the whole
  *   call when the talk time is unknown, is another call's;
  * - a file already given to another call is never given again (the last 200, kept on the phone);
  * - while none fits the phone keeps looking (Oppo saves late), and a file is taken only once its
  *   size has stopped changing;
- * - when two fit equally neither is sent: no recording is better than another call's.
+ * - when two fit neither is sent: no recording is better than another call's.
  */
 final class CallRecordingPick {
 
@@ -158,7 +158,8 @@ final class CallRecordingPick {
                 (first.length() > 1 && lower.contains(first));
             (byName ? named : plain).add(item);
         }
-        List<JSONObject> pool = named.isEmpty() ? plain : named;
+        List<JSONObject> pool = new ArrayList<>(named);
+        pool.addAll(plain);
         if (pool.isEmpty()) return new Result(null, other ? OTHER : taken ? USED : stale ? STALE : NONE, items.size());
         JSONObject chosen = choose(pool, length, call);
         if (chosen == null) return new Result(null, AMBIGUOUS, items.size());
@@ -211,52 +212,12 @@ final class CallRecordingPick {
 
     /** Known lengths only: near the talk time, or no longer than the whole call when that is all there is. */
     static boolean lengthFits(long ms, Call call) {
-        if (ms <= 0) return true;
-        if (call.talkSeconds > 0) {
-            long talk = call.talkSeconds * 1000L;
-            long slack = Math.max(SHORT_SLACK_MS, (long) (talk * LENGTH_SLACK));
-            return Math.abs(ms - talk) <= slack;
-        }
-        long wall = call.endedMs - call.startedMs;
-        return wall <= 0 || ms <= wall + SHORT_SLACK_MS;
+        return RecordingMatch.lengthFits(ms, call.talkSeconds * 1000L);
     }
 
-    /**
-     * One of several that fit: the one whose length is clearly nearest the talk time; else the
-     * only one the phone's own dialer saved (Sales X-Ray's own recorder may have the same call);
-     * else none.
-     */
+    /** A single plausible recording; multiple fits need the rep's choice. */
     private static JSONObject choose(List<JSONObject> pool, Map<JSONObject, Long> length, Call call) {
-        if (pool.size() == 1) return pool.get(0);
-        if (call.talkSeconds > 0) {
-            long talk = call.talkSeconds * 1000L;
-            JSONObject best = null;
-            long bestGap = Long.MAX_VALUE, nextGap = Long.MAX_VALUE;
-            boolean allKnown = true;
-            for (JSONObject item : pool) {
-                long ms = length.get(item);
-                if (ms <= 0) {
-                    allKnown = false;
-                    break;
-                }
-                long gap = Math.abs(ms - talk);
-                if (gap < bestGap) {
-                    nextGap = bestGap;
-                    bestGap = gap;
-                    best = item;
-                } else if (gap < nextGap) {
-                    nextGap = gap;
-                }
-            }
-            if (allKnown && nextGap - bestGap > TIE_MS) return best;
-        }
-        JSONObject dialer = null;
-        for (JSONObject item : pool) {
-            if (!"dialer".equals(item.optString("captured", "dialer"))) continue;
-            if (dialer != null) return null;
-            dialer = item;
-        }
-        return dialer;
+        return pool.size() == 1 ? pool.get(0) : null;
     }
 
     /** How a file is known in the used history: its source and, as a source can change, its name and size. */

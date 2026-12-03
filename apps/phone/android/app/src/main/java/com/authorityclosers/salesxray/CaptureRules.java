@@ -13,6 +13,17 @@ import org.json.JSONObject;
 final class CaptureRules {
     static final long MAX_BYTES = 100_000_000L;
     static final long UNDO_MS = 60_000L;
+    static final long WIFI_CAP_MS = 12L * 60 * 60 * 1000;
+
+    /** Age is anchored when queued, never refreshed by retries, clock rollback or app restarts. */
+    static boolean waitingForWifi(boolean wifiOnly, boolean wifi, long queuedAt, long now) {
+        return wifiOnly && !wifi && (queuedAt <= 0 || now < queuedAt || now - queuedAt < WIFI_CAP_MS);
+    }
+
+    static long queuedAt(JSONObject job) {
+        return job.optLong("queuedAt", Math.max(0, job.optLong("due") - UNDO_MS));
+    }
+
     /**
      * A recording no longer written to for this long is finished (the dialler closed it when the call ended).
      * It was UNDO_MS, which added a minute before every upload's own minute of Undo (fast upload, 18 Nov 2026).

@@ -78,12 +78,13 @@ final class CaptureCallRules {
             if (key.length() < 10) continue;
             JSONObject best = RecordingMatch.best(items, key, call.startedMs, call.seconds, used, zone);
             if (best == null) continue;
-            int fit = RecordingMatch.fit(best, key, call.startedMs, call.seconds, zone);
-            if (fit == RecordingMatch.NONE) continue;
-            if (fit == RecordingMatch.PLAIN && best.optLong("durationMs") <= 0) continue;
-            found.put(call, best);
-            used.add(best.optString("source"));
+            int compatibleCalls = 0;
+            for (Call other : newest) {
+                if (RecordingMatch.fit(best, key(other.number), other.startedMs, other.seconds, zone) != RecordingMatch.NONE) compatibleCalls++;
+            }
+            if (compatibleCalls == 1) found.put(call, best);
         }
+        for (JSONObject item : found.values()) used.add(item.optString("source"));
         return found;
     }
 }

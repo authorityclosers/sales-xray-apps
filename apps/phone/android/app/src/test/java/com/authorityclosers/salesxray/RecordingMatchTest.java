@@ -21,7 +21,7 @@ public class RecordingMatchTest {
     private static final String LEAD = "9665278779";
 
     private static JSONObject item(String name, long addedMs) throws Exception {
-        return new JSONObject().put("source", "file:/sdcard/MIUI/sound_recorder/call_rec/" + name).put("name", name).put("addedMs", addedMs).put("supported", true);
+        return new JSONObject().put("source", "file:/sdcard/MIUI/sound_recorder/call_rec/" + name).put("name", name).put("addedMs", addedMs).put("supported", true).put("durationMs", 13_000);
     }
 
     @Test
@@ -76,10 +76,10 @@ public class RecordingMatchTest {
     }
 
     @Test
-    public void theNumberedFileWinsAndAUsedOneIsSkipped() throws Exception {
+    public void twoPlausibleFilesNeedAPickAndAUsedOneIsSkipped() throws Exception {
         JSONObject plain = item("Recording 7.m4a", CALL + 20_000);
         JSONObject miui = item("(00919665278779)_20261022021815.mp3", CALL + 25_000);
-        assertSame(miui, RecordingMatch.best(Arrays.asList(plain, miui), LEAD, CALL, 13, new HashSet<>(), IST));
+        assertNull(RecordingMatch.best(Arrays.asList(plain, miui), LEAD, CALL, 13, new HashSet<>(), IST));
         HashSet<String> used = new HashSet<>(Collections.singletonList(miui.getString("source")));
         assertSame(plain, RecordingMatch.best(Arrays.asList(plain, miui), LEAD, CALL, 13, used, IST));
     }
@@ -95,4 +95,21 @@ public class RecordingMatchTest {
     public void unsupportedFilesAreNotOffered() throws Exception {
         assertEquals(RecordingMatch.NONE, RecordingMatch.fit(item("(00919665278779).mp3", CALL + 20_000).put("supported", false), LEAD, CALL, 13, IST));
     }
+    @Test public void lengthWithinFifteenPercentAcceptedOutsideRejectedIncludingRingOnly() throws Exception {
+        JSONObject file = item("+919665278779.amr", CALL + 101_000);
+        for (long length : new long[] {85_000, 100_000, 115_000}) {
+            assertEquals(RecordingMatch.NUMBER, RecordingMatch.fit(file.put("durationMs", length), LEAD, CALL, 100, IST));
+        }
+        for (long length : new long[] {0, 3_000, 84_999, 115_001}) {
+            assertEquals(RecordingMatch.NONE, RecordingMatch.fit(file.put("durationMs", length), LEAD, CALL, 100, IST));
+        }
+    }
+
+    @Test public void twoNamedCandidatesRequirePickEvenWithDifferentCloseness() throws Exception {
+        JSONObject first = item("+919665278779.amr", CALL + 101_000).put("durationMs", 100_000);
+        JSONObject second = item("+919665278779.wav", CALL + 102_000).put("durationMs", 110_000);
+        assertNull(RecordingMatch.best(Arrays.asList(first, second), LEAD, CALL, 100, new HashSet<>(), IST));
+        assertEquals(2, RecordingMatch.candidates(Arrays.asList(first, second), LEAD, CALL, 100, new HashSet<>(), IST).size());
+    }
+
 }

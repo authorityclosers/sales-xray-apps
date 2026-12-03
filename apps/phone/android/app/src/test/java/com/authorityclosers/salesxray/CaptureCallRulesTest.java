@@ -73,4 +73,22 @@ public class CaptureCallRulesTest {
         assertFalse(CaptureCallRules.covered(jobs, "+919800000002", start));
         assertEquals("9800000001", CaptureCallRules.key(lead));
     }
+    @Test public void differentLengthBackToBackCallsKeepTheirOwnFilesAndRejectRingOnly() throws Exception {
+        CaptureCallRules.Call first = new CaptureCallRules.Call(lead, start, 60);
+        CaptureCallRules.Call second = new CaptureCallRules.Call("+919800000002", start + 70_000, 120);
+        JSONObject a = item("Recording 1.m4a", start + 61_000, 60_000, "media:a");
+        JSONObject b = item("Recording 2.m4a", start + 191_000, 120_000, "media:b");
+        JSONObject ring = item("Recording ring.m4a", start + 192_000, 3_000, "media:ring");
+        Map<CaptureCallRules.Call, JSONObject> found = CaptureCallRules.match(List.of(first, second), List.of(a, ring, b), new HashSet<>(), zone);
+        assertSame(a, found.get(first)); assertSame(b, found.get(second)); assertEquals(2, found.size());
+    }
+
+    @Test public void oneFilePlausibleForTwoCallsIsAmbiguousRegardlessOfOrder() throws Exception {
+        CaptureCallRules.Call first = new CaptureCallRules.Call(lead, start, 60);
+        CaptureCallRules.Call second = new CaptureCallRules.Call(lead, start + 10_000, 60);
+        JSONObject file = item("9800000001.m4a", start + 71_000, 60_000, "media:a");
+        assertTrue(CaptureCallRules.match(List.of(first, second), List.of(file), new HashSet<>(), zone).isEmpty());
+        assertTrue(CaptureCallRules.match(List.of(second, first), List.of(file), new HashSet<>(), zone).isEmpty());
+    }
+
 }

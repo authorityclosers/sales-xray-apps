@@ -33,12 +33,11 @@ public class CaptureUploadWorker extends Worker {
         // New terms hold the call until the seller agrees again (TERMS); only turning consent off stops uploads.
         String gap = CaptureRules.consentGap(api.consent(), policy.optString("policy_sha256"));
         if (gap != null) throw new CaptureApi.Hold(gap);
-        if (AutoCapture.prefs(c).getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT)) {
-            ConnectivityManager network = c.getSystemService(ConnectivityManager.class);
-            NetworkCapabilities active = network.getNetworkCapabilities(network.getActiveNetwork());
-            if (active == null || !active.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || network.isActiveNetworkMetered())
-                throw new IOException("waiting_for_wifi");
-        }
+        ConnectivityManager network = c.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities active = network == null ? null : network.getNetworkCapabilities(network.getActiveNetwork());
+        boolean wifi = active != null && active.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !network.isActiveNetworkMetered();
+        if (CaptureRules.waitingForWifi(AutoCapture.prefs(c).getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT),
+            wifi, CaptureRules.queuedAt(job), System.currentTimeMillis())) throw new IOException("waiting_for_wifi");
         if (isStopped()) throw new IOException("stopped");
         return policy;
     }
@@ -97,6 +96,11 @@ public class CaptureUploadWorker extends Worker {
         AutoCapture.log(job.optString("id"), "source " + change + " size " + job.getLong("size") + "->" + size + " saved +" + (saved - job.getLong("saved")) + "ms");
         if (CaptureRules.SOURCE_SETTLING.equals(change)) throw new IOException("recording_settling");
         if (CaptureRules.SOURCE_CHANGED.equals(change)) throw new CaptureApi.Hold(CaptureRules.REVIEW);
+        if ("call_log".equals(job.optString("matched"))) {
+            long duration = OldCalls.length(c, job.getString("source"));
+            if (!RecordingMatch.lengthFits(duration, job.optLong("seconds") * 1000L)) throw new CaptureApi.Hold(CaptureRules.REVIEW);
+            job.put("recordingMs", duration);
+        }
         job.put("size", size).put("saved", saved).remove("sha");
         AutoCapture.save(c, job, "uploading");
     }

@@ -31,7 +31,7 @@ public class OldCallsRulesTest {
             .put("source", source)
             .put("name", name)
             .put("addedMs", addedMs)
-            .put("durationMs", 0)
+            .put("durationMs", 13_000)
             .put("size", 1000 + name.length())
             .put("supported", true)
             .put("captured", "dialer");
@@ -106,8 +106,8 @@ public class OldCallsRulesTest {
     public void callsFindTheirRecordingsByNumberContactAndTime() throws Exception {
         JSONObject numbered = media("QA Test(00919665278779)_20261022021815.mp3", CALL + 21_000);
         // 04:18:15 IST: three seconds after the second call started.
-        JSONObject contact = media("Call recording Ravi_261022_041815.m4a", CALL + 2 * HOUR + 80_000);
-        JSONObject plain = media("Recording 7.m4a", CALL + 4 * HOUR + 40_000);
+        JSONObject contact = media("Call recording Ravi_261022_041815.m4a", CALL + 2 * HOUR + 80_000).put("durationMs", 60_000);
+        JSONObject plain = media("Recording 7.m4a", CALL + 4 * HOUR + 40_000).put("durationMs", 30_000);
         // Another number, 09:18:15 IST: no call of the page's; the seller may put it on a lead.
         JSONObject other = media("(00918999438781)_20261022091815.mp3", CALL + 7 * HOUR + 60_000).put("durationMs", 45_000);
         JSONArray calls = new JSONArray()
@@ -148,11 +148,11 @@ public class OldCallsRulesTest {
         long shortOut = 1_795_609_323_000L; // 17:52:03 IST
         long out = 1_795_609_460_000L; // 17:54:20 IST
         JSONObject a = item("file:/storage/emulated/0/MIUI/sound_recorder/call_rec/Rohan Test(00919000000555)_20261125174118.mp3",
-            "Rohan Test(00919000000555)_20261125174118.mp3", incoming + 76_000);
+            "Rohan Test(00919000000555)_20261125174118.mp3", incoming + 76_000).put("durationMs", 67_000);
         JSONObject b = item("file:/storage/emulated/0/MIUI/sound_recorder/call_rec/Rohan Test(+919000000555)_20261125175209.mp3",
-            "Rohan Test(+919000000555)_20261125175209.mp3", shortOut + 44_000);
+            "Rohan Test(+919000000555)_20261125175209.mp3", shortOut + 44_000).put("durationMs", 36_000);
         JSONObject c = item("file:/storage/emulated/0/MIUI/sound_recorder/call_rec/Rohan Test(9000000555)_20261125175428.mp3",
-            "Rohan Test(9000000555)_20261125175428.mp3", out + 63_000);
+            "Rohan Test(9000000555)_20261125175428.mp3", out + 63_000).put("durationMs", 54_000);
         JSONArray calls = new JSONArray()
             .put(call("in", "+91 90000 00555", incoming, 67))
             .put(call("short", "+919000000555", shortOut, 36))
@@ -174,7 +174,7 @@ public class OldCallsRulesTest {
         // A dialer that writes the number with spaces: no seven digits in a row, so the name's time places it
         // as the lead's contact (likely), which the page still sends by itself.
         JSONObject spaced = item("file:/storage/emulated/0/MIUI/sound_recorder/call_rec/Rohan Test(+91 90000 00555)_20261125175428.mp3",
-            "Rohan Test(+91 90000 00555)_20261125175428.mp3", out + 63_000);
+            "Rohan Test(+91 90000 00555)_20261125175428.mp3", out + 63_000).put("durationMs", 54_000);
         OldCallsRules.Result loose = match(new JSONArray().put(call("out", "9000000555", out, 54)), Collections.singletonList(spaced));
         assertEquals("contact", loose.items.get(0).getString("fit"));
     }
