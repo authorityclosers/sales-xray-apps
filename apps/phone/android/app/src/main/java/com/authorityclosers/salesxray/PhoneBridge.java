@@ -516,6 +516,10 @@ final class PhoneBridge {
                     });
                     break;
                 }
+                case "callCheck":
+                    showCallCheck();
+                    reply(reply, id, new JSONObject().put("opened", true));
+                    break;
                 case "callLogStatus":
                     reply(reply, id, CallLogSync.status(activity));
                     break;
@@ -901,6 +905,21 @@ final class PhoneBridge {
             AutoCapture.configure(activity, book, true, wifi, includeOffPeriod);
             reply(reply, id, AutoCapture.status(activity));
         } catch (Exception e) { fail(reply, id, "capture_unavailable"); }
+    }
+
+    private void showCallCheck() {
+        io.execute(() -> {
+            try {
+                JSONObject check = CallCheck.read(activity);
+                main.post(() -> { if (!activity.isFinishing()) CallCheck.show(activity, check, this::showCallCheck); });
+            } catch (Exception unavailable) {
+                main.post(() -> {
+                    if (!activity.isFinishing()) new androidx.appcompat.app.AlertDialog.Builder(activity)
+                        .setTitle("Check call tracking").setMessage("The phone could not read call history. Check the call-history permission in Phone setup and try again.")
+                        .setPositiveButton("Close", null).show();
+                });
+            }
+        });
     }
 
     /** Work calls logged by themselves (UX study item 5): call history access is asked for once. */

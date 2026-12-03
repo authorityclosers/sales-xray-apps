@@ -38,6 +38,30 @@ final class CallLogRules {
 
     private CallLogRules() {}
 
+    /** Date alone is not a cursor: OEMs can write several rows in the same millisecond. */
+    static boolean afterCursor(long date, long id, long cursorDate, long cursorId) {
+        return date > cursorDate || (date == cursorDate && id > cursorId);
+    }
+
+    /** Only a live observed end can estimate ringing; reopening after reboot cannot. */
+    static Long ringSeconds(long start, long end, long talk, boolean observedEnd) {
+        if (!observedEnd || start <= 0 || end < start || talk < 0) return null;
+        return Math.max(0, (end - start) / 1000 - talk);
+    }
+
+    static long startedMs(String iso) {
+        if (iso == null) return 0;
+        for (String pattern : new String[] { "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'" }) {
+            SimpleDateFormat format = new SimpleDateFormat(pattern, Locale.ROOT);
+            format.setTimeZone(TimeZone.getTimeZone("UTC"));
+            format.setLenient(false);
+            java.text.ParsePosition at = new java.text.ParsePosition(0);
+            Date date = format.parse(iso, at);
+            if (date != null && at.getIndex() == iso.length()) return date.getTime();
+        }
+        return 0;
+    }
+
     /** The way the call went, or null for rows that are not a call with someone (voicemail). */
     static String direction(int type) {
         switch (type) {

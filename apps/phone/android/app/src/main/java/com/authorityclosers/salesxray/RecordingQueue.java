@@ -66,7 +66,8 @@ final class RecordingQueue {
             long now = System.currentTimeMillis();
             JSONArray queue = load(context);
             for (JSONObject entry : entries) queue = CallLogRules.enqueue(queue, entry, now);
-            prefs(context).edit().putString(QUEUE, queue.toString()).apply();
+            if (!prefs(context).edit().putString(QUEUE, queue.toString()).commit())
+                throw new IllegalStateException("recording_queue_not_saved");
         }
     }
 

@@ -13,6 +13,41 @@ import org.junit.Test;
 /** UX study item 5: which call-history rows are work calls with a lead. */
 public class CallLogRulesTest {
 
+    @Test public void cursorWalksMoreThanOnePageWithIdenticalTimestamps() {
+        long date = 1_800_000_000_000L;
+        long lastId = -1;
+        int taken = 0;
+        for (int page = 0; page < 3; page++) {
+            int rows = 0;
+            for (long id = 1; id <= 1201 && rows < 600; id++) {
+                if (!CallLogRules.afterCursor(date, id, date, lastId)) continue;
+                lastId = id;
+                rows++;
+                taken++;
+            }
+        }
+        assertEquals(1201, taken);
+        assertFalse(CallLogRules.afterCursor(date, lastId, date, lastId));
+        assertFalse(CallLogRules.afterCursor(date - 1, 9999, date, lastId));
+        assertTrue(CallLogRules.afterCursor(date + 1, 1, date, lastId));
+    }
+
+    @Test public void replayRestoresCallTimeOnAndroid24WithoutJavaTime() {
+        long time = 1_800_000_000_123L;
+        assertEquals(time, CallLogRules.startedMs(CallLogRules.iso(time)));
+        assertEquals(0, CallLogRules.startedMs("invalid"));
+        assertEquals(0, CallLogRules.startedMs(null));
+    }
+
+    @Test public void ringingEstimateNeverUsesTimeSpentWaitingForReopenOrReboot() {
+        long start = 1_800_000_000_000L;
+        assertEquals(Long.valueOf(13), CallLogRules.ringSeconds(start, start + 85_000, 72, true));
+        assertEquals(Long.valueOf(20), CallLogRules.ringSeconds(start, start + 20_000, 0, true));
+        assertNull(CallLogRules.ringSeconds(start, start + 86_400_000, 72, false));
+        assertNull(CallLogRules.ringSeconds(start, start - 1, 72, true));
+        assertEquals(Long.valueOf(0), CallLogRules.ringSeconds(start, start + 2000, 3, true));
+    }
+
     @Test
     public void everyKindOfCallWithSomeoneHasADirection() {
         assertEquals("incoming", CallLogRules.direction(1));

@@ -13,7 +13,7 @@ import org.json.*;
 /** The seller opts in per workspace/person. Only the SAF grant is scanned. */
 final class AutoCapture {
     static final String PREFS = "sx_auto_capture";
-    static final String DISCLOSURE = "Sales X-Ray reads call history only while you are signed in to an organisation workspace, to log the number, time, duration and direction of calls with that workspace's leads. Other calls are not uploaded. You can turn work-call logging off at any time.";
+    static final String DISCLOSURE = "Sales X-Ray reads call history only while you are signed in to an organisation workspace, to log the number, time, duration and direction of calls with that workspace's leads. Only calls from now on are logged. Lead numbers are matched on this phone; personal calls are never uploaded. You can turn work-call logging off at any time.";
     // 7400 is ReviewAlerts' alert: the most urgent capture notice and a review alert replaced each other.
     private static final int ATTENTION_ID = 7500;
     // Refused recordings fold into one stack under this summary (simulation lab, 2 Nov 2026).

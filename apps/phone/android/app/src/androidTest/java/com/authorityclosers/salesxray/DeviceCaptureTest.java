@@ -43,6 +43,30 @@ public class DeviceCaptureTest {
     }
 
     @Test
+    public void pendingLeadCallReopensFromDurableStorageUntilAcknowledged() throws Exception {
+        android.content.SharedPreferences store = context().getSharedPreferences("sx_pending_call_test", Context.MODE_PRIVATE);
+        org.json.JSONArray batch = new org.json.JSONArray().put(new JSONObject()
+            .put("log_id", "test-call").put("started_at", "2026-12-03T00:00:00Z")
+            .put("number", "+915555000001").put("duration_seconds", 10).put("direction", "outgoing"));
+        assertTrue(store.edit().putString("rows", PendingCallRules.merge(new org.json.JSONArray(), batch).toString()).commit());
+        Context reopened = context().createPackageContext(context().getPackageName(), 0);
+        org.json.JSONArray queue = new org.json.JSONArray(reopened.getSharedPreferences("sx_pending_call_test", Context.MODE_PRIVATE).getString("rows", "[]"));
+        assertEquals(1, queue.length());
+        assertEquals(1, PendingCallRules.merge(queue, batch).length());
+        assertEquals(0, PendingCallRules.acknowledge(queue, batch,
+            new JSONObject().put("logged", 0).put("already", 1).put("skipped", 0)).length());
+    }
+
+    @Test
+    public void trackingDiagnosticExposesNoPhoneNumberOrLeadName() throws Exception {
+        JSONObject check = CallCheck.read(context());
+        assertTrue(check.has("state"));
+        assertTrue(!check.has("number"));
+        assertTrue(!check.has("name"));
+        assertTrue(!check.has("leadId"));
+    }
+
+    @Test
     public void knowsThisPhonesRecorder() throws Exception {
         JSONObject status = RecorderProfile.status(context());
         Log.i(TAG, "recorderStatus " + status);

@@ -1,0 +1,17 @@
+# P0-1 native call tracking foundation
+
+The call-log scan now saves a workspace/person-scoped outbox synchronously before posting. A complete server acknowledgement retires normal rows; app dials wait for the server’s timed ids without an expiry. Retries revalidate numbers against the current authenticated lead book on the phone. Malformed success bodies and partial batch failures preserve pending rows. Cursor progress is committed only after successful posts and uses both DATE and _ID, including repair scans, so a full page of identical timestamps cannot lose or stall the next page.
+
+First enable and re-enable start from now. Existing installs migrate to their previous positive consent floor, or the upgrade time when the legacy floor was unrestricted. Server history is preserved. Daily and version-change repair scans stay inside that floor; recent repair scans look back fifteen minutes for late OEM rows. This intentionally replaces the legacy automatic all-history import to implement F-086’s current consent requirement.
+
+Before dialing, native active-call and in-app markers are committed, and a delayed WorkManager catch-up is scheduled when logging is enabled. Incomplete after-call settlement resumes after process death. The worker retries temporary failures. Play gains no foreground service or microphone. Standard WorkManager persistence handles reboot/update; Android force-stop prevents background work until the user launches the app again.
+
+Calls on this phone → Call tracking → Check reads the last app lead call locally and shows OEM call type, talk time and connection state, including unusual types and ambiguity. It emits no phone number or lead name. Native results include logId, rawType, confirmation and an estimated ringSeconds only when a live call end was observed. Reboot/reopen elapsed time is never presented as ringing. The existing result=unknown contract remains compatible with the current web app.
+
+## Validation
+
+CI must run testDirectDebugUnitTest, testPlayDebugUnitTest and testStagingDebugUnitTest. PendingCallRulesTest covers storage round trip after process death, duplicate retry, two batches with second failing, incomplete/malformed acknowledgement, long offline app dials, reused provider ids, late duration updates, lead-book filtering and corrupt storage. CallLogRulesTest adds composite cursor pagination, UTC replay timestamp parsing and live-end-only ring estimates. DeviceCaptureTest adds persistent outbox reload and diagnostic privacy checks.
+
+## Remaining slice work and limitations
+
+This is not complete P0-1 parity and must remain a draft until the full slice is reviewable. The platform sx-shell gate is BUSY. Follow-on work in that lane must implement not_confirmed + manual picks, ring storage, call-log id correlation on the after-call API, confirmation rates in Phones, and staging/API proof. The current server only times an app dial after the web sheet logs it: retaining a native timing row does not create that missing dial on its own. The native app still has one active after-call slot, so multiple app dials before a reopen also require pending event replay and the API correlation work. A fresh network lead book is required before call-log collection; offline recovery therefore relies on the OEM retaining the call log until connectivity returns. Real-phone tests are required for OnePlus, Redmi and Samsung. No release or real-phone acceptance is claimed here.

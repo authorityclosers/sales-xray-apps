@@ -51,7 +51,7 @@ final class LiveWebRules {
      * that needs more (a new bridge method, plugin or permission) says so in minNative and waits for the store build
      * that raises this number.
      */
-    static final int NATIVE_CONTRACT = 1;
+    static final int NATIVE_CONTRACT = 2;
 
     /** How long a downloaded bundle has to say it is up, once its first page loads with the app in front. */
     static final long READY_TIMEOUT_MS = 15_000;
