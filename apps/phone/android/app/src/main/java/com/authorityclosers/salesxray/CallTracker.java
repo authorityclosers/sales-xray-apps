@@ -288,7 +288,7 @@ final class CallTracker {
     }
 
     private static String missed(JSONObject call, int type, long rangMs) {
-        return CallLogRules.missedResult(type, !call.isNull("network"), rangMs >= RANG_OUT_MS);
+        return CallLogRules.missedResult(type, !call.isNull("network"), call.optBoolean("endObserved") && rangMs >= RANG_OUT_MS);
     }
 
     /**
