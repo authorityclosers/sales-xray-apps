@@ -157,6 +157,18 @@ public class CaptureUploadTest {
         assertEquals("uploading", AutoCapture.job(c, ID).optString("state"));
     }
 
+    @Test public void localDeclineNeedsNoApiAndCannotCancelAnotherSavedScope() throws Exception {
+        AutoCapture.prefs(c).edit().putString("identity", "").commit();
+        assertFalse(AutoCapture.decline(c, ID));
+        AutoCapture.prefs(c).edit().putString("identity", "other:person").commit();
+        assertFalse(AutoCapture.decline(c, ID));
+        AutoCapture.prefs(c).edit().putString("identity", SCOPE).commit();
+        assertTrue(AutoCapture.decline(c, ID));
+        worker().doWork();
+        assertEquals("cancelled", AutoCapture.job(c, ID).optString("state"));
+        assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls); assertEquals(0, fake.attaches);
+    }
+
     @Test public void staleWorkerCannotUploadAfterWifiCapRearmedItsGeneration() throws Exception {
         JSONObject job = AutoCapture.job(c, ID).put("generation", 1);
         AutoCapture.prefs(c).edit().putString("job:" + ID, job.toString()).commit();

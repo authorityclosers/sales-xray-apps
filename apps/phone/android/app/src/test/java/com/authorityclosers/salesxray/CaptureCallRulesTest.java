@@ -45,6 +45,9 @@ public class CaptureCallRulesTest {
         assertSame(known, CaptureCallRules.match(List.of(call), List.of(known), new HashSet<>(), zone).get(call));
         JSONObject twin = item("Recording 8.m4a", start + 245_000, 238_000, "media:e");
         assertTrue(CaptureCallRules.match(List.of(call), List.of(known, twin), new HashSet<>(), zone).isEmpty());
+        assertTrue(CaptureCallRules.ambiguous(call, List.of(call), List.of(known, twin), new HashSet<>(), zone));
+        assertFalse(CaptureCallRules.ambiguous(call, List.of(call), List.of(known), new HashSet<>(), zone));
+        assertFalse(CaptureCallRules.ambiguous(call, List.of(call), List.of(unknownLength), new HashSet<>(), zone));
     }
 
     @Test public void aRecordingGoesToOneCallAndUsedOnesAreSkipped() throws Exception {
@@ -89,6 +92,9 @@ public class CaptureCallRulesTest {
         JSONObject file = item("9800000001.m4a", start + 71_000, 60_000, "media:a");
         assertTrue(CaptureCallRules.match(List.of(first, second), List.of(file), new HashSet<>(), zone).isEmpty());
         assertTrue(CaptureCallRules.match(List.of(second, first), List.of(file), new HashSet<>(), zone).isEmpty());
+        assertTrue(CaptureCallRules.ambiguous(first, List.of(first, second), List.of(file), new HashSet<>(), zone));
+        assertTrue(CaptureCallRules.ambiguous(second, List.of(second, first), List.of(file), new HashSet<>(), zone));
+        assertFalse(CaptureCallRules.ambiguous(first, List.of(first, second), List.of(file), Set.of("media:a"), zone));
     }
 
     @Test public void aSecondShortCallToSameLeadIsNotCoveredByFirstCallLogJob() throws Exception {

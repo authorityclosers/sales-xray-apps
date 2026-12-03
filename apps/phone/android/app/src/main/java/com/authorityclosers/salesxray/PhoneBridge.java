@@ -440,15 +440,9 @@ final class PhoneBridge {
                     break;
                 }
                 case "autoCaptureDecline": {
-                    final String asked = id;
-                    final String job = args.optString("id");
-                    io.execute(() -> {
-                        try {
-                            String identity = CaptureRules.identity(new CaptureApi(activity).book());
-                            boolean declined = !identity.isEmpty() && AutoCapture.decline(activity, job, identity);
-                            reply(reply, asked, new JSONObject().put("declined", declined));
-                        } catch (Exception e) { fail(reply, asked, "capture_unavailable"); }
-                    });
+                    // The origin-restricted page may suppress its local queued upload even offline.
+                    // Reads and uploads still require the current authenticated lead book.
+                    reply(reply, id, new JSONObject().put("declined", AutoCapture.decline(activity, args.optString("id"))));
                     break;
                 }
                 case "autoCaptureStatus": {

@@ -268,7 +268,7 @@ final class AutoCapture {
         for (CaptureCallRules.Call call : calls) {
             String id = CaptureRules.id(identity, call.number, call.startedMs);
             String key = "match:" + id;
-            if (RecordingMatch.candidates(items, CaptureCallRules.key(call.number), call.startedMs, call.seconds, used, TimeZone.getDefault()).size() > 1) {
+            if (CaptureCallRules.ambiguous(call, calls, items, used, TimeZone.getDefault())) {
                 prefs(c).edit().putString(key, new JSONObject().put("id", id).put("identity", identity)
                     .put("stamp", call.startedMs).put("seconds", call.seconds).put("state", "ambiguous").toString()).commit();
             } else prefs(c).edit().remove(key).commit();
@@ -634,6 +634,12 @@ final class AutoCapture {
         WorkManager.getInstance(c).cancelUniqueWork("sx-capture:" + id);
         notice(c, id, "Call upload cancelled", "The recording stays on your phone.", false);
         return true;
+    }
+
+    /** Local suppression needs no network and cannot wait behind a scan's API requests. */
+    static boolean decline(Context c, String id) throws JSONException {
+        String identity = prefs(c).getString("identity", "");
+        return !identity.isEmpty() && decline(c, id, identity);
     }
 
     static void save(Context c, JSONObject job, String state) throws JSONException {

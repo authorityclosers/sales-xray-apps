@@ -66,6 +66,18 @@ final class CaptureCallRules {
         return false;
     }
 
+    /** Both multiple files for one call and one file for multiple calls require a manual pick. */
+    static boolean ambiguous(Call call, List<Call> calls, List<JSONObject> items, Set<String> used, TimeZone zone) {
+        List<JSONObject> candidates = RecordingMatch.candidates(items, key(call.number), call.startedMs, call.seconds, used, zone);
+        if (candidates.size() > 1) return true;
+        if (candidates.isEmpty()) return false;
+        int compatible = 0;
+        for (Call other : calls) {
+            if (RecordingMatch.fit(candidates.get(0), key(other.number), other.startedMs, other.seconds, zone) != RecordingMatch.NONE) compatible++;
+        }
+        return compatible > 1;
+    }
+
     /**
      * Each call's recording among {@code items} ({name, addedMs, durationMs, source}), newest call first. Items in
      * {@code used} belong to other calls and are never taken; each one taken here joins {@code used}. A plain match
