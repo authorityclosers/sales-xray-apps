@@ -75,6 +75,14 @@ public class PendingCallRulesTest {
         assertEquals(10, saved.getJSONObject(0).getInt("duration_seconds"));
     }
 
+    @Test public void appDialAssociationSurvivesExpiryOfTheRecentDialMarker() throws Exception {
+        JSONArray saved = new JSONArray().put(row("1", "a", true));
+        JSONArray reread = new JSONArray().put(row("1", "a", false));
+        JSONArray merged = PendingCallRules.merge(saved, reread);
+        assertTrue(merged.getJSONObject(0).getBoolean("in_app"));
+        assertEquals(1, PendingCallRules.acknowledge(merged, merged, ack(0, 0, 1)).length());
+    }
+
     @Test public void personalOrNoLongerVisibleNumbersNeverLeaveThePhoneOnReplay() throws Exception {
         JSONArray saved = new JSONArray().put(row("1", "a", false)).put(
             row("2", "b", false).put("number", "+915555000002"));

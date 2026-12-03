@@ -102,6 +102,8 @@ final class CallLogSync {
 
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static final Object LOCK = new Object();
+    /** Short storage transactions only: never held across HTTP or a call-log scan. */
+    private static final Object SCOPE_LOCK = new Object();
     private static volatile long lastStart;
 
     private CallLogSync() {}
@@ -111,6 +113,10 @@ final class CallLogSync {
     }
 
     static void authorize(Context context, String identity) {
+        synchronized (SCOPE_LOCK) { authorizeLocked(context, identity); }
+    }
+
+    private static void authorizeLocked(Context context, String identity) {
         SharedPreferences prefs = prefs(context);
         SharedPreferences.Editor edit = prefs.edit();
         String previous = prefs.getString("workspace_identity", "");
@@ -149,6 +155,10 @@ final class CallLogSync {
 
     /** Opt-in starts now, also on first enable; repairs never read before that cutoff. */
     static boolean setOn(Context context, boolean on, String sim) {
+        synchronized (SCOPE_LOCK) { return setOnLocked(context, on, sim); }
+    }
+
+    private static boolean setOnLocked(Context context, boolean on, String sim) {
         SharedPreferences prefs = prefs(context);
         String chosen = sim == null ? "" : sim;
         if (on && !supported(context)) return false;
@@ -356,8 +366,16 @@ final class CallLogSync {
         return status(context);
     }
 
+    private static boolean checkpoint(Context context, String scope, SharedPreferences.Editor edit) {
+        synchronized (SCOPE_LOCK) {
+            if (!isOn(context) || !scope.equals(prefs(context).getString("workspace_identity", ""))) return false;
+            return edit.commit();
+        }
+    }
+
     private static int sync(Context context, int lookBackDays) {
         SharedPreferences prefs = prefs(context);
+        final String scope = prefs.getString("workspace_identity", "");
         if (!isOn(context)) return 0;
         if (!granted(context, Manifest.permission.READ_CALL_LOG)) return state(context, "no_access");
         String base = LeadAlerts.serverUrl(context);
@@ -383,7 +401,7 @@ final class CallLogSync {
         try {
             JSONObject json = new JSONObject(book.body);
             String identity = CaptureRules.identity(json);
-            if (identity.isEmpty() || !identity.equals(prefs.getString("workspace_identity", ""))) {
+            if (identity.isEmpty() || !identity.equals(scope)) {
                 setOn(context, false, "");
                 return state(context, "signed_out");
             }
@@ -410,23 +428,24 @@ final class CallLogSync {
         } catch (JSONException error) {
             return state(context, "error");
         }
+        if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
         long now = System.currentTimeMillis();
         if (!person.equals(prefs.getString(PERSON, person))) {
             // Someone else signed in on this phone: their logging starts now, with no look back.
-            prefs.edit().putString(PERSON, person).putLong(SINCE, now).putLong(SINCE_ID, -1)
+            if (!checkpoint(context, scope, prefs.edit().putString(PERSON, person).putLong(SINCE, now).putLong(SINCE_ID, -1)
                 .putLong(FLOOR, now).putLong(CONSENT_FROM, now).putBoolean(FLOOR_ALL, true)
-                .remove(DEEP_AT).remove(DEEP_ID).remove(BACKFILL_UNTIL).commit();
+                .remove(DEEP_AT).remove(DEEP_ID).remove(BACKFILL_UNTIL))) return state(context, "error");
             return state(context, "ok");
         }
         // Upgrade old installations to an explicit cutoff. Existing server history stays as it is.
         if (!prefs.contains(CONSENT_FROM)) {
             long cutoff = prefs.getLong(FLOOR, 0);
             if (cutoff <= 0) cutoff = now;
-            if (!prefs.edit().putLong(CONSENT_FROM, cutoff).putLong(FLOOR, cutoff)
+            if (!checkpoint(context, scope, prefs.edit().putLong(CONSENT_FROM, cutoff).putLong(FLOOR, cutoff)
                 .putLong(SINCE, Math.max(cutoff, prefs.getLong(SINCE, cutoff)))
-                .remove(BACKFILL_UNTIL).remove(DEEP_AT).remove(DEEP_ID).commit()) return state(context, "error");
+                .remove(BACKFILL_UNTIL).remove(DEEP_AT).remove(DEEP_ID))) return state(context, "error");
         }
-        prefs.edit().putString(PERSON, person).apply();
+        if (!checkpoint(context, scope, prefs.edit().putString(PERSON, person))) return state(context, "error");
 
         long since = prefs.getLong(SINCE, now);
         long sinceId = prefs.getLong(SINCE_ID, -1);
@@ -545,7 +564,6 @@ final class CallLogSync {
             if (item != null && !sentRows.containsKey(item.optString("log_id"))) calls.add(CallLogRules.sendable(item));
         }
 
-        String scope = prefs.getString("workspace_identity", "");
         String outboxKey = OUTBOX + scope;
         JSONArray outbox;
         try {
@@ -554,7 +572,7 @@ final class CallLogSync {
             // Preserve unreadable storage for recovery; never advance the cursor over it.
             return state(context, "error");
         }
-        if (!prefs.edit().putString(outboxKey, outbox.toString()).commit()) return state(context, "error");
+        if (!checkpoint(context, scope, prefs.edit().putString(outboxKey, outbox.toString()))) return state(context, "error");
         // Re-check the current authenticated lead book for EVERY replay. An old lead number or
         // another workspace's queue never leaks through a retry. Ineligible rows stay on-device.
         calls.clear();
@@ -585,6 +603,7 @@ final class CallLogSync {
             Response sent = request("POST", base + "/v1/lead-desk/phone-log", base, cookies, body.toString());
             if (sent.code != 200 || sent.body == null) return state(context, failure(sent.code));
             try {
+                if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
                 JSONObject answer = new JSONObject(sent.body);
                 if (!PendingCallRules.complete(answer, batch.length())) return state(context, "error");
                 logged += answer.getInt("logged");
@@ -593,9 +612,12 @@ final class CallLogSync {
                 for (JSONObject call : CallLogRules.waitingCalls(answer.optJSONArray("calls"), sentRows)) {
                     if (now - call.optLong("startedMs") <= CallLogRules.QUEUE_KEEP_MS) waiting.add(call);
                 }
-                RecordingQueue.add(context, waiting);
-                outbox = PendingCallRules.acknowledge(outbox, batch, answer);
-                if (!prefs.edit().putString(outboxKey, outbox.toString()).commit()) return state(context, "error");
+                synchronized (SCOPE_LOCK) {
+                    if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
+                    RecordingQueue.add(context, waiting);
+                    outbox = PendingCallRules.acknowledge(outbox, batch, answer);
+                    if (!checkpoint(context, scope, prefs.edit().putString(outboxKey, outbox.toString()))) return state(context, "error");
+                }
             } catch (JSONException invalid) {
                 return state(context, "error");
             }
@@ -624,7 +646,7 @@ final class CallLogSync {
         } else if (deepAt >= 0 && !CallLogRules.afterCursor(since, sinceId, deepAt, deepId)) {
             done.remove(DEEP_AT).remove(DEEP_ID).putLong(DEEP_DONE, now);
         }
-        if (!done.commit()) return state(context, "error");
+        if (!checkpoint(context, scope, done)) return state(context, "error");
         return logged;
     }
 

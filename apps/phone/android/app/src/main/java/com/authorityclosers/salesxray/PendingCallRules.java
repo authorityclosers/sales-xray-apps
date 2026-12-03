@@ -23,7 +23,11 @@ final class PendingCallRules {
                 JSONObject row = source.getJSONObject(i);
                 if (row.optString("log_id").isEmpty() || row.optString("started_at").isEmpty())
                     throw new JSONException("invalid_pending_call");
-                rows.put(key(row), new JSONObject(row.toString()));
+                JSONObject copy = new JSONObject(row.toString());
+                JSONObject previous = rows.get(key(row));
+                // The recent marker may expire before an offline app dial has been timed.
+                if (previous != null && previous.optBoolean("in_app")) copy.put("in_app", true);
+                rows.put(key(row), copy);
             }
         }
         return new JSONArray(rows.values());
