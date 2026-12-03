@@ -88,6 +88,20 @@ final class TrackedCalls {
             } catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
         }
     }
+    static boolean covers(Context c, String scope, String number, long date) {
+        synchronized (LOCK) {
+            try {
+                JSONArray rows = read(c);
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.getJSONObject(i);
+                    long start = row.optLong("startedMs");
+                    if (scope.equals(row.optString("identity")) && CaptureRules.samePhone(number, row.optString("number"))
+                        && date >= start - CallLogRules.IN_APP_BEFORE_MS && date <= start + CallLogRules.IN_APP_AFTER_MS) return true;
+                }
+                return false;
+            } catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
+        }
+    }
     static void decorate(JSONObject payload, JSONObject pin) throws JSONException {
         payload.put("app_call_id", pin.getString("appCallId")).put("lead_id", pin.getString("leadId"))
             .put("started_at", CallLogRules.iso(pin.getLong("startedMs"))).put("in_app", true)

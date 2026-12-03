@@ -547,6 +547,7 @@ final class CallLogSync {
                     call.put("in_app", true);
                 }
                 JSONObject pin = "outgoing".equals(direction) ? TrackedCalls.match(context, scope, number, date) : null;
+                if (pin == null && "outgoing".equals(direction) && TrackedCalls.covers(context, scope, number, date)) continue;
                 if (pin != null) {
                     // The pin's stable UUID joins worker-first and browser-first arrivals.
                     pin.put("confirmation", "call_log");
