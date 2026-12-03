@@ -259,7 +259,7 @@ final class CallLogSync {
 
     /** This install's own id (no phone or SIM number in it): call logging and the setup checklist use it. */
     static String deviceId(Context context) {
-        synchronized (LOCK) {
+        synchronized (SCOPE_LOCK) {
             SharedPreferences prefs = prefs(context);
             String device = prefs.getString(DEVICE, null);
             if (device == null) {
@@ -310,9 +310,9 @@ final class CallLogSync {
         }
     }
 
-    /** A call placed from a lead in the app: its row goes marked as the app's own, to time its dial. */
+    /** Pin before dialing. Never wait on LOCK: the background sync holds it across HTTP. */
     static void rememberInApp(Context context, String number, long startedMs) {
-        synchronized (LOCK) {
+        synchronized (SCOPE_LOCK) {
             SharedPreferences prefs = prefs(context);
             String line = CallLogRules.inAppLine(number, startedMs);
             if (!prefs.edit().putString(IN_APP, CallLogRules.keepInApp(prefs.getString(IN_APP, ""), line, System.currentTimeMillis())).commit())
