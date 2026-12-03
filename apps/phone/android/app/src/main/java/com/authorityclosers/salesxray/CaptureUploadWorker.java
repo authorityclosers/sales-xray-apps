@@ -147,7 +147,9 @@ public class CaptureUploadWorker extends Worker {
             JSONObject policy = gate(c, api, job);
             // No bytes before the Undo state has been read again.
             synchronized (AutoCapture.class) {
-                if ("cancelled".equals(AutoCapture.job(c, id).optString("state"))) return Result.success();
+                JSONObject current = AutoCapture.job(c, id);
+                if ("cancelled".equals(current.optString("state")) || isStopped() ||
+                    current.optInt("generation") != getInputData().getInt("generation", 0)) return Result.success();
                 boolean first = "waiting".equals(job.optString("state"));
                 // A run after the upload only follows the analysis (Result.retry while the server works): the call
                 // stays "analysing". Mac, 26 Nov 2026 02:16 (Redmi, 1.0.158): this run said "uploading" again and

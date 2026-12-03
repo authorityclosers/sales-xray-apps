@@ -59,7 +59,9 @@ final class CaptureCallRules {
     static boolean covered(List<JSONObject> jobs, String number, long startedMs) {
         for (JSONObject job : jobs) {
             if (!number.equals(job.optString("number"))) continue;
-            if (Math.abs(job.optLong("stamp") - startedMs) <= SAME_CALL_MS) return true;
+            if ("call_log".equals(job.optString("matched"))) {
+                if (job.optLong("stamp") == startedMs) return true;
+            } else if (Math.abs(job.optLong("stamp") - startedMs) <= SAME_CALL_MS) return true;
         }
         return false;
     }

@@ -157,6 +157,22 @@ public class CaptureUploadTest {
         assertEquals("uploading", AutoCapture.job(c, ID).optString("state"));
     }
 
+    @Test public void staleWorkerCannotUploadAfterWifiCapRearmedItsGeneration() throws Exception {
+        JSONObject job = AutoCapture.job(c, ID).put("generation", 1);
+        AutoCapture.prefs(c).edit().putString("job:" + ID, job.toString()).commit();
+        worker().doWork();
+        assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls);
+        assertEquals("waiting", AutoCapture.job(c, ID).optString("state"));
+    }
+
+    @Test public void wifiCapNeverRearmsADeclinedRecording() throws Exception {
+        AutoCapture.decline(c, ID, SCOPE);
+        AutoCapture.wifiCap(c, ID, System.currentTimeMillis() + CaptureRules.WIFI_CAP_MS);
+        assertEquals("cancelled", AutoCapture.job(c, ID).optString("state"));
+        assertEquals(0, AutoCapture.job(c, ID).optInt("generation"));
+        worker().doWork(); assertEquals(0, fake.uploads);
+    }
+
     void dueIn(long ms) throws Exception {
         AutoCapture.prefs(c).edit().putString("job:" + ID, AutoCapture.job(c, ID).put("due", System.currentTimeMillis() + ms).toString()).commit();
     }

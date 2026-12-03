@@ -138,8 +138,8 @@ final class RecordingMatch {
 
     /**
      * The recording of this call among {@code items}, or null. Ones in
-     * {@code used} belong to other calls. Two plain files that both fit are
-     * too close to tell apart: neither is used.
+     * {@code used} belong to other calls. Multiple fitting files need a manual pick;
+     * filename rank, recency and nearest duration never resolve ambiguity.
      */
     static JSONObject best(List<JSONObject> items, String key, long startedMs, long seconds, Set<String> used, TimeZone zone) {
         List<JSONObject> matches = candidates(items, key, startedMs, seconds, used, zone);

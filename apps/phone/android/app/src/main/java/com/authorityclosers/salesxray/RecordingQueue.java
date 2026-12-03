@@ -107,6 +107,12 @@ final class RecordingQueue {
                         put(entry, "ambiguous", RecordingMatch.candidates(items, entry.optString("key"), entry.optLong("startedMs"), entry.optLong("seconds"), used, TimeZone.getDefault()).size() > 1);
                         continue;
                     }
+                    int callsThatFit = 0;
+                    for (int j = 0; j < queue.length(); j++) {
+                        JSONObject other = queue.optJSONObject(j);
+                        if (RecordingMatch.fit(match, other.optString("key"), other.optLong("startedMs"), other.optLong("seconds"), TimeZone.getDefault()) != RecordingMatch.NONE) callsThatFit++;
+                    }
+                    if (callsThatFit > 1) { put(entry, "ambiguous", true); continue; }
                     put(entry, "ambiguous", false);
                     put(entry, "recording", match);
                     used.add(match.optString("source"));

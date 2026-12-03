@@ -31,11 +31,6 @@ final class CallRecordingPick {
     static final long SKEW_MS = 2_000;
     /** A clock in the file's name earlier than this before the call is an earlier call. */
     static final long NAME_CLOCK_SLACK_MS = 60_000;
-    /** The length check's floor: short calls get at least this much either way. */
-    static final long SHORT_SLACK_MS = 5_000;
-    static final double LENGTH_SLACK = 0.20;
-    /** Two files whose lengths fit this close together can't be told apart. */
-    static final long TIE_MS = 2_000;
     static final int USED_MAX = 200;
 
     static final String PICKED = "picked";
@@ -122,7 +117,7 @@ final class CallRecordingPick {
         List<JSONObject> plain = new ArrayList<>();
         Map<JSONObject, Long> length = new HashMap<>();
         for (JSONObject item : items) {
-            if (item == null) continue;
+            if (item == null || !item.optBoolean("supported", true)) continue;
             if (item.optLong("addedMs") < call.startedMs - SKEW_MS) {
                 stale = true;
                 continue;
@@ -161,7 +156,7 @@ final class CallRecordingPick {
         List<JSONObject> pool = new ArrayList<>(named);
         pool.addAll(plain);
         if (pool.isEmpty()) return new Result(null, other ? OTHER : taken ? USED : stale ? STALE : NONE, items.size());
-        JSONObject chosen = choose(pool, length, call);
+        JSONObject chosen = pool.size() == 1 ? pool.get(0) : null;
         if (chosen == null) return new Result(null, AMBIGUOUS, items.size());
         long ms = length.get(chosen);
         if (ms > 0 && chosen.optLong("durationMs") <= 0) {
@@ -210,14 +205,9 @@ final class CallRecordingPick {
         return Math.abs(ms - startedMs) <= 2L * 24 * 60 * 60 * 1000;
     }
 
-    /** Known lengths only: near the talk time, or no longer than the whole call when that is all there is. */
+    /** Both lengths must be known and fit within 15%; unknown needs manual attach. */
     static boolean lengthFits(long ms, Call call) {
         return RecordingMatch.lengthFits(ms, call.talkSeconds * 1000L);
-    }
-
-    /** A single plausible recording; multiple fits need the rep's choice. */
-    private static JSONObject choose(List<JSONObject> pool, Map<JSONObject, Long> length, Call call) {
-        return pool.size() == 1 ? pool.get(0) : null;
     }
 
     /** How a file is known in the used history: its source and, as a source can change, its name and size. */

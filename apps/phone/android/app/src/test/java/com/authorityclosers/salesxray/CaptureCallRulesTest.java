@@ -91,4 +91,10 @@ public class CaptureCallRulesTest {
         assertTrue(CaptureCallRules.match(List.of(second, first), List.of(file), new HashSet<>(), zone).isEmpty());
     }
 
+    @Test public void aSecondShortCallToSameLeadIsNotCoveredByFirstCallLogJob() throws Exception {
+        List<JSONObject> jobs = List.of(new JSONObject().put("number", lead).put("stamp", start).put("matched", "call_log"));
+        assertTrue(CaptureCallRules.covered(jobs, lead, start));
+        assertFalse(CaptureCallRules.covered(jobs, lead, start + 60_000));
+    }
+
 }

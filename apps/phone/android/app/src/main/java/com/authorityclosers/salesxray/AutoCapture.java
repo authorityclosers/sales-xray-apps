@@ -323,7 +323,7 @@ final class AutoCapture {
                 if (number != null) calls.add(new CaptureCallRules.Call(number, started, seconds));
             }
         } catch (RuntimeException unreadable) {
-            // No call history access or no provider: the file names alone decide, as before.
+            // No call history access or no provider: leave the recording for manual attach.
         }
         return calls;
     }
@@ -545,12 +545,12 @@ final class AutoCapture {
      * stayed "waiting" for 33 minutes.
      */
     static void enqueue(Context c, String id, long delay, Class<? extends ListenableWorker> worker) {
-        OneTimeWorkRequest.Builder upload = new OneTimeWorkRequest.Builder(worker).addTag("sx-auto-capture")
-            .setInputData(new Data.Builder().putString("id", id).build())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build());
         JSONObject queued;
         try { queued = job(c, id); } catch (JSONException unreadable) { return; }
+        OneTimeWorkRequest.Builder upload = new OneTimeWorkRequest.Builder(worker).addTag("sx-auto-capture")
+            .setInputData(new Data.Builder().putString("id", id).putInt("generation", queued.optInt("generation")).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build());
         boolean migrateNetwork = "waiting".equals(queued.optString("state")) && queued.optInt("networkPolicy") < 1;
         boolean startNow = delay <= CaptureRules.UNDO_MS + CaptureRules.UNDO_SLACK_MS;
         if (!startNow) upload.setInitialDelay(delay, TimeUnit.MILLISECONDS);
@@ -558,6 +558,14 @@ final class AutoCapture {
         else if (android.os.Build.VERSION.SDK_INT >= 31) upload.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST);
         WorkManager.getInstance(c).enqueueUniqueWork("sx-capture:" + id,
             migrateNetwork ? ExistingWorkPolicy.REPLACE : ExistingWorkPolicy.KEEP, upload.build());
+        if (worker == CaptureUploadWorker.class && "waiting".equals(queued.optString("state")) &&
+            prefs(c).getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT)) {
+            long wait = Math.max(0, CaptureRules.queuedAt(queued) + CaptureRules.WIFI_CAP_MS - System.currentTimeMillis());
+            WorkManager.getInstance(c).enqueueUniqueWork("sx-capture-wifi-cap:" + id, ExistingWorkPolicy.KEEP,
+                new OneTimeWorkRequest.Builder(CaptureWifiFallback.class).addTag("sx-auto-capture")
+                    .setInputData(new Data.Builder().putString("id", id).build()).setInitialDelay(wait, TimeUnit.MILLISECONDS)
+                    .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build());
+        }
         if (migrateNetwork) {
             try {
                 queued.put("networkPolicy", 1);
@@ -571,6 +579,21 @@ final class AutoCapture {
             } catch (JSONException unreadable) { /* Next flush retries the migration. */ }
         }
     }
+    /** Wake at the cap independently of an old upload's exponential retry backoff. */
+    static synchronized void wifiCap(Context c, String id, long now) throws JSONException {
+        JSONObject job = job(c, id);
+        if (!prefs(c).getBoolean("on", false) || !"waiting".equals(job.optString("state"))) return;
+        if (CaptureRules.waitingForWifi(true, false, CaptureRules.queuedAt(job), now)) return;
+        // An old worker may be between its network check and transition. Its generation cannot start audio now.
+        job.put("generation", job.optInt("generation") + 1).put("networkPolicy", 1);
+        prefs(c).edit().putString("job:" + id, job.toString()).commit();
+        WorkManager.getInstance(c).cancelUniqueWork("sx-capture:" + id);
+        WorkManager.getInstance(c).enqueueUniqueWork("sx-capture:" + id, ExistingWorkPolicy.REPLACE,
+            new OneTimeWorkRequest.Builder(CaptureUploadWorker.class).addTag("sx-auto-capture")
+                .setInputData(new Data.Builder().putString("id", id).putInt("generation", job.optInt("generation")).build())
+                .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build());
+    }
+
     /**
      * Every call on its way (waiting, uploading, analysing) has its upload job again: run at the start of every look,
      * when the app opens and on Try again, before anything that can stop a look early (consent, workspace, an error).
