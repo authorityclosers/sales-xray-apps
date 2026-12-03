@@ -120,8 +120,10 @@ final class CallTracker {
     }
 
     /** Starts the call: straight to the call when the phone allows it, otherwise the dialer with the number in. */
-    JSONObject call(String leadId, String number, String name) {
+    JSONObject call(String leadId, String number, String name, String identity) {
         JSONObject call = new JSONObject();
+        put(call, "appCallId", java.util.UUID.randomUUID().toString());
+        put(call, "identity", identity);
         put(call, "leadId", leadId);
         put(call, "number", number);
         put(call, "name", name);
@@ -138,6 +140,7 @@ final class CallTracker {
         // The page logs this call; its call-history row only times that dial.
         CallLogSync.rememberInApp(activity, number, System.currentTimeMillis());
         CallLogSync.afterDial(activity, call.optLong("startedMs"));
+        TrackedCalls.arm(activity);
         boolean direct = granted(activity, Manifest.permission.CALL_PHONE);
         Uri uri = Uri.fromParts("tel", CaptureRules.dialable(number), null);
         try {
@@ -155,8 +158,14 @@ final class CallTracker {
     }
 
     /** The lead's last call, once it has ended; null while it is still on or when there is none. */
-    JSONObject last(String leadId) {
+    JSONObject last(String leadId, String identity) {
+        org.json.JSONArray pending = TrackedCalls.pending(activity, identity);
+        for (int i = 0; i < pending.length(); i++) {
+            JSONObject pin = pending.optJSONObject(i);
+            if (leadId.equals(pin.optString("leadId"))) return pin;
+        }
         JSONObject call = load();
+        if (call != null && !call.optString("identity").isEmpty()) return null;
         if (call == null || !leadId.equals(call.optString("leadId"))) return null;
         if (System.currentTimeMillis() - call.optLong("startedMs") > KEEP_MS) {
             clear();
@@ -169,9 +178,10 @@ final class CallTracker {
         return call;
     }
 
-    void forget(String leadId) {
+    void forget(String leadId, String identity, String appCallId) {
+        if (!appCallId.isEmpty()) TrackedCalls.handled(activity, identity, appCallId);
         JSONObject call = load();
-        if (call != null && leadId.equals(call.optString("leadId"))) clear();
+        if (call != null && leadId.equals(call.optString("leadId")) && (appCallId.isEmpty() || (appCallId.equals(call.optString("appCallId")) && call.optBoolean("final")))) clear();
     }
 
     /** Back in the app: a call that ended while the app was away is finished here. */
@@ -576,6 +586,7 @@ final class CallTracker {
     }
 
     private synchronized void save(JSONObject call) {
+        TrackedCalls.save(activity, call);
         if (!prefs().edit().putString(LAST, call.toString()).commit())
             throw new IllegalStateException("active_call_not_saved");
     }

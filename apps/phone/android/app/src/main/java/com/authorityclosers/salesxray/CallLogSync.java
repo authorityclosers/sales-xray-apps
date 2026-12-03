@@ -546,6 +546,15 @@ final class CallLogSync {
                 if (own) {
                     call.put("in_app", true);
                 }
+                JSONObject pin = "outgoing".equals(direction) ? TrackedCalls.match(context, scope, number, date) : null;
+                if (pin != null) {
+                    // The pin's stable UUID joins worker-first and browser-first arrivals.
+                    pin.put("confirmation", "call_log");
+                    pin.put("rawType", cursor.getInt(4));
+                    TrackedCalls.decorate(call, pin);
+                } else {
+                    call.put("confirmation", "call_log").put("raw_type", cursor.getInt(4));
+                }
                 calls.add(call);
                 sentRows.put(
                     String.valueOf(cursor.getLong(0)),
@@ -600,7 +609,7 @@ final class CallLogSync {
                 if (backfill) body.put("backfill", true);
             } catch (JSONException error) { return state(context, "error"); }
             if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
-            Response sent = request("POST", base + "/v1/lead-desk/phone-log", base, cookies, body.toString());
+            Response sent = request("POST", base + "/v1/lead-desk/phone-log", base, cookies, body.toString(), scope);
             if (sent.code != 200 || sent.body == null) return state(context, failure(sent.code));
             try {
                 if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
@@ -674,6 +683,9 @@ final class CallLogSync {
 
     /** A JSON request on the seller's session (the web view's cookies), as the page would send it. */
     private static Response request(String method, String address, String origin, String cookies, String body) {
+        return request(method, address, origin, cookies, body, null);
+    }
+    private static Response request(String method, String address, String origin, String cookies, String body, String identity) {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(address).openConnection();
@@ -682,6 +694,7 @@ final class CallLogSync {
             connection.setReadTimeout(20_000);
             connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("Accept", "application/json");
+            if (identity != null) connection.setRequestProperty("X-Auto-Capture-Identity", identity);
             SessionCookies.attach(connection, cookies);
             connection.setRequestProperty("User-Agent", AppUserAgent.current() + " (call-log)");
             if (body != null) {

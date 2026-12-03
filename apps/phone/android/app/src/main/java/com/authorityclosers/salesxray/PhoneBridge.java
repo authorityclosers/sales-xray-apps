@@ -277,11 +277,15 @@ final class PhoneBridge {
                 case "call":
                     placeCall(reply, id, args);
                     break;
+                case "pendingCalls":
+                    calls.onResume();
+                    reply(reply, id, TrackedCalls.pending(activity, args.optString("identity")));
+                    break;
                 case "lastCall":
-                    reply(reply, id, calls.last(args.optString("leadId")));
+                    reply(reply, id, calls.last(args.optString("leadId"), args.optString("identity")));
                     break;
                 case "forgetCall":
-                    calls.forget(args.optString("leadId"));
+                    calls.forget(args.optString("leadId"), args.optString("identity"), args.optString("appCallId"));
                     reply(reply, id, new JSONObject());
                     break;
                 case "openAllFiles":
@@ -787,7 +791,7 @@ final class PhoneBridge {
         // The page's Vibration switch: it sends vibrate false when the seller turned buzzing off.
         if (args.optBoolean("vibrate", true)) main.post(() -> webView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY));
         try {
-            reply(reply, id, calls.call(leadId, number, args.optString("name")));
+            reply(reply, id, calls.call(leadId, number, args.optString("name"), args.optString("identity")));
         } catch (RuntimeException error) {
             fail(reply, id, "call_failed");
         }
@@ -1059,7 +1063,7 @@ final class PhoneBridge {
         });
     }
 
-    private void reply(JavaScriptReplyProxy proxy, String id, JSONObject result) {
+    private void reply(JavaScriptReplyProxy proxy, String id, Object result) {
         JSONObject message = new JSONObject();
         try {
             message.put("id", id);
