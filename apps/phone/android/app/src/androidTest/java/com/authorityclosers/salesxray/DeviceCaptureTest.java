@@ -58,6 +58,26 @@ public class DeviceCaptureTest {
     }
 
     @Test
+    public void trackedPinsSurviveReopenAndAcknowledgeOneQuestionOnly() throws Exception {
+        String scope = "test-workspace:" + java.util.UUID.randomUUID();
+        String first = java.util.UUID.randomUUID().toString(), second = java.util.UUID.randomUUID().toString();
+        for (String id : new String[] { first, second }) {
+            TrackedCalls.save(context(), new JSONObject().put("appCallId", id).put("identity", scope)
+                .put("leadId", "fictional-lead").put("number", "+915555000001")
+                .put("startedMs", 1000).put("endedMs", 11000).put("confirmation", "not_confirmed"));
+        }
+        Context reopened = context().createPackageContext(context().getPackageName(), 0);
+        assertEquals(2, TrackedCalls.pending(reopened, scope).length());
+        assertEquals(0, TrackedCalls.pending(reopened, scope + ":other").length());
+        TrackedCalls.handled(reopened, scope, first);
+        org.json.JSONArray left = TrackedCalls.pending(context(), scope);
+        assertEquals(1, left.length());
+        assertEquals(second, left.getJSONObject(0).getString("appCallId"));
+        TrackedCalls.handled(reopened, scope, second);
+        assertEquals(0, TrackedCalls.pending(context(), scope).length());
+    }
+
+    @Test
     public void trackingDiagnosticExposesNoPhoneNumberOrLeadName() throws Exception {
         JSONObject check = CallCheck.read(context());
         assertTrue(check.has("state"));
