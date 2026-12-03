@@ -145,6 +145,8 @@ final class TrackedCalls {
             if (receipt.equals(pin.optString("ack"))) continue;
             JSONObject answer = api.json("POST", "/v1/lead-desk/phone-log", new JSONObject()
                 .put("device_id", CallLogSync.deviceId(c)).put("calls", new JSONArray().put(payload)), null, false);
+            // Reassigned/stale lead: retain this pin and let subsequent eligible calls proceed.
+            if (PendingCallRules.complete(answer, 1) && answer.optInt("skipped") == 1) continue;
             if (!TrackedCallRules.acknowledged(answer, payload.getString("log_id")))
                 throw new IllegalStateException("tracked_call_not_acknowledged");
             synchronized (LOCK) {
