@@ -366,6 +366,8 @@
       '<header class="sxp-head"><div class="sxp-grab"></div><div class="sxp-title"><h2>Calls on this phone</h2>' +
       '<button type="button" class="sxp-close" aria-label="Close">×</button></div>' +
       '<p class="sxp-sub">Your call recordings and conversations recorded here. Nothing leaves this phone until you tap Analyse.</p>' +
+      '<div class="sxp-watch"><span><b>Call tracking</b><small>Check what this phone saved after a 10-second test call to a lead.</small></span>' +
+      '<button type="button" class="sxp-go" data-act="callcheck">Check</button></div>' +
       recorderCard() +
       callCard() +
       recordCard() +
@@ -440,6 +442,9 @@
     }
     sheet.innerHTML = head + body;
     sheet.querySelector(".sxp-close").addEventListener("click", closeSheet);
+    sheet.querySelector('[data-act="callcheck"]').addEventListener("click", function () {
+      call("callCheck").catch(function () { toast("Could not open call tracking. Try again."); });
+    });
     var toggle = sheet.querySelector(".sxp-switch");
     if (toggle)
       toggle.addEventListener("click", function () {

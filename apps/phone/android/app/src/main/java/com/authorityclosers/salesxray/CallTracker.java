@@ -120,8 +120,10 @@ final class CallTracker {
     }
 
     /** Starts the call: straight to the call when the phone allows it, otherwise the dialer with the number in. */
-    JSONObject call(String leadId, String number, String name) {
+    JSONObject call(String leadId, String number, String name, String identity) {
         JSONObject call = new JSONObject();
+        put(call, "appCallId", java.util.UUID.randomUUID().toString());
+        put(call, "identity", identity);
         put(call, "leadId", leadId);
         put(call, "number", number);
         put(call, "name", name);
@@ -137,6 +139,8 @@ final class CallTracker {
         }
         // The page logs this call; its call-history row only times that dial.
         CallLogSync.rememberInApp(activity, number, System.currentTimeMillis());
+        CallLogSync.afterDial(activity, call.optLong("startedMs"));
+        TrackedCalls.arm(activity);
         boolean direct = granted(activity, Manifest.permission.CALL_PHONE);
         Uri uri = Uri.fromParts("tel", CaptureRules.dialable(number), null);
         try {
@@ -154,8 +158,14 @@ final class CallTracker {
     }
 
     /** The lead's last call, once it has ended; null while it is still on or when there is none. */
-    JSONObject last(String leadId) {
+    JSONObject last(String leadId, String identity) {
+        org.json.JSONArray pending = TrackedCalls.pending(activity, identity);
+        for (int i = 0; i < pending.length(); i++) {
+            JSONObject pin = pending.optJSONObject(i);
+            if (leadId.equals(pin.optString("leadId"))) return pin;
+        }
         JSONObject call = load();
+        if (call != null && !call.optString("identity").isEmpty()) return null;
         if (call == null || !leadId.equals(call.optString("leadId"))) return null;
         if (System.currentTimeMillis() - call.optLong("startedMs") > KEEP_MS) {
             clear();
@@ -168,15 +178,24 @@ final class CallTracker {
         return call;
     }
 
-    void forget(String leadId) {
+    void forget(String leadId, String identity, String appCallId) {
+        if (!appCallId.isEmpty()) TrackedCalls.handled(activity, identity, appCallId);
         JSONObject call = load();
-        if (call != null && leadId.equals(call.optString("leadId"))) clear();
+        if (call != null && leadId.equals(call.optString("leadId")) && (appCallId.isEmpty() || (appCallId.equals(call.optString("appCallId")) && call.optBoolean("final")))) clear();
     }
 
     /** Back in the app: a call that ended while the app was away is finished here. */
     void onResume() {
         JSONObject call = load();
-        if (call == null || !call.isNull("endedMs")) return;
+        if (call == null) return;
+        if (!call.isNull("endedMs")) {
+            // A process may die after saving the end but before the history/recording pass.
+            if (!call.optBoolean("final") && !finishing) {
+                finishing = true;
+                io.execute(() -> settle(call));
+            }
+            return;
+        }
         if (System.currentTimeMillis() - call.optLong("startedMs") < 3_000) return;
         if (phoneBusy()) return;
         finish();
@@ -184,7 +203,11 @@ final class CallTracker {
 
     void onState(int state) {
         if (state == TelephonyManager.CALL_STATE_OFFHOOK) inCall = true;
-        else if (state == TelephonyManager.CALL_STATE_IDLE && inCall) finish();
+        else if (state == TelephonyManager.CALL_STATE_IDLE && inCall) {
+            JSONObject call = load();
+            if (call != null) { put(call, "endObserved", true); save(call); }
+            finish();
+        }
     }
 
     private synchronized void finish() {
@@ -253,6 +276,11 @@ final class CallTracker {
                 if (row != null) {
                     long seconds = row[0];
                     boolean talked = seconds > 0 && row[1] == CallLog.Calls.OUTGOING_TYPE;
+                    put(call, "logId", String.valueOf(row[2]));
+                    put(call, "rawType", row[1]);
+                    Long ring = CallLogRules.ringSeconds(started, ended, seconds, call.optBoolean("endObserved"));
+                    put(call, "ringSeconds", ring == null ? JSONObject.NULL : ring);
+                    put(call, "confirmation", "call_log");
                     put(call, "durationSeconds", talked ? seconds : 0);
                     put(call, "connected", talked);
                     put(call, "result", talked ? "answered" : missed(call, (int) row[1], ended - started));
@@ -265,10 +293,12 @@ final class CallTracker {
         put(call, "durationSeconds", offline ? 0 : JSONObject.NULL);
         put(call, "connected", offline ? false : JSONObject.NULL);
         put(call, "result", offline ? "no_network" : "unknown");
+        put(call, "confirmation", offline ? "network_unavailable" : "not_confirmed");
+        put(call, "ringSeconds", JSONObject.NULL);
     }
 
     private static String missed(JSONObject call, int type, long rangMs) {
-        return CallLogRules.missedResult(type, !call.isNull("network"), rangMs >= RANG_OUT_MS);
+        return CallLogRules.missedResult(type, !call.isNull("network"), call.optBoolean("endObserved") && rangMs >= RANG_OUT_MS);
     }
 
     /**
@@ -311,15 +341,15 @@ final class CallTracker {
      * {talk seconds, type}. The outgoing row, or a declined or blocked one.
      */
     private long[] loggedCall(long started, String digits) {
-        String[] columns = { CallLog.Calls.NUMBER, CallLog.Calls.DURATION, CallLog.Calls.TYPE };
+        String[] columns = { CallLog.Calls.NUMBER, CallLog.Calls.DURATION, CallLog.Calls.TYPE, CallLog.Calls._ID };
         try (
             Cursor cursor = activity
                 .getContentResolver()
                 .query(
                     CallLog.Calls.CONTENT_URI,
                     columns,
-                    CallLog.Calls.DATE + " >= ?",
-                    new String[] { String.valueOf(started - 10_000) },
+                    CallLog.Calls.DATE + " >= ? AND " + CallLog.Calls.DATE + " <= ?",
+                    new String[] { String.valueOf(started - 10_000), String.valueOf(started + CallLogRules.IN_APP_AFTER_MS) },
                     CallLog.Calls.DATE + " DESC"
                 )
         ) {
@@ -330,7 +360,7 @@ final class CallTracker {
                     type != CallLog.Calls.OUTGOING_TYPE && type != CallLog.Calls.REJECTED_TYPE && type != CallLog.Calls.BLOCKED_TYPE
                 ) continue;
                 if (!sameNumber(digits, digits(cursor.getString(0)))) continue;
-                return new long[] { cursor.getLong(1), type };
+                return new long[] { cursor.getLong(1), type, cursor.getLong(3) };
             }
         } catch (RuntimeException ignored) {
             // History unavailable: the person answers by hand.
@@ -556,7 +586,9 @@ final class CallTracker {
     }
 
     private synchronized void save(JSONObject call) {
-        prefs().edit().putString(LAST, call.toString()).apply();
+        TrackedCalls.save(activity, call);
+        if (!prefs().edit().putString(LAST, call.toString()).commit())
+            throw new IllegalStateException("active_call_not_saved");
     }
 
     private synchronized void clear() {
