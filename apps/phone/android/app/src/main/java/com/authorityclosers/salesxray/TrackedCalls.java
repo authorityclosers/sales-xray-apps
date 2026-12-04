@@ -70,41 +70,42 @@ final class TrackedCalls {
         WorkManager.getInstance(c).enqueueUniqueWork("sx-tracked-calls-soon", ExistingWorkPolicy.REPLACE,
             new OneTimeWorkRequest.Builder(CallLogWorker.class).setInitialDelay(1, TimeUnit.MINUTES).setConstraints(online).build());
     }
-    /** One pin fits this row, otherwise no guess. Called only after local lead-book matching. */
-    static JSONObject match(Context c, String scope, String number, long date) {
+    /** One eligible pin fits this provider row; persist its binding before scanning another row. */
+    static JSONObject observe(Context c, String scope, String number, long date, String logId, int type, long seconds) {
         synchronized (LOCK) {
             try {
-                JSONObject found = null;
                 JSONArray rows = read(c);
+                JSONObject pin = TrackedCallRules.match(rows, scope, number, date, logId);
+                if (pin == null) return null;
                 for (int i = 0; i < rows.length(); i++) {
-                    JSONObject row = rows.getJSONObject(i);
-                    if (!scope.equals(row.optString("identity")) || !CaptureRules.samePhone(number, row.optString("number"))) continue;
-                    long start = row.optLong("startedMs");
-                    if (date < start - CallLogRules.IN_APP_BEFORE_MS || date > start + CallLogRules.IN_APP_AFTER_MS) continue;
-                    if (found != null) return null;
-                    found = row;
+                    JSONObject other = rows.getJSONObject(i);
+                    if (scope.equals(other.optString("identity")) && logId.equals(other.optString("logId"))
+                        && !pin.optString("appCallId").equals(other.optString("appCallId"))) return null;
                 }
-                return found;
+                JSONObject measured = TrackedCallRules.measured(pin, logId, type, seconds);
+                if (!measured.has("logStartedMs")) measured.put("logStartedMs", date);
+                for (int i = 0; i < rows.length(); i++)
+                    if (pin.optString("appCallId").equals(rows.getJSONObject(i).optString("appCallId"))) rows.put(i, measured);
+                commit(c, rows);
+                return measured;
             } catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
         }
     }
-    static boolean covers(Context c, String scope, String number, long date) {
+    static boolean covers(Context c, String scope, String number, long date, String logId) {
         synchronized (LOCK) {
-            try {
-                JSONArray rows = read(c);
-                for (int i = 0; i < rows.length(); i++) {
-                    JSONObject row = rows.getJSONObject(i);
-                    long start = row.optLong("startedMs");
-                    if (scope.equals(row.optString("identity")) && CaptureRules.samePhone(number, row.optString("number"))
-                        && date >= start - CallLogRules.IN_APP_BEFORE_MS && date <= start + CallLogRules.IN_APP_AFTER_MS) return true;
-                }
-                return false;
-            } catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
+            try { return TrackedCallRules.covers(read(c), scope, number, date, logId); }
+            catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
+        }
+    }
+    static boolean nearPin(Context c, String scope, String number, long date) {
+        synchronized (LOCK) {
+            try { return TrackedCallRules.nearPin(read(c), scope, number, date); }
+            catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
         }
     }
     static void decorate(JSONObject payload, JSONObject pin) throws JSONException {
         payload.put("app_call_id", pin.getString("appCallId")).put("lead_id", pin.getString("leadId"))
-            .put("started_at", CallLogRules.iso(pin.getLong("startedMs"))).put("in_app", true)
+            .put("started_at", CallLogRules.iso(pin.optLong("logStartedMs", pin.getLong("startedMs")))).put("in_app", true)
             .put("confirmation", pin.optString("confirmation", "not_confirmed"));
         for (String[] key : new String[][] {{"ringSeconds", "ring_seconds"}, {"rawType", "raw_type"}})
             if (pin.has(key[0])) payload.put(key[1], pin.get(key[0]));
@@ -164,25 +165,23 @@ final class TrackedCalls {
         if (ContextCompat.checkSelfPermission(c, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) return;
         long start = pin.optLong("startedMs");
         try (Cursor cursor = c.getContentResolver().query(CallLog.Calls.CONTENT_URI,
-            new String[] {CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DURATION, CallLog.Calls._ID},
+            new String[] {CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DURATION, CallLog.Calls._ID, CallLog.Calls.DATE},
             CallLog.Calls.DATE + " >= ? AND " + CallLog.Calls.DATE + " <= ?",
             new String[] {String.valueOf(start - 10_000), String.valueOf(start + CallLogRules.IN_APP_AFTER_MS)}, CallLog.Calls.DATE + " ASC")) {
             JSONObject found = null;
             while (cursor != null && cursor.moveToNext()) {
-                if (!CaptureRules.samePhone(pin.optString("number"), cursor.getString(0))) continue;
+                if (!TrackedCallRules.eligible(pin, pin.optString("identity"), cursor.getString(0), cursor.getLong(4), cursor.getString(3))) continue;
                 int type = cursor.getInt(1);
                 if (type == CallLog.Calls.INCOMING_TYPE || type == CallLog.Calls.MISSED_TYPE) continue;
                 if (found != null) return; // Two plausible rows: keep Not confirmed.
-                found = new JSONObject().put("type", type).put("seconds", cursor.getLong(2)).put("id", cursor.getString(3));
+                found = new JSONObject().put("type", type).put("seconds", cursor.getLong(2)).put("id", cursor.getString(3)).put("date", cursor.getLong(4));
             }
             if (found == null) return;
-            int type = found.getInt("type");
-            boolean known = type == CallLog.Calls.OUTGOING_TYPE || type == CallLog.Calls.REJECTED_TYPE || type == CallLog.Calls.BLOCKED_TYPE;
-            long seconds = known ? Math.max(0, Math.min(14400, found.getLong("seconds"))) : 0;
-            boolean connected = type == CallLog.Calls.OUTGOING_TYPE && seconds > 0;
-            pin.put("logId", found.getString("id")).put("rawType", type).put("durationSeconds", seconds)
-                .put("confirmation", known ? "call_log" : "not_confirmed").put("connected", known ? connected : JSONObject.NULL)
-                .put("result", known ? connected ? "answered" : "no_answer" : "unknown");
+            JSONObject measured = observe(c, pin.optString("identity"), pin.optString("number"), found.getLong("date"),
+                found.getString("id"), found.getInt("type"), found.getLong("seconds"));
+            if (measured == null || !pin.optString("appCallId").equals(measured.optString("appCallId"))) return;
+            java.util.Iterator<String> keys = measured.keys();
+            while (keys.hasNext()) { String key = keys.next(); pin.put(key, measured.get(key)); }
             if (pin.isNull("endedMs")) pin.put("endedMs", System.currentTimeMillis()).put("final", true);
         } catch (RuntimeException unavailable) { /* Retry on the next Worker pass. */ }
     }

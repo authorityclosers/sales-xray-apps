@@ -272,18 +272,13 @@ final class CallTracker {
         if (corporate && granted(activity, Manifest.permission.READ_CALL_LOG)) {
             long deadline = System.currentTimeMillis() + LOG_WAIT_MS;
             do {
-                long[] row = loggedCall(started, digits);
+                long[] row = loggedCall(call, digits);
                 if (row != null) {
-                    long seconds = row[0];
-                    boolean talked = seconds > 0 && row[1] == CallLog.Calls.OUTGOING_TYPE;
-                    put(call, "logId", String.valueOf(row[2]));
-                    put(call, "rawType", row[1]);
-                    Long ring = CallLogRules.ringSeconds(started, ended, seconds, call.optBoolean("endObserved"));
-                    put(call, "ringSeconds", ring == null ? JSONObject.NULL : ring);
-                    put(call, "confirmation", "call_log");
-                    put(call, "durationSeconds", talked ? seconds : 0);
-                    put(call, "connected", talked);
-                    put(call, "result", talked ? "answered" : missed(call, (int) row[1], ended - started));
+                    JSONObject measured = TrackedCalls.observe(activity, call.optString("identity"), call.optString("number"),
+                        row[3], String.valueOf(row[2]), (int)row[1], row[0]);
+                    if (measured == null || !call.optString("appCallId").equals(measured.optString("appCallId"))) { sleep(POLL_MS); continue; }
+                    for (String key : new String[] {"logId", "logStartedMs", "rawType", "ringSeconds", "confirmation", "durationSeconds", "connected", "result"})
+                        if (measured.has(key)) put(call, key, measured.opt(key));
                     return;
                 }
                 sleep(POLL_MS);
@@ -340,8 +335,9 @@ final class CallTracker {
      * The call to this number since the call started, from the phone's history:
      * {talk seconds, type}. The outgoing row, or a declined or blocked one.
      */
-    private long[] loggedCall(long started, String digits) {
-        String[] columns = { CallLog.Calls.NUMBER, CallLog.Calls.DURATION, CallLog.Calls.TYPE, CallLog.Calls._ID };
+    private long[] loggedCall(JSONObject call, String digits) {
+        long started = call.optLong("startedMs");
+        String[] columns = { CallLog.Calls.NUMBER, CallLog.Calls.DURATION, CallLog.Calls.TYPE, CallLog.Calls._ID, CallLog.Calls.DATE };
         try (
             Cursor cursor = activity
                 .getContentResolver()
@@ -354,14 +350,18 @@ final class CallTracker {
                 )
         ) {
             if (cursor == null) return null;
+            long[] found = null;
             while (cursor.moveToNext()) {
                 int type = cursor.getInt(2);
                 if (
                     type != CallLog.Calls.OUTGOING_TYPE && type != CallLog.Calls.REJECTED_TYPE && type != CallLog.Calls.BLOCKED_TYPE
                 ) continue;
                 if (!sameNumber(digits, digits(cursor.getString(0)))) continue;
-                return new long[] { cursor.getLong(1), type, cursor.getLong(3) };
+                if (!TrackedCallRules.eligible(call, call.optString("identity"), cursor.getString(0), cursor.getLong(4), cursor.getString(3))) continue;
+                if (found != null) return null;
+                found = new long[] { cursor.getLong(1), type, cursor.getLong(3), cursor.getLong(4) };
             }
+            return found;
         } catch (RuntimeException ignored) {
             // History unavailable: the person answers by hand.
         }

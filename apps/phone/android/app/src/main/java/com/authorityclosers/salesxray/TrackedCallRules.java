@@ -11,10 +11,68 @@ final class TrackedCallRules {
         JSONObject copy = new JSONObject(next.toString());
         if (old == null) return copy;
         copy.put("handled", old.optBoolean("handled")).put("ack", old.optString("ack"));
-        if ("call_log".equals(old.optString("confirmation")) && !"call_log".equals(copy.optString("confirmation")))
-            for (String key : new String[] {"confirmation", "durationSeconds", "connected", "result", "logId", "rawType", "ringSeconds"})
+        boolean otherLog = !old.optString("logId").isEmpty() && !copy.optString("logId").isEmpty()
+            && !old.optString("logId").equals(copy.optString("logId"));
+        if (otherLog || ("call_log".equals(old.optString("confirmation")) && !"call_log".equals(copy.optString("confirmation"))))
+            for (String key : new String[] {"confirmation", "durationSeconds", "connected", "result", "logId", "logStartedMs", "rawType", "ringSeconds"})
                 if (old.has(key)) copy.put(key, old.get(key));
+        if (old.optBoolean("endObserved") && old.optLong("endedMs") > 0)
+            copy.put("endObserved", true).put("endedMs", old.getLong("endedMs"));
+        if (!old.isNull("ringSeconds") && copy.isNull("ringSeconds")) copy.put("ringSeconds", old.get("ringSeconds"));
         return copy;
+    }
+    /** Provider start must fit the dial, and a bound pin can only be replayed for its own row. */
+    static boolean eligible(JSONObject pin, String scope, String number, long date, String logId) {
+        if (scope == null || scope.isEmpty() || !scope.equals(pin.optString("identity"))
+            || !CaptureRules.samePhone(number, pin.optString("number"))) return false;
+        long start = pin.optLong("startedMs");
+        if (start <= 0 || date < start - CallLogRules.IN_APP_BEFORE_MS || date > start + CallLogRules.IN_APP_AFTER_MS) return false;
+        if (pin.optBoolean("endObserved") && pin.optLong("endedMs") > 0 && date > pin.optLong("endedMs") + 2_000) return false;
+        String bound = pin.optString("logId");
+        if (!bound.isEmpty()) return bound.equals(logId);
+        return !"call_log".equals(pin.optString("confirmation"));
+    }
+    static JSONObject match(JSONArray rows, String scope, String number, long date, String logId) throws JSONException {
+        JSONObject found = null, bound = null;
+        boolean ambiguous = false;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject pin = rows.getJSONObject(i);
+            if (!eligible(pin, scope, number, date, logId)) continue;
+            if (logId.equals(pin.optString("logId"))) {
+                if (bound != null) return null;
+                bound = pin;
+            } else if (found == null) found = pin;
+            else ambiguous = true;
+        }
+        return bound != null ? bound : ambiguous ? null : found;
+    }
+
+    static boolean covers(JSONArray rows, String scope, String number, long date, String logId) throws JSONException {
+        for (int i = 0; i < rows.length(); i++) if (eligible(rows.getJSONObject(i), scope, number, date, logId)) return true;
+        return false;
+    }
+    /** Old in-app hints cannot turn a different row beside a durable pin into another receipt for it. */
+    static boolean nearPin(JSONArray rows, String scope, String number, long date) throws JSONException {
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject pin = rows.getJSONObject(i);
+            long start = pin.optLong("startedMs");
+            if (scope.equals(pin.optString("identity")) && CaptureRules.samePhone(number, pin.optString("number"))
+                && start > 0 && date >= start - CallLogRules.IN_APP_BEFORE_MS && date <= start + CallLogRules.IN_APP_AFTER_MS) return true;
+        }
+        return false;
+    }
+    static JSONObject measured(JSONObject pin, String logId, int type, long seconds) throws JSONException {
+        JSONObject result = new JSONObject(pin.toString());
+        boolean known = type == 2 || type == 5 || type == 6;
+        long talk = known ? Math.max(0, Math.min(14400, seconds)) : 0;
+        boolean connected = type == 2 && talk > 0;
+        result.put("logId", logId).put("rawType", type).put("durationSeconds", talk)
+            .put("confirmation", known ? "call_log" : "not_confirmed")
+            .put("connected", known ? connected : JSONObject.NULL)
+            .put("result", known ? connected ? "answered" : "no_answer" : "unknown");
+        Long ring = CallLogRules.ringSeconds(pin.optLong("startedMs"), pin.optLong("endedMs"), talk, pin.optBoolean("endObserved"));
+        if (ring != null) result.put("ringSeconds", ring);
+        return merge(pin, result);
     }
     static JSONArray pending(JSONArray rows, String scope) throws JSONException {
         JSONArray out = new JSONArray();

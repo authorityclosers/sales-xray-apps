@@ -536,7 +536,8 @@ final class CallLogSync {
                     continue;
                 }
                 // A call placed from a lead in the app: it times that dial, never a call of its own.
-                boolean own = "outgoing".equals(direction) && CallLogRules.placedInApp(inApp, key, date);
+                boolean own = "outgoing".equals(direction) && CallLogRules.placedInApp(inApp, key, date)
+                    && !TrackedCalls.nearPin(context, scope, number, date);
                 JSONObject call = new JSONObject();
                 call.put("log_id", String.valueOf(cursor.getLong(0)));
                 call.put("number", number);
@@ -546,12 +547,10 @@ final class CallLogSync {
                 if (own) {
                     call.put("in_app", true);
                 }
-                JSONObject pin = "outgoing".equals(direction) ? TrackedCalls.match(context, scope, number, date) : null;
-                if (pin == null && "outgoing".equals(direction) && TrackedCalls.covers(context, scope, number, date)) continue;
+                JSONObject pin = "outgoing".equals(direction) ? TrackedCalls.observe(context, scope, number, date, String.valueOf(rowId), cursor.getInt(4), cursor.getLong(3)) : null;
+                if (pin == null && "outgoing".equals(direction) && TrackedCalls.covers(context, scope, number, date, String.valueOf(rowId))) continue;
                 if (pin != null) {
                     // The pin's stable UUID joins worker-first and browser-first arrivals.
-                    pin.put("confirmation", "call_log");
-                    pin.put("rawType", cursor.getInt(4));
                     TrackedCalls.decorate(call, pin);
                 } else {
                     call.put("confirmation", "call_log").put("raw_type", cursor.getInt(4));
