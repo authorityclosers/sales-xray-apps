@@ -18,7 +18,8 @@ import time
 import zipfile
 
 PACKAGE = 'com.authorityclosers.salesxray.staging'
-HOST = 'app-staging.salesxray.in'
+# switch back when app-staging.salesxray.in DNS exists
+HOST = 'salesxray-staging.authorityclosers.com'
 REPO = 'authorityclosers/sales-xray-apps'
 
 

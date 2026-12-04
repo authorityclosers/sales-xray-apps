@@ -12,7 +12,8 @@ import org.json.JSONObject;
 /** Read-only QA navigation, enabled only in the side-by-side staging package. */
 final class QaProbe {
     static final String PACKAGE = "com.authorityclosers.salesxray.staging";
-    static final String ORIGIN = "https://app-staging.salesxray.in";
+    // switch back when app-staging.salesxray.in DNS exists
+    static final String ORIGIN = "https://salesxray-staging.authorityclosers.com";
     private long started;
     private boolean first = true;
     private String requested;
