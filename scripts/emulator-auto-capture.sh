@@ -29,3 +29,6 @@ adb logcat -c
 adb shell am instrument -w -e class com.authorityclosers.salesxray.CaptureTriggerTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee auto-capture-trigger.txt
 adb logcat -d -s SXTEST | tee -a auto-capture-trigger.txt
 grep -q '^OK (3 tests)' auto-capture-trigger.txt
+# P0-4: durable scoped miss evidence, lost grants and identity-bound state reports.
+adb shell am instrument -w -e class com.authorityclosers.salesxray.CaptureHealthTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee auto-capture-health.txt
+grep -q '^OK (10 tests)' auto-capture-health.txt

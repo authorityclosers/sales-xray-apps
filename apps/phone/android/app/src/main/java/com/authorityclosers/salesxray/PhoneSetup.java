@@ -92,6 +92,7 @@ final class PhoneSetup {
             status.put("newestRecordingMs", newest > 0 ? newest : JSONObject.NULL);
             status.put("device", CallLogSync.deviceId(context));
             status.put("recorderProfile", recorder);
+            status.put("captureHealth", CaptureHealth.snapshot(context, AutoCapture.prefs(context).getString("identity", ""), recorder));
             status.put("needsAllFiles", needsAllFiles);
             status.put("allFilesSupported", recorder.optBoolean("allFilesSupported"));
             // Without All files access (the Play build), the seller picks the recordings folder (S8).

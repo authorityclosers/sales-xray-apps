@@ -38,6 +38,7 @@ final class RecordingReason {
 
     /** For a finished call with no recording: why, in words, with its fix; null when nothing needs saying. */
     static JSONObject check(Context context, JSONObject call) {
+        if (CaptureHealth.noRecorder(context, AutoCapture.prefs(context).getString("identity", ""), RecorderProfile.defaultDialer(context))) return null;
         Boolean connected = call.isNull("connected") ? null : call.optBoolean("connected");
         if (!RecordingReasonRules.worthExplaining(connected, call.optLong("startedMs"), call.optLong("endedMs"))) return null;
         JSONObject status = RecorderProfile.status(context);
@@ -123,6 +124,11 @@ final class RecordingReason {
                 // No Phone app to open: the dialog said where the recording is.
             }
         }
+    }
+
+    /** Capture-health nudges are throttled per account/cause by CaptureHealth, not per process. */
+    static void healthNotice(Context context, JSONObject health) {
+        notify(context, health.optString("title"), health.optString("body"), health.optString("fix"));
     }
 
     private static void notify(Context context, String title, String body, String fix) {
