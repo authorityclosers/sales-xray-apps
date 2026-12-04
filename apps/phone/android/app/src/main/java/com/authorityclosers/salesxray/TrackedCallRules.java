@@ -19,6 +19,13 @@ final class TrackedCallRules {
         if (old.optBoolean("endObserved") && old.optLong("endedMs") > 0)
             copy.put("endObserved", true).put("endedMs", old.getLong("endedMs"));
         if (!old.isNull("ringSeconds") && copy.isNull("ringSeconds")) copy.put("ringSeconds", old.get("ringSeconds"));
+        // Intent time is only for pin correlation. A provider DATE and a live observed
+        // end bound the estimate; reopening the app never supplies a missing end.
+        if ("call_log".equals(copy.optString("confirmation")) && copy.optLong("logStartedMs") > 0) {
+            Long ring = CallLogRules.ringSeconds(copy.optLong("logStartedMs"), copy.optLong("endedMs"),
+                copy.optLong("durationSeconds"), copy.optBoolean("endObserved"));
+            copy.put("ringSeconds", ring == null ? JSONObject.NULL : ring);
+        }
         return copy;
     }
     /** Provider start must fit the dial, and a bound pin can only be replayed for its own row. */
@@ -61,17 +68,15 @@ final class TrackedCallRules {
         }
         return false;
     }
-    static JSONObject measured(JSONObject pin, String logId, int type, long seconds) throws JSONException {
+    static JSONObject measured(JSONObject pin, String logId, long logStartedMs, int type, long seconds) throws JSONException {
         JSONObject result = new JSONObject(pin.toString());
         boolean known = type == 2 || type == 5 || type == 6;
         long talk = known ? Math.max(0, Math.min(14400, seconds)) : 0;
         boolean connected = type == 2 && talk > 0;
-        result.put("logId", logId).put("rawType", type).put("durationSeconds", talk)
+        result.put("logId", logId).put("logStartedMs", logStartedMs).put("rawType", type).put("durationSeconds", talk)
             .put("confirmation", known ? "call_log" : "not_confirmed")
             .put("connected", known ? connected : JSONObject.NULL)
             .put("result", known ? connected ? "answered" : "no_answer" : "unknown");
-        Long ring = CallLogRules.ringSeconds(pin.optLong("startedMs"), pin.optLong("endedMs"), talk, pin.optBoolean("endObserved"));
-        if (ring != null) result.put("ringSeconds", ring);
         return merge(pin, result);
     }
     static JSONArray pending(JSONArray rows, String scope) throws JSONException {

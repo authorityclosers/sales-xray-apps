@@ -61,4 +61,20 @@ public class TrackedCallsTest {
         assertNull(TrackedCalls.observe(context, "other:person", number, start, "244", 2, 0));
         assertEquals(2, TrackedCalls.pending(context, scope).length());
     }
+    @Test public void apk214PredialPauseIsExcludedFromDurableRingAndUploadStart() throws Exception {
+        JSONObject pin = dial("apk214").put("endedMs", start + 46_000).put("endObserved", true);
+        TrackedCalls.save(context, pin);
+        TrackedCalls.observe(context, scope, number, start + 21_000, "254", 2, 0);
+        JSONObject stored = TrackedCalls.pending(context, scope).getJSONObject(0);
+        JSONObject payload = new JSONObject();
+        TrackedCalls.decorate(payload, stored);
+        assertEquals(25, payload.getLong("ring_seconds"));
+        assertEquals(CallLogRules.iso(start + 21_000), payload.getString("started_at"));
+        assertEquals(start, stored.getLong("startedMs"));
+        TrackedCalls.save(context, pin); // Late Activity save cannot erase bound provider evidence.
+        stored = TrackedCalls.pending(context, scope).getJSONObject(0);
+        assertEquals(25, stored.getLong("ringSeconds"));
+        assertEquals(start + 21_000, stored.getLong("logStartedMs"));
+    }
+
 }

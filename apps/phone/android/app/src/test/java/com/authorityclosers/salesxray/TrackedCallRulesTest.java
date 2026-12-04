@@ -53,7 +53,7 @@ public class TrackedCallRulesTest {
         JSONObject app = dial("app-095736", start);
         JSONArray rows = new JSONArray().put(app);
         assertEquals("app-095736", TrackedCallRules.match(rows, "workspace:person", "+15550102020", start, "244").getString("appCallId"));
-        rows.put(0, TrackedCallRules.measured(app, "244", 2, 0));
+        rows.put(0, TrackedCallRules.measured(app, "244", start, 2, 0));
         // Exact Redmi sequence: same lead, separate system-dialer call 87 s later.
         assertNull(TrackedCallRules.match(rows, "workspace:person", "+15550102020", start + 87_000, "245"));
         assertFalse(TrackedCallRules.covers(rows, "workspace:person", "+15550102020", start + 87_000, "245"));
@@ -72,7 +72,7 @@ public class TrackedCallRulesTest {
     }
     @Test public void distinctCallsCanBindDistinctPinsWhileAnExactReplayWinsOverANewCandidate() throws Exception {
         long start = 1_800_000_000_000L;
-        JSONObject first = TrackedCallRules.measured(dial("first", start), "244", 2, 0);
+        JSONObject first = TrackedCallRules.measured(dial("first", start), "244", start, 2, 0);
         JSONObject second = dial("second", start + 87_000);
         JSONArray rows = new JSONArray().put(first).put(second);
         assertEquals("second", TrackedCallRules.match(rows, "workspace:person", "+15550102020", start + 87_000, "245").getString("appCallId"));
@@ -88,19 +88,20 @@ public class TrackedCallRulesTest {
     }
     @Test public void workerReadingKeepsObservedRingButNeverInfersItFromTimeAway() throws Exception {
         long start = 1_800_000_000_000L;
-        JSONObject observed = TrackedCallRules.measured(dial("first", start).put("endObserved", true), "244", 2, 0);
+        JSONObject observed = TrackedCallRules.measured(dial("first", start).put("endObserved", true), "244", start, 2, 0);
         assertEquals(39, observed.getLong("ringSeconds"));
-        JSONObject recovered = TrackedCallRules.measured(dial("second", start).put("endedMs", start + 3_600_000), "245", 2, 0);
+        JSONObject recovered = TrackedCallRules.measured(dial("second", start).put("endedMs", start + 3_600_000), "245", start, 2, 0);
         assertTrue(recovered.isNull("ringSeconds"));
         JSONObject ended = dial("first", start).put("endObserved", true);
         JSONObject oldWorker = new JSONObject(ended.toString()).put("endObserved", false).put("endedMs", start + 3_600_000);
         JSONObject keptEnd = TrackedCallRules.merge(ended, oldWorker);
-        assertEquals(39, TrackedCallRules.measured(keptEnd, "244", 2, 0).getLong("ringSeconds"));
+        assertEquals(39, TrackedCallRules.measured(keptEnd, "244", start, 2, 0).getLong("ringSeconds"));
         JSONObject stale = new JSONObject(observed.toString()).put("ringSeconds", JSONObject.NULL);
         assertEquals(39, TrackedCallRules.merge(observed, stale).getLong("ringSeconds"));
     }
     @Test public void aLateDifferentProviderReadingCannotReplaceTheFirstBinding() throws Exception {
-        JSONObject first = TrackedCallRules.measured(dial("first", 1_800_000_000_000L).put("endObserved", true), "244", 2, 0);
+        long start = 1_800_000_000_000L;
+        JSONObject first = TrackedCallRules.measured(dial("first", start).put("endObserved", true), "244", start, 2, 0);
         JSONObject second = new JSONObject(first.toString()).put("logId", "245").put("durationSeconds", 99).put("connected", true).put("ringSeconds", 0);
         JSONObject result = TrackedCallRules.merge(first, second);
         assertEquals("244", result.getString("logId"));
@@ -108,4 +109,39 @@ public class TrackedCallRulesTest {
         assertFalse(result.getBoolean("connected"));
         assertEquals(39, result.getLong("ringSeconds"));
     }
+    @Test public void apk214PredialPauseIsNotRingingAndIntentTimeStaysAvailableForMatching() throws Exception {
+        long tap = CallLogRules.startedMs("2026-12-04T14:55:56Z"); // 20:25:56 IST
+        long dial = tap + 21_000;
+        JSONObject pin = dial("apk214", tap).put("endedMs", tap + 46_000).put("endObserved", true);
+        JSONObject result = TrackedCallRules.measured(pin, "254", dial, 2, 0);
+        assertEquals(25, result.getLong("ringSeconds"));
+        assertEquals(tap, result.getLong("startedMs"));
+        assertEquals(dial, result.getLong("logStartedMs"));
+        assertFalse(result.getBoolean("connected"));
+        // APK 213: 29 s pre-dial pause, then 38 s ringing, not 66+ seconds.
+        pin = dial("apk213", tap).put("endedMs", tap + 67_000).put("endObserved", true);
+        assertEquals(38, TrackedCallRules.measured(pin, "253", tap + 29_000, 2, 0).getLong("ringSeconds"));
+    }
+    @Test public void providerStartSubtractsTalkAndRequiresObservedEndEvenOnReplay() throws Exception {
+        long tap = 1_800_000_000_000L;
+        JSONObject pin = dial("answered", tap).put("endedMs", tap + 66_000).put("endObserved", true);
+        assertEquals(5, TrackedCallRules.measured(pin, "254", tap + 21_000, 2, 40).getLong("ringSeconds"));
+        pin.put("endObserved", false).put("endedMs", tap + 3_600_000);
+        assertTrue(TrackedCallRules.measured(pin, "254", tap + 21_000, 2, 40).isNull("ringSeconds"));
+        pin.put("endObserved", true).put("endedMs", tap + 20_000);
+        assertTrue(TrackedCallRules.measured(pin, "254", tap + 21_000, 2, 0).isNull("ringSeconds"));
+    }
+    @Test public void staleSnapshotCannotRestorePredialRingOrUndoProviderTime() throws Exception {
+        long tap = 1_800_000_000_000L;
+        JSONObject pin = dial("apk214", tap).put("endedMs", tap + 46_000).put("endObserved", true);
+        JSONObject legacy = new JSONObject(pin.toString()).put("logId", "254").put("logStartedMs", tap + 21_000)
+            .put("confirmation", "call_log").put("durationSeconds", 0).put("ringSeconds", 46);
+        JSONObject result = TrackedCallRules.measured(legacy, "254", tap + 21_000, 2, 0);
+        assertEquals(25, result.getLong("ringSeconds"));
+        assertEquals(25, TrackedCallRules.merge(result, legacy).getLong("ringSeconds"));
+        // Worker may read before the live callback persists its observed end.
+        JSONObject worker = new JSONObject(result.toString()).put("endObserved", false).put("endedMs", tap + 3_600_000);
+        assertEquals(25, TrackedCallRules.merge(result, worker).getLong("ringSeconds"));
+    }
+
 }
