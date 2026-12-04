@@ -30,14 +30,17 @@ public class CaptureUploadTest {
         @Override InputStream source(Context c, JSONObject job) throws Exception { return new FileInputStream(recording); }
     }
     static class FakeApi extends CaptureApi {
+        final Context context;
+        boolean declineOnBook;
         int uploads, plans, attaches; boolean consent = true, report, uploaded, loseReply, otherWorkspace, held;
         String sha;
         // A refusal before any byte is accepted, as the edge and the API send them (Redmi test, 30 Oct 2026).
         int refuse; String refusal = ""; boolean profileComplete = true; Boolean minutes = true;
         // v1.99.0 refuses any call outside the workspace's work hours at /recording-call (Mac, 26 Nov 2026 02:04).
         boolean outsideHours; int recordingCalls, matches; JSONObject lastAttach;
-        FakeApi(Context c) throws Exception { super(c); }
+        FakeApi(Context c) throws Exception { super(c); context = c; }
         @Override JSONObject book() throws Exception {
+            if (declineOnBook) { declineOnBook = false; assertTrue(AutoCapture.decline(context, ID)); }
             return new JSONObject().put("organisation_workspace", true).put("tenant_id", SCOPE.split(":")[0])
                 .put("person_id", otherWorkspace ? ID : SCOPE.split(":")[1]).put("numbers", new JSONArray().put("+12025550123"));
         }
@@ -141,6 +144,95 @@ public class CaptureUploadTest {
         worker().doWork(); assertEquals(0, fake.uploads); assertEquals(0, fake.plans);
         assertEquals("cancelled", AutoCapture.job(c, ID).getString("state"));
     }
+    @Test public void afterCallDeclineSurvivesRestartAndNeverSendsAudio() throws Exception {
+        assertFalse(AutoCapture.decline(c, ID, "other:person"));
+        assertTrue(AutoCapture.decline(c, ID, SCOPE));
+        assertEquals("cancelled", AutoCapture.job(c, ID).optString("state"));
+        AutoCapture.flush(c);
+        worker().doWork();
+        assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls); assertEquals(0, fake.attaches);
+        assertFalse(AutoCapture.decline(c, ID, SCOPE));
+    }
+
+    @Test public void afterCallDeclineReportsTooLateOnceUploadStarted() throws Exception {
+        AutoCapture.save(c, AutoCapture.job(c, ID), "uploading");
+        assertFalse(AutoCapture.decline(c, ID, SCOPE));
+        assertEquals("uploading", AutoCapture.job(c, ID).optString("state"));
+    }
+
+    @Test public void localDeclineNeedsNoApiAndCannotCancelAnotherSavedScope() throws Exception {
+        AutoCapture.prefs(c).edit().putString("identity", "").commit();
+        assertFalse(AutoCapture.decline(c, ID));
+        AutoCapture.prefs(c).edit().putString("identity", "other:person").commit();
+        assertFalse(AutoCapture.decline(c, ID));
+        AutoCapture.prefs(c).edit().putString("identity", SCOPE).commit();
+        assertTrue(AutoCapture.decline(c, ID));
+        worker().doWork();
+        assertEquals("cancelled", AutoCapture.job(c, ID).optString("state"));
+        assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls); assertEquals(0, fake.attaches);
+    }
+
+    @Test public void offlineAfterCallMetadataIsScopedAndContainsNoSourceOrNumber() throws Exception {
+        JSONObject job = AutoCapture.job(c, ID).put("leadId", ID).put("recordingMs", 72000);
+        AutoCapture.prefs(c).edit().putString("job:" + ID, job.toString()).commit();
+        assertEquals(0, AutoCapture.localStates(c, "").length());
+        assertEquals(0, AutoCapture.localStates(c, "other:person").length());
+        JSONObject row = AutoCapture.localStates(c, SCOPE).getJSONObject(0);
+        assertEquals(ID, row.getString("leadId")); assertEquals(72000, row.getLong("recordingMs"));
+        assertTrue(row.getBoolean("canCancel")); assertFalse(row.has("source")); assertFalse(row.has("number"));
+        assertFalse(row.has("identity")); assertFalse(row.has("name"));
+        assertTrue(AutoCapture.decline(c, row.getString("id"), SCOPE));
+        row = AutoCapture.localStates(c, SCOPE).getJSONObject(0);
+        assertEquals("cancelled", row.getString("state")); assertFalse(row.getBoolean("canCancel"));
+        worker().doWork(); assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls);
+    }
+
+    @Test public void localAmbiguityIsVisibleForItsLeadAndSupersededByAJob() throws Exception {
+        String id = "ambiguous-call";
+        JSONObject match = new JSONObject().put("id", id).put("identity", SCOPE).put("leadId", ID)
+            .put("stamp", System.currentTimeMillis()).put("state", "ambiguous");
+        AutoCapture.prefs(c).edit().putString("match:" + id, match.toString())
+            .putString("match:other", new JSONObject(match.toString()).put("identity", "other:person").toString())
+            .putString("match:expired", new JSONObject(match.toString()).put("stamp", 1).toString()).commit();
+        JSONArray rows = AutoCapture.localStates(c, SCOPE);
+        assertEquals(2, rows.length());
+        JSONObject row = rows.getJSONObject(1);
+        assertEquals("ambiguous", row.getString("state")); assertEquals(ID, row.getString("leadId"));
+        assertFalse(row.getBoolean("canCancel")); assertFalse(AutoCapture.decline(c, id, SCOPE));
+        AutoCapture.prefs(c).edit().putString("job:" + id, match.put("state", "cancelled").toString()).commit();
+        assertEquals(2, AutoCapture.localStates(c, SCOPE).length());
+    }
+
+    @Test public void aGateRefusalAfterDeclineCannotReviveTheJobForRetry() throws Exception {
+        fake.declineOnBook = true; fake.otherWorkspace = true;
+        worker().doWork();
+        assertEquals("cancelled", AutoCapture.job(c, ID).optString("state"));
+        fake.otherWorkspace = false;
+        AutoCapture.release(c, fake, SCOPE, System.currentTimeMillis());
+        AutoCapture.flush(c); worker().doWork();
+        assertEquals("cancelled", AutoCapture.job(c, ID).optString("state"));
+        assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls); assertEquals(0, fake.attaches);
+    }
+
+    @Test public void staleWorkerCannotUploadAfterWifiCapRearmedItsGeneration() throws Exception {
+        JSONObject job = AutoCapture.job(c, ID).put("generation", 1);
+        AutoCapture.prefs(c).edit().putString("job:" + ID, job.toString()).commit();
+        worker().doWork();
+        assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls);
+        assertEquals("waiting", AutoCapture.job(c, ID).optString("state"));
+        fake.otherWorkspace = true;
+        worker().doWork();
+        assertEquals("waiting", AutoCapture.job(c, ID).optString("state"));
+    }
+
+    @Test public void wifiCapNeverRearmsADeclinedRecording() throws Exception {
+        AutoCapture.decline(c, ID, SCOPE);
+        AutoCapture.wifiCap(c, ID, System.currentTimeMillis() + CaptureRules.WIFI_CAP_MS);
+        assertEquals("cancelled", AutoCapture.job(c, ID).optString("state"));
+        assertEquals(0, AutoCapture.job(c, ID).optInt("generation"));
+        worker().doWork(); assertEquals(0, fake.uploads);
+    }
+
     void dueIn(long ms) throws Exception {
         AutoCapture.prefs(c).edit().putString("job:" + ID, AutoCapture.job(c, ID).put("due", System.currentTimeMillis() + ms).toString()).commit();
     }

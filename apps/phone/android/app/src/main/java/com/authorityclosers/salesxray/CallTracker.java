@@ -423,7 +423,7 @@ final class CallTracker {
             String duration = media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
             ms = duration == null ? 0 : Long.parseLong(duration);
         } catch (Exception unreadable) {
-            // Still being written, or a format the phone can't read: the time decides alone.
+            // Unknown duration cannot prove an automatic match; keep looking or offer manual attach.
             ms = 0;
         } finally {
             try {

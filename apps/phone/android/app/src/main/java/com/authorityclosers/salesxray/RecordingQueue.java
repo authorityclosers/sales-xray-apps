@@ -88,6 +88,9 @@ final class RecordingQueue {
             if (waiting) {
                 List<JSONObject> items = RecordingScanner.list(context, 200);
                 Set<String> used = used(context, queue);
+                for (JSONObject item : items) {
+                    if (item.optLong("durationMs") <= 0) put(item, "durationMs", OldCalls.length(context, item.optString("source")));
+                }
                 // Oldest call first, so each recording goes to the call it belongs to.
                 for (int i = queue.length() - 1; i >= 0; i--) {
                     JSONObject entry = queue.optJSONObject(i);
@@ -100,7 +103,17 @@ final class RecordingQueue {
                         used,
                         TimeZone.getDefault()
                     );
-                    if (match == null) continue;
+                    if (match == null) {
+                        put(entry, "ambiguous", RecordingMatch.candidates(items, entry.optString("key"), entry.optLong("startedMs"), entry.optLong("seconds"), used, TimeZone.getDefault()).size() > 1);
+                        continue;
+                    }
+                    int callsThatFit = 0;
+                    for (int j = 0; j < queue.length(); j++) {
+                        JSONObject other = queue.optJSONObject(j);
+                        if (RecordingMatch.fit(match, other.optString("key"), other.optLong("startedMs"), other.optLong("seconds"), TimeZone.getDefault()) != RecordingMatch.NONE) callsThatFit++;
+                    }
+                    if (callsThatFit > 1) { put(entry, "ambiguous", true); continue; }
+                    put(entry, "ambiguous", false);
                     put(entry, "recording", match);
                     used.add(match.optString("source"));
                     found++;
@@ -153,6 +166,7 @@ final class RecordingQueue {
                 put(item, "startedMs", entry.optLong("startedMs"));
                 put(item, "seconds", entry.optLong("seconds"));
                 put(item, "direction", entry.optString("direction"));
+                put(item, "ambiguous", entry.optBoolean("ambiguous"));
                 JSONObject recording = entry.optJSONObject("recording");
                 put(item, "recording", recording == null ? JSONObject.NULL : recording);
                 put(item, "looking", CallLogRules.stillLooking(entry, now));

@@ -439,6 +439,17 @@ final class PhoneBridge {
                     });
                     break;
                 }
+                case "autoCaptureLocalStates": {
+                    // Local metadata only: must stay responsive without a network or the scan executor.
+                    reply(reply, id, new JSONObject().put("items", AutoCapture.localStates(activity, args.optString("identity"))));
+                    break;
+                }
+                case "autoCaptureDecline": {
+                    // The origin-restricted page may suppress its local queued upload even offline.
+                    // Reads and uploads still require the current authenticated lead book.
+                    reply(reply, id, new JSONObject().put("declined", AutoCapture.decline(activity, args.optString("id"), args.optString("identity"))));
+                    break;
+                }
                 case "autoCaptureStatus": {
                     final String asked = id;
                     io.execute(() -> {

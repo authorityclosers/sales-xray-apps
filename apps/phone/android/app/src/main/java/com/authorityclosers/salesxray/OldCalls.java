@@ -68,6 +68,7 @@ final class OldCalls {
                 if (OldCallsRules.taken(item, sources, prints, history)) continue;
                 JSONObject check = checks.get(item.optString("source"));
                 if (check != null) put(item, "check", check);
+                if (item.optLong("durationMs") <= 0) put(item, "durationMs", length(context, item.optString("source")));
                 free.add(item);
             }
             OldCallsRules.Result found = OldCallsRules.match(OldCallsRules.calls(args.optJSONArray("calls")), free, zone);
@@ -89,7 +90,7 @@ final class OldCalls {
     }
 
     /** A recording's length in ms, read through the same checks as the bridge's "read"; 0 when unknown. */
-    private static long length(Context context, String source) {
+    static long length(Context context, String source) {
         MediaMetadataRetriever media = new MediaMetadataRetriever();
         try (ParcelFileDescriptor descriptor = RecordingScanner.descriptor(context, source)) {
             media.setDataSource(descriptor.getFileDescriptor());

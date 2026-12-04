@@ -59,9 +59,23 @@ final class CaptureCallRules {
     static boolean covered(List<JSONObject> jobs, String number, long startedMs) {
         for (JSONObject job : jobs) {
             if (!number.equals(job.optString("number"))) continue;
-            if (Math.abs(job.optLong("stamp") - startedMs) <= SAME_CALL_MS) return true;
+            if ("call_log".equals(job.optString("matched"))) {
+                if (job.optLong("stamp") == startedMs) return true;
+            } else if (Math.abs(job.optLong("stamp") - startedMs) <= SAME_CALL_MS) return true;
         }
         return false;
+    }
+
+    /** Both multiple files for one call and one file for multiple calls require a manual pick. */
+    static boolean ambiguous(Call call, List<Call> calls, List<JSONObject> items, Set<String> used, TimeZone zone) {
+        List<JSONObject> candidates = RecordingMatch.candidates(items, key(call.number), call.startedMs, call.seconds, used, zone);
+        if (candidates.size() > 1) return true;
+        if (candidates.isEmpty()) return false;
+        int compatible = 0;
+        for (Call other : calls) {
+            if (RecordingMatch.fit(candidates.get(0), key(other.number), other.startedMs, other.seconds, zone) != RecordingMatch.NONE) compatible++;
+        }
+        return compatible > 1;
     }
 
     /**
@@ -78,12 +92,13 @@ final class CaptureCallRules {
             if (key.length() < 10) continue;
             JSONObject best = RecordingMatch.best(items, key, call.startedMs, call.seconds, used, zone);
             if (best == null) continue;
-            int fit = RecordingMatch.fit(best, key, call.startedMs, call.seconds, zone);
-            if (fit == RecordingMatch.NONE) continue;
-            if (fit == RecordingMatch.PLAIN && best.optLong("durationMs") <= 0) continue;
-            found.put(call, best);
-            used.add(best.optString("source"));
+            int compatibleCalls = 0;
+            for (Call other : newest) {
+                if (RecordingMatch.fit(best, key(other.number), other.startedMs, other.seconds, zone) != RecordingMatch.NONE) compatibleCalls++;
+            }
+            if (compatibleCalls == 1) found.put(call, best);
         }
+        for (JSONObject item : found.values()) used.add(item.optString("source"));
         return found;
     }
 }

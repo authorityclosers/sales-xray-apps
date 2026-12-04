@@ -33,12 +33,11 @@ public class CaptureUploadWorker extends Worker {
         // New terms hold the call until the seller agrees again (TERMS); only turning consent off stops uploads.
         String gap = CaptureRules.consentGap(api.consent(), policy.optString("policy_sha256"));
         if (gap != null) throw new CaptureApi.Hold(gap);
-        if (AutoCapture.prefs(c).getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT)) {
-            ConnectivityManager network = c.getSystemService(ConnectivityManager.class);
-            NetworkCapabilities active = network.getNetworkCapabilities(network.getActiveNetwork());
-            if (active == null || !active.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || network.isActiveNetworkMetered())
-                throw new IOException("waiting_for_wifi");
-        }
+        ConnectivityManager network = c.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities active = network == null ? null : network.getNetworkCapabilities(network.getActiveNetwork());
+        boolean wifi = active != null && active.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !network.isActiveNetworkMetered();
+        if (CaptureRules.waitingForWifi(AutoCapture.prefs(c).getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT),
+            wifi, CaptureRules.queuedAt(job), System.currentTimeMillis())) throw new IOException("waiting_for_wifi");
         if (isStopped()) throw new IOException("stopped");
         return policy;
     }
@@ -97,6 +96,11 @@ public class CaptureUploadWorker extends Worker {
         AutoCapture.log(job.optString("id"), "source " + change + " size " + job.getLong("size") + "->" + size + " saved +" + (saved - job.getLong("saved")) + "ms");
         if (CaptureRules.SOURCE_SETTLING.equals(change)) throw new IOException("recording_settling");
         if (CaptureRules.SOURCE_CHANGED.equals(change)) throw new CaptureApi.Hold(CaptureRules.REVIEW);
+        if ("call_log".equals(job.optString("matched"))) {
+            long duration = OldCalls.length(c, job.getString("source"));
+            if (!RecordingMatch.lengthFits(duration, job.optLong("seconds") * 1000L)) throw new CaptureApi.Hold(CaptureRules.REVIEW);
+            job.put("recordingMs", duration);
+        }
         job.put("size", size).put("saved", saved).remove("sha");
         AutoCapture.save(c, job, "uploading");
     }
@@ -122,6 +126,9 @@ public class CaptureUploadWorker extends Worker {
         try {
             job = AutoCapture.job(c, id);
             if (id == null || !job.has("id")) return Result.success();
+            // Replacement can happen before this stale worker even reads the job. Reject its input
+            // generation now, before any API refusal can change the newer waiting job to held.
+            if (job.optInt("generation") != getInputData().getInt("generation", 0)) return Result.success();
             AutoCapture.log(id, "run " + job.optString("state") + " attempt " + getRunAttemptCount() + " due " + (job.optLong("due") - System.currentTimeMillis()) + "ms");
             if (Arrays.asList("cancelled", "held", "report_ready", "received").contains(job.optString("state"))) return Result.success();
             if (System.currentTimeMillis() < job.optLong("due")) {
@@ -143,7 +150,9 @@ public class CaptureUploadWorker extends Worker {
             JSONObject policy = gate(c, api, job);
             // No bytes before the Undo state has been read again.
             synchronized (AutoCapture.class) {
-                if ("cancelled".equals(AutoCapture.job(c, id).optString("state"))) return Result.success();
+                JSONObject current = AutoCapture.job(c, id);
+                if ("cancelled".equals(current.optString("state")) || isStopped() ||
+                    current.optInt("generation") != getInputData().getInt("generation", 0)) return Result.success();
                 boolean first = "waiting".equals(job.optString("state"));
                 // A run after the upload only follows the analysis (Result.retry while the server works): the call
                 // stays "analysing". Mac, 26 Nov 2026 02:16 (Redmi, 1.0.158): this run said "uploading" again and

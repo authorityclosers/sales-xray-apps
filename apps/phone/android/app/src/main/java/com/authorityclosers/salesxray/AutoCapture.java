@@ -87,7 +87,7 @@ final class AutoCapture {
         work.enqueueUniquePeriodicWork("sx-auto-capture-watch", ExistingPeriodicWorkPolicy.UPDATE,
             new PeriodicWorkRequest.Builder(CaptureWatchWorker.class, 15, TimeUnit.MINUTES)
                 .addTag("sx-auto-capture").setConstraints(new Constraints.Builder()
-                    .setRequiredNetworkType(wifi ? NetworkType.UNMETERED : NetworkType.CONNECTED).build()).build());
+                    .setRequiredNetworkType(NetworkType.CONNECTED).build()).build());
         // The look right after each call ends (CaptureTrigger); the watch above stays the fallback.
         CaptureTrigger.arm(c);
         // Held and waiting calls go back in the queue on this first look.
@@ -204,53 +204,14 @@ final class AutoCapture {
         if (expired > 0) attention(c, CaptureRules.EXPIRED, expired);
         boolean calling = CaptureTrigger.inCall(c);
         long window = Math.max(prefs(c).getLong("since", now), now - CaptureRules.KEEP_MS);
-        List<RecordingFolder.Document> unnamed = new ArrayList<>();
+        // Every automatic file, even one named after a number, needs the call history's talk time.
+        List<RecordingFolder.Document> candidates = new ArrayList<>();
         for (RecordingFolder.Document doc : recordings(c, window)) {
             if (!audio(doc)) continue;
             seen.files++;
-            if (!CaptureRules.settled(doc.modifiedMs, now, calling)) continue;
-            String number = CaptureRules.number(doc.name, doc.modifiedMs, now,
-                prefs(c).getLong("since", now), TimeZone.getDefault(), book);
-            if (number == null) { unnamed.add(doc); continue; }
-            seen.matched++;
-            long stamp = RecordingMatch.read(doc.name, TimeZone.getDefault()).stampMs;
-            String id = CaptureRules.id(CaptureRules.identity(book), number, stamp);
-            if (prefs(c).contains("job:" + id) || prefs(c).contains("refused:" + id)) continue;
-            long seconds;
-            MediaMetadataRetriever media = new MediaMetadataRetriever();
-            try {
-                media.setDataSource(c, doc.uri);
-                seconds = Long.parseLong(media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)) / 1000;
-            } catch (Exception unsupported) { continue; }
-            finally { media.release(); }
-            if (seconds <= 0 || seconds > 14400 || doc.modifiedMs < stamp + seconds * 1000 - 5000) continue;
-            JSONObject call;
-            try { call = api.json("POST", "/v1/lead-desk/recording-call", new JSONObject()
-                .put("command_id", id).put("number", number).put("started_at", CallLogRules.iso(stamp))
-                .put("duration_seconds", seconds), id, false);
-            } catch (CaptureApi.Failure rejected) {
-                JSONObject found = new JSONObject().put("identity", CaptureRules.identity(book))
-                    .put("source", doc.source).put("name", doc.name).put("number", number)
-                    .put("stamp", stamp).put("saved", doc.modifiedMs).put("size", doc.size).put("seconds", seconds);
-                if (refused(c, api, id, number, rejected, found)) continue;
-                // Another workspace's call: the next scan (back in this workspace) may take it.
-                if (rejected.code == 409 || rejected.code == 422 || rejected.code == 404) continue;
-                throw rejected;
-            }
-            JSONObject job = new JSONObject().put("id", id).put("identity", CaptureRules.identity(book))
-                .put("source", doc.source).put("name", doc.name).put("number", number)
-                .put("stamp", stamp).put("saved", doc.modifiedMs).put("size", doc.size)
-                .put("seconds", seconds).put("leadId", call.getString("lead_id"))
-                .put("eventId", call.getString("event_id")).put("leadName", call.optString("lead_name", "lead"))
-                .put("state", "waiting").put("due", System.currentTimeMillis() + CaptureRules.UNDO_MS);
-            // Commit before scheduling. A process restart sees the same job and submission id.
-            prefs(c).edit().putString("job:" + id, job.toString()).commit();
-            notice(c, id, "Call with " + job.optString("leadName", "lead") + " waiting for upload", "Uploads in 60 seconds. Undo keeps this recording on your phone.", true);
-            enqueue(c, id, CaptureRules.UNDO_MS);
-            log(id, "made by name, " + doc.source.substring(0, Math.max(0, doc.source.indexOf(':'))));
+            if (CaptureRules.settled(doc.modifiedMs, now, calling)) candidates.add(doc);
         }
-        // Recordings named after a contact (or with no number): the call history says which lead call they are.
-        seen.matched += byCallLog(c, api, book, unnamed, window, now);
+        seen.matched += byCallLog(c, api, book, candidates, window, now);
         release(c, api, CaptureRules.identity(book), now);
         // Recover a process death between saving a job and enqueueing it.
         flush(c);
@@ -303,6 +264,19 @@ final class AutoCapture {
                 .put("durationMs", length).put("source", source));
             docs.put(source, doc);
         }
+        // Keep ambiguity local so the after-call sheet can offer manual attach without an upload job.
+        for (CaptureCallRules.Call call : calls) {
+            String id = CaptureRules.id(identity, call.number, call.startedMs);
+            String key = "match:" + id;
+            if (CaptureCallRules.ambiguous(call, calls, items, used, TimeZone.getDefault())) {
+                JSONObject match = new JSONObject().put("id", id).put("identity", identity)
+                    .put("stamp", call.startedMs).put("seconds", call.seconds).put("state", "ambiguous");
+                // Resolve only this on-device lead-book match; personal numbers never reach this path.
+                JSONObject lead = api.leadMatch(call.number);
+                if (lead != null) match.put("leadId", lead.optString("lead_id"));
+                prefs(c).edit().putString(key, match.toString()).commit();
+            } else prefs(c).edit().remove(key).commit();
+        }
         int made = 0;
         for (Map.Entry<CaptureCallRules.Call, JSONObject> found : CaptureCallRules.match(calls, items, used, TimeZone.getDefault()).entrySet()) {
             CaptureCallRules.Call call = found.getKey();
@@ -327,7 +301,8 @@ final class AutoCapture {
                 .put("stamp", call.startedMs).put("saved", doc.modifiedMs).put("size", doc.size)
                 .put("seconds", call.seconds).put("leadId", logged.getString("lead_id"))
                 .put("eventId", logged.getString("event_id")).put("leadName", logged.optString("lead_name", "lead"))
-                .put("state", "waiting").put("due", System.currentTimeMillis() + CaptureRules.UNDO_MS);
+                .put("recordingMs", found.getValue().optLong("durationMs"))
+                .put("queuedAt", System.currentTimeMillis()).put("state", "waiting").put("due", System.currentTimeMillis() + CaptureRules.UNDO_MS);
             prefs(c).edit().putString("job:" + id, job.toString()).commit();
             notice(c, id, "Call with " + job.optString("leadName", "lead") + " waiting for upload", "Uploads in 60 seconds. Undo keeps this recording on your phone.", true);
             enqueue(c, id, CaptureRules.UNDO_MS);
@@ -352,7 +327,7 @@ final class AutoCapture {
                 if (number != null) calls.add(new CaptureCallRules.Call(number, started, seconds));
             }
         } catch (RuntimeException unreadable) {
-            // No call history access or no provider: the file names alone decide, as before.
+            // No call history access or no provider: leave the recording for manual attach.
         }
         return calls;
     }
@@ -399,7 +374,7 @@ final class AutoCapture {
             .put("number", number).put("stamp", call.startedMs).put("saved", file.lastModified())
             .put("size", file.length()).put("seconds", seconds).put("leadId", made.getString("lead_id"))
             .put("eventId", made.getString("event_id")).put("leadName", made.optString("lead_name", "lead"))
-            .put("state", "waiting").put("due", System.currentTimeMillis() + CaptureRules.UNDO_MS);
+            .put("queuedAt", System.currentTimeMillis()).put("state", "waiting").put("due", System.currentTimeMillis() + CaptureRules.UNDO_MS);
         prefs(c).edit().putString("job:" + id, job.toString()).commit();
         notice(c, id, "Call with " + job.optString("leadName", "lead") + " waiting for upload", "Uploads in 60 seconds. Undo keeps this recording on your phone.", true);
         enqueue(c, id, CaptureRules.UNDO_MS);
@@ -436,9 +411,14 @@ final class AutoCapture {
         return reason.isEmpty() ? CaptureRules.ACCESS : reason;
     }
     /** A call waits on this phone: the seller hears why, and the watch retries it when it can. */
-    static void hold(Context c, JSONObject job, String reason) {
+    static synchronized void hold(Context c, JSONObject job, String reason) {
         if (job == null || !job.has("id")) return;
         try {
+            JSONObject current = job(c, job.getString("id"));
+            // A gate can fail after the rep declined or the Wi-Fi cap replaced this worker.
+            // That stale refusal must never revive a cancelled job for a later automatic retry.
+            if ("cancelled".equals(current.optString("state")) ||
+                current.optInt("generation") != job.optInt("generation")) return;
             job.put("hold", reason).put("heldAt", System.currentTimeMillis());
             save(c, job, "held");
         } catch (JSONException unreadable) { return; }
@@ -541,15 +521,44 @@ final class AutoCapture {
                     if (api.json("GET", "/v1/conversation/acquisition/submissions/" + sid, null, null, false).optBoolean("has_report")) save(c, job, "report_ready");
                 } catch (Exception unavailable) { /* Keep the last confirmed state. */ }
             }
-            JSONObject state = new JSONObject().put("eventId", job.optString("eventId")).put("state", job.optString("state"))
-                .put("id", job.optString("id")).put("leadId", job.optString("leadId")).put("leadName", job.optString("leadName", "lead"))
-                .put("stamp", job.optLong("stamp")).put("seconds", job.optLong("seconds")).put("due", job.optLong("due"))
-                .put("uploadedAt", job.optLong("uploadedAt")).put("matched", job.optString("matched", "name"));
-            if ("held".equals(job.optString("state"))) state.put("hold", reason(job));
+            JSONObject state = localState(job);
             states.put(state);
+        }
+        for (Map.Entry<String, ?> entry : prefs(c).getAll().entrySet()) {
+            if (!entry.getKey().startsWith("match:")) continue;
+            JSONObject match = new JSONObject(String.valueOf(entry.getValue()));
+            if (!identity.equals(match.optString("identity")) || System.currentTimeMillis() - match.optLong("stamp") > CaptureRules.KEEP_MS) continue;
+            if (!prefs(c).contains("job:" + match.optString("id"))) states.put(match);
         }
         return states;
     }
+    /** Queue metadata for the after-call controls, including offline. Never reads or sends audio. */
+    static JSONArray localStates(Context c, String identity) throws JSONException {
+        JSONArray states = new JSONArray();
+        if (identity.isEmpty() || !identity.equals(prefs(c).getString("identity", ""))) return states;
+        for (JSONObject job : jobs(c)) {
+            if (identity.equals(job.optString("identity"))) states.put(localState(job));
+        }
+        for (Map.Entry<String, ?> entry : prefs(c).getAll().entrySet()) {
+            if (!entry.getKey().startsWith("match:")) continue;
+            JSONObject match = new JSONObject(String.valueOf(entry.getValue()));
+            if (identity.equals(match.optString("identity")) && System.currentTimeMillis() - match.optLong("stamp") <= CaptureRules.KEEP_MS &&
+                !prefs(c).contains("job:" + match.optString("id"))) states.put(localState(match));
+        }
+        return states;
+    }
+
+    private static JSONObject localState(JSONObject job) throws JSONException {
+        JSONObject state = new JSONObject().put("eventId", job.optString("eventId")).put("state", job.optString("state"))
+            .put("id", job.optString("id")).put("leadId", job.optString("leadId")).put("leadName", job.optString("leadName", "lead"))
+            .put("stamp", job.optLong("stamp")).put("seconds", job.optLong("seconds")).put("due", job.optLong("due"))
+            .put("recordingMs", job.optLong("recordingMs", job.optLong("seconds") * 1000L))
+            .put("canCancel", "waiting".equals(job.optString("state"))).put("uploadedAt", job.optLong("uploadedAt"))
+            .put("matched", job.optString("matched", "name"));
+        if ("held".equals(job.optString("state"))) state.put("hold", reason(job));
+        return state;
+    }
+
     /**
      * A call's submission id: from its call event, or, for a recording "Upload anyway" put on its lead with no call
      * event (onLead), from the job itself. The same id on every retry.
@@ -567,17 +576,55 @@ final class AutoCapture {
      * stayed "waiting" for 33 minutes.
      */
     static void enqueue(Context c, String id, long delay, Class<? extends ListenableWorker> worker) {
-        boolean wifi = prefs(c).getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT);
+        JSONObject queued;
+        try { queued = job(c, id); } catch (JSONException unreadable) { return; }
         OneTimeWorkRequest.Builder upload = new OneTimeWorkRequest.Builder(worker).addTag("sx-auto-capture")
-            .setInputData(new Data.Builder().putString("id", id).build())
+            .setInputData(new Data.Builder().putString("id", id).putInt("generation", queued.optInt("generation")).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .setConstraints(new Constraints.Builder().setRequiredNetworkType(wifi ? NetworkType.UNMETERED : NetworkType.CONNECTED).build());
+            .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build());
+        boolean migrateNetwork = "waiting".equals(queued.optString("state")) && queued.optInt("networkPolicy") < 1;
         boolean startNow = delay <= CaptureRules.UNDO_MS + CaptureRules.UNDO_SLACK_MS;
         if (!startNow) upload.setInitialDelay(delay, TimeUnit.MILLISECONDS);
         // Before Android 12 WorkManager runs expedited work as a foreground service, which this app has none of.
         else if (android.os.Build.VERSION.SDK_INT >= 31) upload.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST);
-        WorkManager.getInstance(c).enqueueUniqueWork("sx-capture:" + id, ExistingWorkPolicy.KEEP, upload.build());
+        WorkManager.getInstance(c).enqueueUniqueWork("sx-capture:" + id,
+            migrateNetwork ? ExistingWorkPolicy.REPLACE : ExistingWorkPolicy.KEEP, upload.build());
+        if (worker == CaptureUploadWorker.class && "waiting".equals(queued.optString("state")) &&
+            prefs(c).getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT)) {
+            long wait = Math.max(0, CaptureRules.queuedAt(queued) + CaptureRules.WIFI_CAP_MS - System.currentTimeMillis());
+            WorkManager.getInstance(c).enqueueUniqueWork("sx-capture-wifi-cap:" + id, ExistingWorkPolicy.KEEP,
+                new OneTimeWorkRequest.Builder(CaptureWifiFallback.class).addTag("sx-auto-capture")
+                    .setInputData(new Data.Builder().putString("id", id).build()).setInitialDelay(wait, TimeUnit.MILLISECONDS)
+                    .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build());
+        }
+        if (migrateNetwork) {
+            try {
+                queued.put("networkPolicy", 1);
+                if (!queued.has("queuedAt")) queued.put("queuedAt", CaptureRules.queuedAt(queued));
+                // Persist only scheduling metadata; never overwrite a concurrent cancellation or worker state.
+                synchronized (AutoCapture.class) {
+                    JSONObject current = job(c, id);
+                    current.put("networkPolicy", 1).put("queuedAt", queued.optLong("queuedAt"));
+                    prefs(c).edit().putString("job:" + id, current.toString()).commit();
+                }
+            } catch (JSONException unreadable) { /* Next flush retries the migration. */ }
+        }
     }
+    /** Wake at the cap independently of an old upload's exponential retry backoff. */
+    static synchronized void wifiCap(Context c, String id, long now) throws JSONException {
+        JSONObject job = job(c, id);
+        if (!prefs(c).getBoolean("on", false) || !"waiting".equals(job.optString("state"))) return;
+        if (CaptureRules.waitingForWifi(true, false, CaptureRules.queuedAt(job), now)) return;
+        // An old worker may be between its network check and transition. Its generation cannot start audio now.
+        job.put("generation", job.optInt("generation") + 1).put("networkPolicy", 1);
+        prefs(c).edit().putString("job:" + id, job.toString()).commit();
+        WorkManager.getInstance(c).cancelUniqueWork("sx-capture:" + id);
+        WorkManager.getInstance(c).enqueueUniqueWork("sx-capture:" + id, ExistingWorkPolicy.REPLACE,
+            new OneTimeWorkRequest.Builder(CaptureUploadWorker.class).addTag("sx-auto-capture")
+                .setInputData(new Data.Builder().putString("id", id).putInt("generation", job.optInt("generation")).build())
+                .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build());
+    }
+
     /**
      * Every call on its way (waiting, uploading, analysing) has its upload job again: run at the start of every look,
      * when the app opens and on Try again, before anything that can stop a look early (consent, workspace, an error).
@@ -610,6 +657,22 @@ final class AutoCapture {
         enqueue(c, id, 0);
         return true;
     }
+    /** Shares the worker's transition lock: a successful decline is durable before any bytes leave. */
+    static synchronized boolean decline(Context c, String id, String identity) throws JSONException {
+        JSONObject job = job(c, id);
+        if (!identity.equals(job.optString("identity")) || !"waiting".equals(job.optString("state"))) return false;
+        save(c, job, "cancelled");
+        WorkManager.getInstance(c).cancelUniqueWork("sx-capture:" + id);
+        notice(c, id, "Call upload cancelled", "The recording stays on your phone.", false);
+        return true;
+    }
+
+    /** Local suppression needs no network and cannot wait behind a scan's API requests. */
+    static boolean decline(Context c, String id) throws JSONException {
+        String identity = prefs(c).getString("identity", "");
+        return !identity.isEmpty() && decline(c, id, identity);
+    }
+
     static void save(Context c, JSONObject job, String state) throws JSONException {
         job.put("state", state);
         SharedPreferences.Editor edit = prefs(c).edit();
