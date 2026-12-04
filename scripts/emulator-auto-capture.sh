@@ -32,3 +32,7 @@ grep -q '^OK (3 tests)' auto-capture-trigger.txt
 # P0-4: durable scoped miss evidence, lost grants and identity-bound state reports.
 adb shell am instrument -w -e class com.authorityclosers.salesxray.CaptureHealthTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee auto-capture-health.txt
 grep -q '^OK (12 tests)' auto-capture-health.txt
+
+# P0-1 phone failures: provider-row binding, restart replay and observed-ring preservation.
+adb shell am instrument -w -e class com.authorityclosers.salesxray.TrackedCallsTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee auto-capture-tracked-calls.txt
+grep -q '^OK (4 tests)' auto-capture-tracked-calls.txt
