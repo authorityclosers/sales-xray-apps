@@ -65,7 +65,8 @@ jobs:
           path: platform
           persist-credentials: false
       - name: Bundle staging web copy (S9)
-        run: bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app-staging.salesxray.in
+          # switch back when app-staging.salesxray.in DNS exists
+        run: bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web salesxray-staging.authorityclosers.com
       - name: Durable QA key (manual staging runs only)
         if: github.event_name == 'workflow_dispatch'
         env:
