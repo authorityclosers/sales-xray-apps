@@ -126,6 +126,9 @@ public class CaptureUploadWorker extends Worker {
         try {
             job = AutoCapture.job(c, id);
             if (id == null || !job.has("id")) return Result.success();
+            // Replacement can happen before this stale worker even reads the job. Reject its input
+            // generation now, before any API refusal can change the newer waiting job to held.
+            if (job.optInt("generation") != getInputData().getInt("generation", 0)) return Result.success();
             AutoCapture.log(id, "run " + job.optString("state") + " attempt " + getRunAttemptCount() + " due " + (job.optLong("due") - System.currentTimeMillis()) + "ms");
             if (Arrays.asList("cancelled", "held", "report_ready", "received").contains(job.optString("state"))) return Result.success();
             if (System.currentTimeMillis() < job.optLong("due")) {
