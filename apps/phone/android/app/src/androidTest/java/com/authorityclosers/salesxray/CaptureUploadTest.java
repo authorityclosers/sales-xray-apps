@@ -172,6 +172,37 @@ public class CaptureUploadTest {
         assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls); assertEquals(0, fake.attaches);
     }
 
+    @Test public void offlineAfterCallMetadataIsScopedAndContainsNoSourceOrNumber() throws Exception {
+        JSONObject job = AutoCapture.job(c, ID).put("leadId", ID).put("recordingMs", 72000);
+        AutoCapture.prefs(c).edit().putString("job:" + ID, job.toString()).commit();
+        assertEquals(0, AutoCapture.localStates(c, "").length());
+        assertEquals(0, AutoCapture.localStates(c, "other:person").length());
+        JSONObject row = AutoCapture.localStates(c, SCOPE).getJSONObject(0);
+        assertEquals(ID, row.getString("leadId")); assertEquals(72000, row.getLong("recordingMs"));
+        assertTrue(row.getBoolean("canCancel")); assertFalse(row.has("source")); assertFalse(row.has("number"));
+        assertFalse(row.has("identity")); assertFalse(row.has("name"));
+        assertTrue(AutoCapture.decline(c, row.getString("id"), SCOPE));
+        row = AutoCapture.localStates(c, SCOPE).getJSONObject(0);
+        assertEquals("cancelled", row.getString("state")); assertFalse(row.getBoolean("canCancel"));
+        worker().doWork(); assertEquals(0, fake.uploads); assertEquals(0, fake.recordingCalls);
+    }
+
+    @Test public void localAmbiguityIsVisibleForItsLeadAndSupersededByAJob() throws Exception {
+        String id = "ambiguous-call";
+        JSONObject match = new JSONObject().put("id", id).put("identity", SCOPE).put("leadId", ID)
+            .put("stamp", System.currentTimeMillis()).put("state", "ambiguous");
+        AutoCapture.prefs(c).edit().putString("match:" + id, match.toString())
+            .putString("match:other", new JSONObject(match.toString()).put("identity", "other:person").toString())
+            .putString("match:expired", new JSONObject(match.toString()).put("stamp", 1).toString()).commit();
+        JSONArray rows = AutoCapture.localStates(c, SCOPE);
+        assertEquals(2, rows.length());
+        JSONObject row = rows.getJSONObject(1);
+        assertEquals("ambiguous", row.getString("state")); assertEquals(ID, row.getString("leadId"));
+        assertFalse(row.getBoolean("canCancel")); assertFalse(AutoCapture.decline(c, id, SCOPE));
+        AutoCapture.prefs(c).edit().putString("job:" + id, match.put("state", "cancelled").toString()).commit();
+        assertEquals(2, AutoCapture.localStates(c, SCOPE).length());
+    }
+
     @Test public void aGateRefusalAfterDeclineCannotReviveTheJobForRetry() throws Exception {
         fake.declineOnBook = true; fake.otherWorkspace = true;
         worker().doWork();

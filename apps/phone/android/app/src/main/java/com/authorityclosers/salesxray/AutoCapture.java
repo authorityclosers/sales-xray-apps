@@ -269,8 +269,12 @@ final class AutoCapture {
             String id = CaptureRules.id(identity, call.number, call.startedMs);
             String key = "match:" + id;
             if (CaptureCallRules.ambiguous(call, calls, items, used, TimeZone.getDefault())) {
-                prefs(c).edit().putString(key, new JSONObject().put("id", id).put("identity", identity)
-                    .put("stamp", call.startedMs).put("seconds", call.seconds).put("state", "ambiguous").toString()).commit();
+                JSONObject match = new JSONObject().put("id", id).put("identity", identity)
+                    .put("stamp", call.startedMs).put("seconds", call.seconds).put("state", "ambiguous");
+                // Resolve only this on-device lead-book match; personal numbers never reach this path.
+                JSONObject lead = api.leadMatch(call.number);
+                if (lead != null) match.put("leadId", lead.optString("lead_id"));
+                prefs(c).edit().putString(key, match.toString()).commit();
             } else prefs(c).edit().remove(key).commit();
         }
         int made = 0;
@@ -517,12 +521,7 @@ final class AutoCapture {
                     if (api.json("GET", "/v1/conversation/acquisition/submissions/" + sid, null, null, false).optBoolean("has_report")) save(c, job, "report_ready");
                 } catch (Exception unavailable) { /* Keep the last confirmed state. */ }
             }
-            JSONObject state = new JSONObject().put("eventId", job.optString("eventId")).put("state", job.optString("state"))
-                .put("id", job.optString("id")).put("leadId", job.optString("leadId")).put("leadName", job.optString("leadName", "lead"))
-                .put("stamp", job.optLong("stamp")).put("seconds", job.optLong("seconds")).put("due", job.optLong("due"))
-                .put("recordingMs", job.optLong("recordingMs", job.optLong("seconds") * 1000L))
-                .put("canCancel", "waiting".equals(job.optString("state"))).put("uploadedAt", job.optLong("uploadedAt")).put("matched", job.optString("matched", "name"));
-            if ("held".equals(job.optString("state"))) state.put("hold", reason(job));
+            JSONObject state = localState(job);
             states.put(state);
         }
         for (Map.Entry<String, ?> entry : prefs(c).getAll().entrySet()) {
@@ -533,6 +532,33 @@ final class AutoCapture {
         }
         return states;
     }
+    /** Queue metadata for the after-call controls, including offline. Never reads or sends audio. */
+    static JSONArray localStates(Context c, String identity) throws JSONException {
+        JSONArray states = new JSONArray();
+        if (identity.isEmpty() || !identity.equals(prefs(c).getString("identity", ""))) return states;
+        for (JSONObject job : jobs(c)) {
+            if (identity.equals(job.optString("identity"))) states.put(localState(job));
+        }
+        for (Map.Entry<String, ?> entry : prefs(c).getAll().entrySet()) {
+            if (!entry.getKey().startsWith("match:")) continue;
+            JSONObject match = new JSONObject(String.valueOf(entry.getValue()));
+            if (identity.equals(match.optString("identity")) && System.currentTimeMillis() - match.optLong("stamp") <= CaptureRules.KEEP_MS &&
+                !prefs(c).contains("job:" + match.optString("id"))) states.put(localState(match));
+        }
+        return states;
+    }
+
+    private static JSONObject localState(JSONObject job) throws JSONException {
+        JSONObject state = new JSONObject().put("eventId", job.optString("eventId")).put("state", job.optString("state"))
+            .put("id", job.optString("id")).put("leadId", job.optString("leadId")).put("leadName", job.optString("leadName", "lead"))
+            .put("stamp", job.optLong("stamp")).put("seconds", job.optLong("seconds")).put("due", job.optLong("due"))
+            .put("recordingMs", job.optLong("recordingMs", job.optLong("seconds") * 1000L))
+            .put("canCancel", "waiting".equals(job.optString("state"))).put("uploadedAt", job.optLong("uploadedAt"))
+            .put("matched", job.optString("matched", "name"));
+        if ("held".equals(job.optString("state"))) state.put("hold", reason(job));
+        return state;
+    }
+
     /**
      * A call's submission id: from its call event, or, for a recording "Upload anyway" put on its lead with no call
      * event (onLead), from the job itself. The same id on every retry.
