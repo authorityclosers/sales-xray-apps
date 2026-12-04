@@ -35,4 +35,4 @@ grep -q '^OK (12 tests)' auto-capture-health.txt
 
 # P0-1 phone failures: provider-row binding, restart replay and observed-ring preservation.
 adb shell am instrument -w -e class com.authorityclosers.salesxray.TrackedCallsTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee auto-capture-tracked-calls.txt
-grep -q '^OK (4 tests)' auto-capture-tracked-calls.txt
+grep -q '^OK (5 tests)' auto-capture-tracked-calls.txt

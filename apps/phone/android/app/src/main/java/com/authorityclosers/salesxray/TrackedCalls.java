@@ -82,8 +82,7 @@ final class TrackedCalls {
                     if (scope.equals(other.optString("identity")) && logId.equals(other.optString("logId"))
                         && !pin.optString("appCallId").equals(other.optString("appCallId"))) return null;
                 }
-                JSONObject measured = TrackedCallRules.measured(pin, logId, type, seconds);
-                if (!measured.has("logStartedMs")) measured.put("logStartedMs", date);
+                JSONObject measured = TrackedCallRules.measured(pin, logId, date, type, seconds);
                 for (int i = 0; i < rows.length(); i++)
                     if (pin.optString("appCallId").equals(rows.getJSONObject(i).optString("appCallId"))) rows.put(i, measured);
                 commit(c, rows);
