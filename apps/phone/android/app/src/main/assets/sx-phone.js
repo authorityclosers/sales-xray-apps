@@ -7,8 +7,14 @@
  * There is no floating button: the page's app menu opens the sheet with
  * window.__sxPhone.openCalls(), which exists only inside the app.
  */
-(function () {
+(function initPhone() {
   if (window.__sxPhone || typeof window.SXPhone === "undefined") return;
+  // A WebView navigation can inject before the new document has its DOM roots.
+  // Defer all setup, including the bridge callback, so repeated injections stay safe.
+  if (!document.head || !document.body) {
+    document.addEventListener("DOMContentLoaded", initPhone, { once: true });
+    return;
+  }
 
   var pending = {};
   var counter = 0;
