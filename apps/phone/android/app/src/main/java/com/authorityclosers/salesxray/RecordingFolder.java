@@ -98,6 +98,21 @@ final class RecordingFolder {
         return held;
     }
 
+    /** Remember a selected tree even after Android revokes it: lost access is not fresh setup. */
+    static boolean accessLost(Context context) {
+        if (prefs(context).getStringSet(TREES, Collections.emptySet()).isEmpty()) return false;
+        for (Uri tree : trees(context)) {
+            try {
+                Uri root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+                try (Cursor cursor = context.getContentResolver().query(root,
+                        new String[] { DocumentsContract.Document.COLUMN_DOCUMENT_ID }, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) return false;
+                }
+            } catch (RuntimeException revoked) { /* Try any other selected tree. */ }
+        }
+        return true;
+    }
+
     /** The picked folders as paths on the phone's storage ("MIUI/sound_recorder/call_rec"). */
     static List<String> paths(Context context) {
         List<String> paths = new ArrayList<>();

@@ -80,6 +80,8 @@ final class AutoCapture {
         boolean changedNetwork = wifi != p.getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT);
         edit.putBoolean("on", on).putString("identity", identity).putBoolean("wifiOnly", wifi).commit();
         WorkManager work = WorkManager.getInstance(c);
+        if (on) CaptureHealth.bind(c, book);
+        CaptureHealth.arm(c);
         if (!on) { work.cancelAllWorkByTag("sx-auto-capture"); CaptureTriggerJob.disarm(c); PhoneBridge.signalActive("recordings"); return; }
         clearAttention(c, CaptureRules.CONSENT); clearAttention(c, CaptureRules.NOTICES); clearAttention(c, CaptureRules.SIGNED_OUT);
         if (changedNetwork) work.cancelAllWorkByTag("sx-auto-capture").getResult().get();
@@ -111,6 +113,7 @@ final class AutoCapture {
             CaptureRules.identity(book).equals(prefs(c).getString("identity", ""));
     }
     static void soon(Context c) {
+        if (!CaptureHealth.identity(c).isEmpty()) CaptureHealth.arm(c);
         if (!prefs(c).getBoolean("on", false)) return;
         // Opening the app sends what is already waiting at once (Mac, 25 Nov 2026: "opening the app must flush the queue").
         flush(c);
@@ -224,17 +227,21 @@ final class AutoCapture {
      * Needs call history access (the work-call logging the seller turned on); without it nothing changes.
      */
     static int byCallLog(Context c, CaptureApi api, JSONObject book, List<RecordingFolder.Document> unnamed, long window, long now) throws Exception {
-        if (unnamed.isEmpty() || !CallLogSync.hasAccess(c)) return 0;
+        if (!CallLogSync.hasAccess(c)) return 0;
         String identity = CaptureRules.identity(book);
         List<JSONObject> jobs = jobs(c);
         List<CaptureCallRules.Call> calls = new ArrayList<>();
-        for (CaptureCallRules.Call call : leadCalls(c, book, window, now)) {
+        List<CaptureCallRules.Call> allCalls = leadCalls(c, book, window, now);
+        for (CaptureCallRules.Call call : allCalls) {
             String id = CaptureRules.id(identity, call.number, call.startedMs);
             if (prefs(c).contains("job:" + id) || prefs(c).contains("refused:" + id)) continue;
             if (CaptureCallRules.covered(jobs, call.number, call.startedMs)) continue;
             calls.add(call);
         }
-        if (calls.isEmpty()) return 0;
+        if (calls.isEmpty()) {
+            CaptureHealth.observe(c, identity, allCalls, Collections.emptyMap(), Collections.emptySet(), now);
+            return 0;
+        }
         Set<String> used = new HashSet<>();
         for (JSONObject job : jobs) {
             // Jobs before 25 Nov 2026 keep the picked folder's document without "tree:".
@@ -264,6 +271,13 @@ final class AutoCapture {
                 .put("durationMs", length).put("source", source));
             docs.put(source, doc);
         }
+        Map<CaptureCallRules.Call, JSONObject> matched = CaptureCallRules.match(calls, items, used, TimeZone.getDefault());
+        Set<CaptureCallRules.Call> ambiguous = new HashSet<>();
+        for (CaptureCallRules.Call call : calls)
+            if (CaptureCallRules.ambiguous(call, calls, items, used, TimeZone.getDefault())) ambiguous.add(call);
+        if (!matched.isEmpty()) CaptureHealth.verifiedDialer(c, identity);
+        // Observe before network registration: a found-but-declined file still proves recording works.
+        CaptureHealth.observe(c, identity, allCalls, matched, ambiguous, now);
         // Keep ambiguity local so the after-call sheet can offer manual attach without an upload job.
         for (CaptureCallRules.Call call : calls) {
             String id = CaptureRules.id(identity, call.number, call.startedMs);
@@ -278,7 +292,7 @@ final class AutoCapture {
             } else prefs(c).edit().remove(key).commit();
         }
         int made = 0;
-        for (Map.Entry<CaptureCallRules.Call, JSONObject> found : CaptureCallRules.match(calls, items, used, TimeZone.getDefault()).entrySet()) {
+        for (Map.Entry<CaptureCallRules.Call, JSONObject> found : matched.entrySet()) {
             CaptureCallRules.Call call = found.getKey();
             RecordingFolder.Document doc = docs.get(found.getValue().optString("source"));
             if (doc == null) continue;

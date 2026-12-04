@@ -450,6 +450,34 @@ final class PhoneBridge {
                     reply(reply, id, new JSONObject().put("declined", AutoCapture.decline(activity, args.optString("id"), args.optString("identity"))));
                     break;
                 }
+                case "captureHealthBind":
+                case "captureHealth":
+                case "captureHealthNoRecorder":
+                case "captureHealthFix": {
+                    // Local health remains readable without a server. The page supplies its active identity.
+                    final String asked = id;
+                    final String scope = args.optString("identity");
+                    final String action = message.optString("method");
+                    final boolean noRecorder = args.optBoolean("noRecorder");
+                    io.execute(() -> {
+                        try {
+                            if ("captureHealthBind".equals(action)) {
+                                JSONObject book = new CaptureApi(activity).book();
+                                if (!scope.equals(CaptureRules.identity(book))) { fail(reply, asked, "capture_unavailable"); return; }
+                                CaptureHealth.bind(activity, book);
+                                CaptureHealth.arm(activity);
+                            }
+                            if ("captureHealthNoRecorder".equals(action)) CaptureHealth.markNoRecorder(activity, scope, noRecorder);
+                            JSONObject health = CaptureHealth.snapshot(activity, scope);
+                            if ("captureHealthFix".equals(action) && health.optBoolean("available")) {
+                                String fix = health.optString("fix");
+                                main.post(() -> RecordingReason.fix(activity, fix, PhoneBridge::pickActiveRecordingsFolder));
+                            }
+                            reply(reply, asked, health);
+                        } catch (Exception e) { fail(reply, asked, "capture_unavailable"); }
+                    });
+                    break;
+                }
                 case "autoCaptureStatus": {
                     final String asked = id;
                     io.execute(() -> {
