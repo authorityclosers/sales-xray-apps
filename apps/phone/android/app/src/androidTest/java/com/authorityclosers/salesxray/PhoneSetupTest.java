@@ -80,6 +80,8 @@ public class PhoneSetupTest {
         assertTrue(CaptureHealth.noRecorder(c, SCOPE, RecorderProfile.defaultDialer(c)));
         assertFalse(CaptureHealth.noRecorder(c, "other", RecorderProfile.defaultDialer(c)));
         assertNull(RecordingReason.check(c, new JSONObject().put("connected", true)));
+        AutoCapture.prefs(c).edit().putString("identity", SCOPE).putBoolean("on", false).commit();
+        assertEquals("no_recorder", CaptureHealth.snapshot(c, SCOPE).getString("state"));
         assertEquals(0, AutoCapture.jobs(c).size());
         CaptureHealth.markNoRecorder(c, SCOPE, false);
         assertFalse(CaptureHealth.noRecorder(c, SCOPE, RecorderProfile.defaultDialer(c)));

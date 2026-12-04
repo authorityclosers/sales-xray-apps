@@ -61,6 +61,10 @@ public class CaptureHealthRulesTest {
         assertEquals("no_recorder", state.state); assertEquals("manual", state.fix);
         assertFalse(CaptureHealthRules.nudge(state, 5, "", 0, 1_000_000));
         i.on = false; state = CaptureHealthRules.state(i);
+        // P0-2 reports the explicit no-recorder choice even when automatic uploads are off.
+        assertEquals("no_recorder", state.state);
+        assertFalse(CaptureHealthRules.nudge(state, 5, "", 0, 1_000_000));
+        i.noRecorder = false; state = CaptureHealthRules.state(i);
         assertEquals("off", state.state);
         assertFalse(CaptureHealthRules.nudge(state, 5, "", 0, 1_000_000));
     }

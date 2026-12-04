@@ -22,8 +22,8 @@ final class CaptureHealthRules {
     }
     private CaptureHealthRules() {}
     static State state(Input i) {
-        if (!i.on) return new State("off", "uploads_off", "Automatic capture is off", "Turn it on in Call uploads when you are ready.", "uploads");
         if (i.noRecorder) return new State("no_recorder", "no_recorder", "This phone has no call recorder", "You can still attach a recording yourself.", "manual");
+        if (!i.on) return new State("off", "uploads_off", "Automatic capture is off", "Turn it on in Call uploads when you are ready.", "uploads");
         if (i.folderLost) return new State("permission_lost", "folder_access_lost", "Folder access lost", "Choose your call recordings folder again to restore capture.", "folder");
         if (!i.callAccess) return new State("permission_lost", "call_permission_lost", "Call history access lost", "Allow Phone and Call logs in app settings to match lead recordings.", "appSettings");
         if ("private".equals(i.kind)) {
