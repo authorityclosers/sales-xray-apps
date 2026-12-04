@@ -49,12 +49,31 @@ public class RecorderRulesTest {
     }
 
     @Test
-    public void anOtherDialerSearchesEveryKnownFolder() {
+    public void aKnownNonRecordingDialerCannotPassUsingOldFiles() {
         RecorderRules.Profile other = RecorderRules.profile("com.truecaller", "xiaomi");
-        assertEquals("unknown", other.kind);
-        assertTrue(other.folders.length > 0);
+        assertEquals("unsupported", other.kind);
+        assertEquals(0, other.folders.length);
+        assertEquals("unsupported", RecorderRules.recording(other, 1, NOW, NOW));
         assertEquals("unknown", RecorderRules.profile(null, "other").kind);
         assertEquals("xiaomi", RecorderRules.profile(null, "xiaomi").maker);
+    }
+
+    @Test
+    public void allKnownNonRecordingPackagesAreClassifiedBeforeTheMaker() {
+        for (String app : new String[] { "com.truecaller", "com.callapp.contacts", "com.eyecon.global", "com.contapps.android",
+            "com.hb.dialer.free", "com.hb.dialer.pro", "com.simplemobiletools.dialer", "org.fossify.phone", "com.allinone.callerid", "com.hb.apps.aio" }) {
+            assertTrue(app, RecorderRules.neverRecords(app));
+            assertEquals("non_recording", RecorderRules.classification(app, "vivo"));
+            assertFalse(RecorderRules.savesToFolder(app, "samsung"));
+            assertTrue(CaptureHealthRules.neverRecords(app));
+        }
+        assertFalse(RecorderRules.neverRecords("com.truecaller.fake"));
+        assertFalse(RecorderRules.neverRecords(null));
+        assertEquals("odialer", RecorderRules.classification("com.oplus.dialer", "oneplus"));
+        assertEquals("google", RecorderRules.classification("com.google.android.dialer", "xiaomi"));
+        assertEquals("system", RecorderRules.classification("com.samsung.android.dialer", "samsung"));
+        assertEquals("unknown", RecorderRules.classification(null, "xiaomi"));
+        assertEquals("unknown", RecorderRules.classification("example.dialer", "xiaomi"));
     }
 
     @Test

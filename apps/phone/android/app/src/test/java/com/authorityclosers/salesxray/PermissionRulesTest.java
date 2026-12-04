@@ -33,4 +33,12 @@ public class PermissionRulesTest {
         // Before Android 12, App info has no battery switch: the optimisation list.
         assertEquals(PermissionRules.BATTERY_LIST, PermissionRules.batteryScreen(false, "samsung", 30));
     }
+    @Test
+    public void everySetupBrandHasABatteryRouteEvenWhenNoOemActivityExists() {
+        for (String family : PhoneSetupRules.BRANDS) {
+            assertEquals(family, "xiaomi".equals(family) ? PermissionRules.BATTERY_ASK : PermissionRules.BATTERY_APP_INFO,
+                PermissionRules.batteryScreen(false, family, 35));
+            assertEquals(PermissionRules.BATTERY_ASK, PermissionRules.batteryScreen(true, family, 35));
+        }
+    }
 }

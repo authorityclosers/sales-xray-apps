@@ -232,8 +232,7 @@ final class CallTracker {
             // A silent recording is flagged before anything is sent (#53).
             JSONObject check = AudioLevels.check(activity, recording.optString("source"));
             put(recording, "check", check);
-            // Recording works end to end: the setup checklist ticks its test call.
-            PhoneSetup.testCallRecorded(activity, check.optString("verdict"));
+            // Explicit setup verification scans a new measured lead call; this audio check alone is not setup proof.
         }
         put(call, "recording", recording == null ? JSONObject.NULL : recording);
         // No recording: why, and the one tap that fixes it (demo P1, 25 Oct 2026: 2 of 46 calls had one).

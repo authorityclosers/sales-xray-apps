@@ -30,21 +30,8 @@ final class PhoneSetup {
     private static final String PREFS = "sx_setup";
     private static final String AUTOSTART = "autostart";
     private static final String RECORDER = "recorder";
-    private static final String TEST_CALL = "test_call";
     static final String TRUECALLER = "com.truecaller";
     private static final long RECENT_MS = 30L * 24 * 60 * 60 * 1000;
-
-    /** Autostart screens, newest first, for brands that stop apps in the background. */
-    private static final String[][] AUTOSTART_SCREENS = {
-        { "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity" },
-        { "com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity" },
-        { "com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity" },
-        { "com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity" },
-        { "com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity" },
-        { "com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity" },
-        { "com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity" },
-        { "com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity" },
-    };
 
     private PhoneSetup() {}
 
@@ -78,12 +65,16 @@ final class PhoneSetup {
             // The dialer records calls: its own switch says so, a recent recording
             // shows it, or (where the phone can't tell) the seller said so. Never
             // ticked for Google's Phone app, whose recordings no app can read.
-            boolean saidSo = prefs.getBoolean(RECORDER, false) && !"private".equals(recording) && !"off".equals(recording);
-            checks.put("recorder", "on".equals(recording) || saidSo || (!"private".equals(recording) && System.currentTimeMillis() - newest < RECENT_MS && newest > 0));
+            boolean supported = !"private".equals(recording) && !"unsupported".equals(recording);
+            boolean saidSo = prefs.getBoolean(RECORDER, false) && java.util.Objects.equals(RecorderProfile.defaultDialer(context), prefs.getString("recorderDialer", null)) && supported && !"off".equals(recording);
+            checks.put("recorder", "on".equals(recording) || saidSo || (supported && System.currentTimeMillis() - newest < RECENT_MS && newest > 0));
             checks.put("folder", newest > 0);
             checks.put("battery", batteryUnrestricted(context));
             checks.put("autostart", !autostartNeeded || prefs.getBoolean(AUTOSTART, false));
-            checks.put("testCall", prefs.getBoolean(TEST_CALL, false));
+            JSONObject verification = RecordingVerification.status(context, CaptureHealth.identity(context));
+            checks.put("testCall", verification.optBoolean("passed"));
+            status.put("verification", verification);
+            status.put("recordingGuide", PhoneSetupRules.guide(family));
             checks.put("callLog", CallLogSync.isOn(context));
             status.put("checks", checks);
             status.put("family", family);
@@ -124,12 +115,11 @@ final class PhoneSetup {
 
     /** The seller ticks what the phone can't tell: "autostart" or "recorder". */
     static void mark(Context context, String what, boolean done) {
-        if (AUTOSTART.equals(what) || RECORDER.equals(what)) prefs(context).edit().putBoolean(what, done).apply();
-    }
-
-    /** A call placed from the app found its recording: recording works end to end, unless it was silent. */
-    static void testCallRecorded(Context context, String verdict) {
-        if (!"silent".equals(verdict)) prefs(context).edit().putBoolean(TEST_CALL, true).apply();
+        if (AUTOSTART.equals(what) || RECORDER.equals(what)) {
+            SharedPreferences.Editor edit = prefs(context).edit().putBoolean(what, done);
+            if (RECORDER.equals(what)) edit.putString("recorderDialer", RecorderProfile.defaultDialer(context));
+            edit.apply();
+        }
     }
 
     static boolean installed(Context context, String app) {
@@ -165,7 +155,7 @@ final class PhoneSetup {
                 return appDetails(activity) ? "appSettings" : null;
             }
             case "autostart":
-                for (String[] screen : AUTOSTART_SCREENS) {
+                for (String[] screen : PhoneSetupRules.autostartScreens(family())) {
                     Intent intent = new Intent().setComponent(new ComponentName(screen[0], screen[1]));
                     if (start(activity, intent)) return "autostart";
                 }

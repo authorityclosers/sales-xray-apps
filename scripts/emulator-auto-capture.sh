@@ -32,3 +32,6 @@ grep -q '^OK (3 tests)' auto-capture-trigger.txt
 # P0-4: durable scoped miss evidence, lost grants and identity-bound state reports.
 adb shell am instrument -w -e class com.authorityclosers.salesxray.CaptureHealthTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee auto-capture-health.txt
 grep -q '^OK (12 tests)' auto-capture-health.txt
+# P0-2: explicit scoped setup proof, stale generations and no-recorder/manual fallback.
+adb shell am instrument -w -e class com.authorityclosers.salesxray.PhoneSetupTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee auto-capture-setup.txt
+grep -q '^OK (8 tests)' auto-capture-setup.txt

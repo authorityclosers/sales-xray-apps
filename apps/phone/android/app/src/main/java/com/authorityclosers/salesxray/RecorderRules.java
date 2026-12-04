@@ -13,10 +13,28 @@ import java.util.Locale;
  *   (MIUI/HyperOS, Samsung, OnePlus/Oppo/Realme, Vivo, Huawei/Honor).
  * - "private": Google's Phone app keeps recordings inside itself; no other app
  *   can read them on any phone. The seller switches to the maker's dialer, or
- *   records in Sales Xray.
+ *   shares a recording manually.
  * - "unknown": another dialer; every known folder is searched.
  */
 final class RecorderRules {
+
+    static final String[] NON_RECORDING_DIALERS = {
+        "com.truecaller", "com.callapp.contacts", "com.eyecon.global", "com.contapps.android",
+        "com.hb.dialer.free", "com.hb.dialer.pro", "com.simplemobiletools.dialer",
+        "org.fossify.phone", "com.allinone.callerid", "com.hb.apps.aio"
+    };
+
+    static boolean neverRecords(String dialer) {
+        return dialer != null && java.util.Arrays.asList(NON_RECORDING_DIALERS).contains(dialer.toLowerCase(Locale.ROOT));
+    }
+
+    /** Classification describes access, never proof that the phone actually records. */
+    static String classification(String dialer, String family) {
+        if (neverRecords(dialer)) return "non_recording";
+        if (GOOGLE_DIALER.equals(dialer)) return "google";
+        if ("com.oplus.dialer".equals(dialer)) return "odialer";
+        return "folder".equals(profile(dialer, family).kind) && dialer != null && !dialer.isEmpty() ? "system" : "unknown";
+    }
 
     static final String GOOGLE_DIALER = "com.google.android.dialer";
 
@@ -59,6 +77,7 @@ final class RecorderRules {
     /** The profile for this phone's default dialer ({@code dialer} may be null) and maker family. */
     static Profile profile(String dialer, String family) {
         String app = dialer == null ? "" : dialer.toLowerCase(Locale.ROOT);
+        if (neverRecords(app)) return new Profile("unsupported", "other", new String[0], null);
         if (app.equals(GOOGLE_DIALER)) return new Profile("private", "google", new String[0], null);
         if (app.startsWith("com.samsung.")) return new Profile("folder", "samsung", SAMSUNG, null);
         if (app.startsWith("com.oplus.") || app.startsWith("com.coloros.") || app.startsWith("com.oneplus.")) {
@@ -80,6 +99,7 @@ final class RecorderRules {
                     return new Profile("folder", "oplus", OPLUS, null);
                 case "vivo":
                     return new Profile("folder", "vivo", VIVO, null);
+                case "honor":
                 case "huawei":
                     return new Profile("folder", "huawei", HUAWEI, null);
                 default:
@@ -96,6 +116,7 @@ final class RecorderRules {
      */
     static String recording(Profile profile, Integer setting, long newestMs, long nowMs) {
         if ("private".equals(profile.kind)) return "private";
+        if ("unsupported".equals(profile.kind)) return "unsupported";
         if (setting != null) return setting != 0 ? "on" : "off";
         if (newestMs > 0 && nowMs - newestMs < 30L * 24 * 60 * 60 * 1000) return "on";
         return "unknown";

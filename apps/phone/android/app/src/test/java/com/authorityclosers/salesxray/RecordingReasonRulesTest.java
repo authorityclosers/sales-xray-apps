@@ -18,6 +18,10 @@ public class RecordingReasonRulesTest {
     public void theReasonFollowsWhatThePhoneTellsUs() {
         // The Note 8 Pro: Google's Phone app.
         assertEquals(Reason.PRIVATE_DIALER, RecordingReasonRules.reason("private", "private", false, true, true));
+        // A non-recording dialer wins over files left by the previous default app.
+        assertEquals(Reason.UNSUPPORTED_DIALER, RecordingReasonRules.reason("unsupported", "unsupported", false, true, true));
+        assertEquals("dialer", RecordingReasonRules.fix(Reason.UNSUPPORTED_DIALER));
+        assertTrue(RecordingReasonRules.words(Reason.UNSUPPORTED_DIALER)[1].contains("Check again"));
         // A dialler with recording off.
         assertEquals(Reason.RECORDER_OFF, RecordingReasonRules.reason("folder", "off", true, true, true));
         // The Redmi 13 on the Play build: recording on, the MIUI folder hidden, never picked.

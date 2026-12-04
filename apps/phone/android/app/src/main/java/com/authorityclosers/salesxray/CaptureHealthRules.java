@@ -41,7 +41,7 @@ final class CaptureHealthRules {
         return new State("ready", i.foundAt > 0 ? "recording_found" : "waiting_first_call", i.foundAt > 0 ? "Call recording is working" : "Waiting for your first recorded call", "Capture is set up. Only recordings matched to your leads are uploaded.", "setup");
     }
     static boolean neverRecords(String dialer) {
-        return Arrays.asList("com.truecaller", "com.callapp.contacts", "com.eyecon.global", "com.contapps.android", "com.hb.dialer.free", "com.simplemobiletools.dialer", "org.fossify.phone", "com.hb.apps.aio").contains(dialer);
+        return RecorderRules.neverRecords(dialer);
     }
     static boolean eligible(long start, long seconds, long since, long now) {
         return start > since && seconds > 0 && seconds <= 24 * 60 * 60 && start <= now && now - start >= seconds * 1000 + GRACE_MS;

@@ -12,6 +12,8 @@ final class RecordingReasonRules {
     enum Reason {
         /** Google's Phone app: recordings stay inside it. Nothing to fix in the app. */
         PRIVATE_DIALER,
+        /** Known third-party dialer with no automatic recording folder. */
+        UNSUPPORTED_DIALER,
         /** The dialler's automatic call recording is off. */
         RECORDER_OFF,
         /** Recordings exist but sit in a folder the media index can't see (MIUI): pick it once. */
@@ -35,6 +37,7 @@ final class RecordingReasonRules {
      * picked and audio files read.
      */
     static Reason reason(String kind, String recording, boolean hidden, boolean folderPickSupported, boolean canRead) {
+        if ("unsupported".equals(kind) || "unsupported".equals(recording)) return Reason.UNSUPPORTED_DIALER;
         if ("private".equals(kind) || "private".equals(recording)) return Reason.PRIVATE_DIALER;
         if ("off".equals(recording)) return Reason.RECORDER_OFF;
         if (hidden && folderPickSupported) return Reason.PICK_FOLDER;
@@ -82,6 +85,8 @@ final class RecordingReasonRules {
     /** What the one button does: "folder", "recorder", "appSettings", or null (nothing to fix). */
     static String fix(Reason reason) {
         switch (reason) {
+            case UNSUPPORTED_DIALER:
+                return "dialer";
             case PICK_FOLDER:
                 return "folder";
             case RECORDER_OFF:
@@ -97,6 +102,12 @@ final class RecordingReasonRules {
     /** Title, message and button, in the seller's words. */
     static String[] words(Reason reason) {
         switch (reason) {
+            case UNSUPPORTED_DIALER:
+                return new String[] {
+                    "Switch your Phone app for call recording",
+                    "This Phone app does not save automatic call recordings. Open Default apps, choose your phone maker's Phone app, then return and tap Check again. You can still attach a recording yourself.",
+                    "Open default apps",
+                };
             case PRIVATE_DIALER:
                 return new String[] {
                     "This call has no recording",

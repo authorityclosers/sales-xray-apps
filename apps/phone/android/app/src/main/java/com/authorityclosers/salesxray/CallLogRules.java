@@ -104,7 +104,13 @@ final class CallLogRules {
         if (name.contains("realme")) return "realme";
         if (name.contains("oppo")) return "oppo";
         if (name.contains("oneplus")) return "oneplus";
-        if (name.contains("huawei") || name.contains("honor")) return "huawei";
+        if (name.contains("honor")) return "honor";
+        if (name.contains("huawei")) return "huawei";
+        for (String maker : new String[] { "tecno", "infinix", "itel", "asus", "lenovo", "motorola", "nokia", "nothing" })
+            if (name.contains(maker)) return maker;
+        if (name.contains("hmd")) return "nokia";
+        if (name.contains("cmf")) return "nothing";
+        if (name.contains("google")) return "google";
         return "other";
     }
 
@@ -117,6 +123,12 @@ final class CallLogRules {
             case "realme":
             case "oneplus":
             case "huawei":
+            case "honor":
+            case "tecno":
+            case "infinix":
+            case "itel":
+            case "asus":
+            case "lenovo":
                 return true;
             default:
                 return false;

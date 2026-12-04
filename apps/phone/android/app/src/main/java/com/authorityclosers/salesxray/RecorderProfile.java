@@ -120,6 +120,9 @@ final class RecorderProfile {
             status.put("dialer", dialer == null ? JSONObject.NULL : dialer);
             status.put("dialerLabel", dialer == null ? JSONObject.NULL : label(packages, dialer));
             status.put("kind", profile.kind);
+            status.put("classification", RecorderRules.classification(dialer, family));
+            status.put("guide", PhoneSetupRules.guide(family));
+            status.put("recheckSupported", true);
             status.put("maker", profile.maker);
             status.put("family", family);
             status.put("sdk", Build.VERSION.SDK_INT);
@@ -194,6 +197,7 @@ final class RecorderProfile {
                 row.put("package", name);
                 row.put("label", label(packages, name));
                 row.put("savesToFolder", RecorderRules.savesToFolder(name, family));
+                row.put("classification", RecorderRules.classification(name, family));
                 list.put(row);
             }
         } catch (RuntimeException | JSONException ignored) {
@@ -212,6 +216,10 @@ final class RecorderProfile {
             case "settings":
                 return start(activity, new Intent(TelecomManager.ACTION_SHOW_CALL_SETTINGS)) ||
                     start(activity, new Intent(Intent.ACTION_DIAL));
+            case "odialer":
+                if (!("oneplus".equals(PhoneSetup.family()) || "oppo".equals(PhoneSetup.family()) || "realme".equals(PhoneSetup.family())) || Build.VERSION.SDK_INT < 31) return false;
+                return start(activity, new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.oplus.dialer")))
+                    || start(activity, new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.oplus.dialer")));
             case "defaultDialer":
                 if (Build.VERSION.SDK_INT >= 24 && start(activity, new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))) return true;
                 return start(activity, new Intent(Settings.ACTION_SETTINGS));

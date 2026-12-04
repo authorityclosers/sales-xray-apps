@@ -153,7 +153,8 @@ public class CallLogRulesTest {
         assertEquals("vivo", CallLogRules.family("vivo", "iQOO"));
         assertEquals("realme", CallLogRules.family("realme", "realme"));
         assertEquals("oppo", CallLogRules.family("OPPO", "OPPO"));
-        assertEquals("other", CallLogRules.family("Google", "google"));
+        // P0-2 needs a Google-specific manual-share guide rather than the generic OEM path.
+        assertEquals("google", CallLogRules.family("Google", "google"));
         assertEquals("other", CallLogRules.family(null, null));
         assertTrue(CallLogRules.hasAutostart("xiaomi"));
         assertTrue(CallLogRules.hasAutostart("vivo"));

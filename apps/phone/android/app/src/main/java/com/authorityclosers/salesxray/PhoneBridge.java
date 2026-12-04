@@ -598,6 +598,23 @@ final class PhoneBridge {
                     io.execute(() -> reply(reply, asked, setupStatus()));
                     break;
                 }
+                case "setupTestBegin":
+                case "setupTestDetection":
+                case "setupTestStatus": {
+                    final String asked = id;
+                    final String scope = args.optString("identity");
+                    final String action = message.optString("method");
+                    io.execute(() -> {
+                        try {
+                            JSONObject result;
+                            if ("setupTestBegin".equals(action)) result = RecordingVerification.begin(activity, scope);
+                            else if ("setupTestDetection".equals(action)) result = RecordingVerification.detect(activity, scope, new CaptureApi(activity).book());
+                            else result = RecordingVerification.status(activity, scope);
+                            reply(reply, asked, result);
+                        } catch (Exception error) { fail(reply, asked, "verification_unavailable"); }
+                    });
+                    break;
+                }
                 case "setupOpen": {
                     JSONObject result = new JSONObject();
                     // Which screen opened: the one asked for, "appSettings" instead, or none (no resume coming).
