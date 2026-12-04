@@ -18,7 +18,8 @@ public class CaptureHealthRulesTest {
     }
     @Test public void thirdMissNamesObservedRecorderOffAndHealsWhenFilesReturn() {
         CaptureHealthRules.Input i = ready(); i.recording = "off"; i.misses = 2;
-        assertEquals("ready", CaptureHealthRules.state(i).state);
+        assertEquals("recorder_off", CaptureHealthRules.state(i).cause);
+        assertFalse(CaptureHealthRules.nudge(CaptureHealthRules.state(i), 2, "", 0, 1_000_000));
         i.misses = 3;
         assertEquals("not_recording", CaptureHealthRules.state(i).state);
         assertEquals("recorder_off", CaptureHealthRules.state(i).cause);

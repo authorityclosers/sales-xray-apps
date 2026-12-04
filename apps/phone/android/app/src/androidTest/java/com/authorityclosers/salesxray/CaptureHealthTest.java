@@ -82,6 +82,16 @@ public class CaptureHealthTest {
         c.getSharedPreferences("sx_recording_folders", Context.MODE_PRIVATE).edit().putStringSet("trees", Collections.singleton("content://com.android.externalstorage.documents/tree/primary%3ARecordings")).commit();
         assertTrue(RecordingFolder.accessLost(c));
     }
+    @Test public void olderEvidenceIsArchivedAndAFoundRecordingCannotBeLostOnReplay() throws Exception {
+        AutoCapture.prefs(c).edit().putLong("since", 0).commit();
+        long old = now - CaptureHealthRules.KEEP_MS - 200_000;
+        CaptureHealth.record(c, SCOPE, "old", old, 20, "found", now);
+        assertEquals(0, CaptureHealth.load(c, SCOPE).getJSONObject("calls").length());
+        String archiveKey = "archive:" + CaptureRules.id(SCOPE, "capture-health", 0) + ":old";
+        assertEquals("found", new JSONObject(CaptureHealth.prefs(c).getString(archiveKey, "{}")).getString("outcome"));
+        CaptureHealth.record(c, SCOPE, "old", old, 20, "missing", now);
+        assertEquals("found", new JSONObject(CaptureHealth.prefs(c).getString(archiveKey, "{}")).getString("outcome"));
+    }
     @Test public void noRecorderChoiceIsScopedAndCanBeReversed() throws Exception {
         CaptureHealth.markNoRecorder(c, "other", true); assertEquals("{}", CaptureHealth.load(c, "other").toString());
         CaptureHealth.markNoRecorder(c, SCOPE, true);

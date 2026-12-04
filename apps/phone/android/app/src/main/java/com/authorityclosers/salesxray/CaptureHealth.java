@@ -35,9 +35,9 @@ final class CaptureHealth {
                     if (identity.equals(job.optString("identity")) && job.optString("source").length() > 0
                         && (id.equals(job.optString("id")) || CaptureCallRules.covered(Collections.singletonList(job), call.number, call.startedMs))) found = true;
                 }
-                recordInto(c, data, id, call.startedMs, call.seconds, found ? "found" : ambiguous.contains(call) ? "ambiguous" : "missing", now);
+                recordInto(c, identity, data, id, call.startedMs, call.seconds, found ? "found" : ambiguous.contains(call) ? "ambiguous" : "missing", now);
             }
-            prune(data, now);
+            prune(c, identity, data, now);
             save(c, identity, data);
         }
         JSONObject health = snapshot(c, identity);
@@ -47,23 +47,27 @@ final class CaptureHealth {
     static synchronized void record(Context c, String identity, String id, long start, long seconds, String outcome, long now) throws JSONException {
         if (!active(c, identity)) return;
         JSONObject data = load(c, identity);
-        recordInto(c, data, id, start, seconds, outcome, now);
-        prune(data, now);
+        recordInto(c, identity, data, id, start, seconds, outcome, now);
+        prune(c, identity, data, now);
         save(c, identity, data);
     }
     private static boolean active(Context c, String identity) {
         return !identity.isEmpty() && identity.equals(AutoCapture.prefs(c).getString("identity", "")) && AutoCapture.prefs(c).getBoolean("on", false);
     }
-    private static void recordInto(Context c, JSONObject data, String id, long start, long seconds, String outcome, long now) throws JSONException {
+    private static void recordInto(Context c, String identity, JSONObject data, String id, long start, long seconds, String outcome, long now) throws JSONException {
         if (!CaptureHealthRules.eligible(start, seconds, AutoCapture.prefs(c).getLong("since", now), now)) return;
         JSONObject rows = data.optJSONObject("calls");
         if (rows == null) rows = new JSONObject();
         JSONObject before = rows.optJSONObject(id);
+        if (before == null) {
+            try { before = new JSONObject(prefs(c).getString("archive:" + key(identity) + ":" + id, "{}")); }
+            catch (JSONException unreadable) { before = null; }
+        }
         if (before != null && "found".equals(before.optString("outcome"))) outcome = "found";
         rows.put(id, new JSONObject().put("start", start).put("outcome", outcome));
         data.put("calls", rows);
     }
-    private static void prune(JSONObject data, long now) {
+    private static void prune(Context c, String identity, JSONObject data, long now) {
         JSONObject rows = data.optJSONObject("calls");
         if (rows == null) return;
         List<String> ids = new ArrayList<>();
@@ -71,9 +75,16 @@ final class CaptureHealth {
         while (keys.hasNext()) ids.add(keys.next());
         ids.sort(Comparator.comparingLong(k -> rows.optJSONObject(k).optLong("start")));
         int excess = ids.size() - 300;
+        SharedPreferences.Editor archive = prefs(c).edit();
+        List<String> archived = new ArrayList<>();
         for (String old : ids) {
-            if (excess-- > 0 || now - rows.optJSONObject(old).optLong("start") > CaptureHealthRules.KEEP_MS) rows.remove(old);
+            if (excess-- > 0 || now - rows.optJSONObject(old).optLong("start") > CaptureHealthRules.KEEP_MS) {
+                archive.putString("archive:" + key(identity) + ":" + old, rows.optJSONObject(old).toString());
+                archived.add(old);
+            }
         }
+        // Persist the archive before retiring active entries: interruption may duplicate, never lose evidence.
+        if (!archived.isEmpty() && archive.commit()) for (String old : archived) rows.remove(old);
     }
     static JSONObject snapshot(Context c, String identity) throws JSONException {
         return snapshot(c, identity, RecorderProfile.status(c));
@@ -144,10 +155,11 @@ final class CaptureHealth {
     private static synchronized void nudge(Context c, String identity, JSONObject health, long now) throws JSONException {
         JSONObject data = load(c, identity);
         CaptureHealthRules.State state = new CaptureHealthRules.State(health.optString("state"), health.optString("cause"), health.optString("title"), health.optString("body"), health.optString("fix"));
-        if (!CaptureHealthRules.nudge(state, health.optInt("consecutiveMisses"), data.optString("nudgeCause"), data.optLong("nudgeAt"), now)
+        String throttle = "nudgeAt:" + state.cause;
+        if (!CaptureHealthRules.nudge(state, health.optInt("consecutiveMisses"), data.has(throttle) ? state.cause : "", data.optLong(throttle), now)
             || !AutoCapture.noticesAllowed(c)) return;
         RecordingReason.healthNotice(c, health);
-        data.put("nudgeCause", state.cause).put("nudgeAt", now);
+        data.put(throttle, now);
         save(c, identity, data);
         PhoneBridge.signalActive("recordings");
     }
