@@ -38,7 +38,7 @@ final class RecordingReason {
 
     /** For a finished call with no recording: why, in words, with its fix; null when nothing needs saying. */
     static JSONObject check(Context context, JSONObject call) {
-        if (CaptureHealth.noRecorder(context, AutoCapture.prefs(context).getString("identity", ""), RecorderProfile.defaultDialer(context))) return null;
+        if (CaptureHealth.noRecorder(context, CaptureHealth.identity(context), RecorderProfile.defaultDialer(context))) return null;
         Boolean connected = call.isNull("connected") ? null : call.optBoolean("connected");
         if (!RecordingReasonRules.worthExplaining(connected, call.optLong("startedMs"), call.optLong("endedMs"))) return null;
         JSONObject status = RecorderProfile.status(context);

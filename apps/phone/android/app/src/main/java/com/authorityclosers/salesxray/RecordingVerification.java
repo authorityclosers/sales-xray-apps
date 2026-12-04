@@ -89,8 +89,16 @@ final class RecordingVerification {
         for (int i = 0; old != null && i < old.length(); i++) baseline.add(old.optString(i));
         files.removeIf(file -> file.optBoolean("inApp") || file.optString("source").startsWith("app:")
             || baseline.contains(CaptureRules.id(file.optString("source"), "baseline", 0)));
+        // Avoid opening unrelated audio, and prove the file is still readable rather than trusting a stale media-index duration.
+        files.removeIf(file -> {
+            for (CaptureCallRules.Call call : calls) {
+                long saved = file.optLong("addedMs");
+                if (saved >= call.startedMs - RecordingMatch.SAVED_BEFORE_MS
+                    && saved <= call.startedMs + call.seconds * 1000L + RecordingMatch.SAVED_AFTER_MS) return false;
+            }
+            return true;
+        });
         for (JSONObject file : files) {
-            if (file.optLong("durationMs") > 0) continue;
             MediaMetadataRetriever media = new MediaMetadataRetriever();
             try (ParcelFileDescriptor fd = RecordingScanner.descriptor(c, file.optString("source"))) {
                 media.setDataSource(fd.getFileDescriptor());
