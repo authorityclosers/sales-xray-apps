@@ -450,6 +450,7 @@ final class PhoneBridge {
                     reply(reply, id, new JSONObject().put("declined", AutoCapture.decline(activity, args.optString("id"), args.optString("identity"))));
                     break;
                 }
+                case "captureHealthBind":
                 case "captureHealth":
                 case "captureHealthNoRecorder":
                 case "captureHealthFix": {
@@ -460,6 +461,12 @@ final class PhoneBridge {
                     final boolean noRecorder = args.optBoolean("noRecorder");
                     io.execute(() -> {
                         try {
+                            if ("captureHealthBind".equals(action)) {
+                                JSONObject book = new CaptureApi(activity).book();
+                                if (!scope.equals(CaptureRules.identity(book))) { fail(reply, asked, "capture_unavailable"); return; }
+                                CaptureHealth.bind(activity, book);
+                                CaptureHealth.arm(activity);
+                            }
                             if ("captureHealthNoRecorder".equals(action)) CaptureHealth.markNoRecorder(activity, scope, noRecorder);
                             JSONObject health = CaptureHealth.snapshot(activity, scope);
                             if ("captureHealthFix".equals(action) && health.optBoolean("available")) {

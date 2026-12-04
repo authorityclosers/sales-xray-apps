@@ -34,7 +34,7 @@ public class CaptureHealthTest {
         call("a", 500_000, "missing"); call("c", 300_000, "missing");
         assertEquals(3, health().getInt("consecutiveMisses"));
         assertEquals(3, CaptureHealth.load(c, SCOPE).getJSONObject("calls").length());
-        assertEquals(3, new JSONObject(CaptureHealth.prefs(c).getAll().values().iterator().next().toString()).getJSONObject("calls").length());
+        assertEquals(3, new JSONObject(CaptureHealth.load(c, SCOPE).toString()).getJSONObject("calls").length());
     }
     @Test public void lateFoundRecordingCorrectsTheStreakAndCannotBeDowngraded() throws Exception {
         call("a", 500_000, "missing"); call("b", 400_000, "missing"); call("c", 300_000, "missing");
@@ -96,10 +96,23 @@ public class CaptureHealthTest {
         CaptureHealth.markNoRecorder(c, "other", true); assertEquals("{}", CaptureHealth.load(c, "other").toString());
         CaptureHealth.markNoRecorder(c, SCOPE, true);
         String dialer = RecorderProfile.defaultDialer(c);
-        if (dialer != null) assertTrue(CaptureHealth.noRecorder(c, SCOPE, dialer));
+        assertTrue(CaptureHealth.noRecorder(c, SCOPE, dialer));
         assertFalse(CaptureHealth.noRecorder(c, SCOPE, "a-new-dialer"));
         CaptureHealth.markNoRecorder(c, SCOPE, false);
         assertFalse(CaptureHealth.noRecorder(c, SCOPE, dialer));
+    }
+    @Test public void authenticatedHealthBindingWorksBeforeUploadsAndDoesNotBorrowOtherEvidence() throws Exception {
+        call("old", 300_000, "missing");
+        String next = SCOPE.split(":")[0] + ":00000000-0000-4000-8000-000000000004";
+        JSONObject book = new JSONObject().put("organisation_workspace", true).put("tenant_id", next.split(":")[0]).put("person_id", next.split(":")[1]);
+        CaptureHealth.bind(c, book);
+        assertEquals(next, CaptureHealth.identity(c));
+        JSONObject fresh = CaptureHealth.snapshot(c, next, recorder());
+        assertTrue(fresh.getBoolean("available")); assertEquals(0, fresh.getInt("consecutiveMisses"));
+        assertFalse(CaptureHealth.snapshot(c, SCOPE, recorder()).getBoolean("available"));
+        CaptureHealth.bind(c, new JSONObject()); assertEquals(next, CaptureHealth.identity(c));
+        CaptureHealth.record(c, SCOPE, "stale", now - 400_000, 20, "missing", now);
+        assertEquals(1, CaptureHealth.load(c, SCOPE).getJSONObject("calls").length());
     }
     static class FakeApi extends CaptureApi {
         String scope = SCOPE; int reports; JSONObject body; boolean fail;

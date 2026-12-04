@@ -80,6 +80,7 @@ final class AutoCapture {
         boolean changedNetwork = wifi != p.getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT);
         edit.putBoolean("on", on).putString("identity", identity).putBoolean("wifiOnly", wifi).commit();
         WorkManager work = WorkManager.getInstance(c);
+        if (on) CaptureHealth.bind(c, book);
         CaptureHealth.arm(c);
         if (!on) { work.cancelAllWorkByTag("sx-auto-capture"); CaptureTriggerJob.disarm(c); PhoneBridge.signalActive("recordings"); return; }
         clearAttention(c, CaptureRules.CONSENT); clearAttention(c, CaptureRules.NOTICES); clearAttention(c, CaptureRules.SIGNED_OUT);
@@ -112,7 +113,7 @@ final class AutoCapture {
             CaptureRules.identity(book).equals(prefs(c).getString("identity", ""));
     }
     static void soon(Context c) {
-        if (!prefs(c).getString("identity", "").isEmpty()) CaptureHealth.arm(c);
+        if (!CaptureHealth.identity(c).isEmpty()) CaptureHealth.arm(c);
         if (!prefs(c).getBoolean("on", false)) return;
         // Opening the app sends what is already waiting at once (Mac, 25 Nov 2026: "opening the app must flush the queue").
         flush(c);

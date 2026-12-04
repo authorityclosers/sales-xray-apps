@@ -13,6 +13,14 @@ final class CaptureHealth {
     static final String WORK = "sx-capture-health";
     private CaptureHealth() {}
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
+    static String identity(Context c) {
+        return prefs(c).getString("activeIdentity", AutoCapture.prefs(c).getString("identity", ""));
+    }
+    /** Called only with a freshly authenticated phone book, never a page-supplied identity alone. */
+    static void bind(Context c, JSONObject book) {
+        String identity = CaptureRules.identity(book);
+        if (!identity.isEmpty()) prefs(c).edit().putString("activeIdentity", identity).commit();
+    }
     private static String key(String identity) { return CaptureRules.id(identity, "capture-health", 0); }
     static JSONObject load(Context c, String identity) {
         try { return new JSONObject(prefs(c).getString(key(identity), "{}")); }
@@ -52,7 +60,7 @@ final class CaptureHealth {
         save(c, identity, data);
     }
     private static boolean active(Context c, String identity) {
-        return !identity.isEmpty() && identity.equals(AutoCapture.prefs(c).getString("identity", "")) && AutoCapture.prefs(c).getBoolean("on", false);
+        return !identity.isEmpty() && identity.equals(identity(c)) && identity.equals(AutoCapture.prefs(c).getString("identity", "")) && AutoCapture.prefs(c).getBoolean("on", false);
     }
     private static void recordInto(Context c, String identity, JSONObject data, String id, long start, long seconds, String outcome, long now) throws JSONException {
         if (!CaptureHealthRules.eligible(start, seconds, AutoCapture.prefs(c).getLong("since", now), now)) return;
@@ -90,10 +98,10 @@ final class CaptureHealth {
         return snapshot(c, identity, RecorderProfile.status(c));
     }
     static JSONObject snapshot(Context c, String identity, JSONObject recorder) throws JSONException {
-        if (identity.isEmpty() || !identity.equals(AutoCapture.prefs(c).getString("identity", "")))
+        if (identity.isEmpty() || !identity.equals(identity(c)))
             return new JSONObject().put("supported", true).put("available", false);
         JSONObject data = load(c, identity);
-        long since = AutoCapture.prefs(c).getLong("since", Long.MAX_VALUE);
+        long since = identity.equals(AutoCapture.prefs(c).getString("identity", "")) ? AutoCapture.prefs(c).getLong("since", Long.MAX_VALUE) : Long.MAX_VALUE;
         long now = System.currentTimeMillis();
         List<JSONObject> rows = new ArrayList<>();
         JSONObject calls = data.optJSONObject("calls");
@@ -114,12 +122,12 @@ final class CaptureHealth {
             else misses = 0;
         }
         CaptureHealthRules.Input i = new CaptureHealthRules.Input();
-        i.on = AutoCapture.prefs(c).getBoolean("on", false);
+        i.on = !identity.equals(AutoCapture.prefs(c).getString("identity", "")) || AutoCapture.prefs(c).getBoolean("on", false);
         i.callAccess = CallLogSync.hasAccess(c);
         i.folderLost = RecordingFolder.accessLost(c);
         i.canRead = RecordingScanner.hasAudioAccess(c) || RecordingScanner.hasAllFilesAccess() || !RecordingFolder.trees(c).isEmpty();
         i.needsFolder = recorder.optBoolean("needsAllFiles");
-        i.kind = recorder.optString("kind"); i.recording = recorder.optString("recording"); i.dialer = recorder.optString("dialer");
+        i.kind = recorder.optString("kind"); i.recording = recorder.optString("recording"); i.dialer = recorder.isNull("dialer") ? "" : recorder.optString("dialer");
         i.noRecorder = noRecorder(c, identity, i.dialer);
         JSONArray others = recorder.optJSONArray("otherDialers");
         for (int j = 0; others != null && j < others.length(); j++) {
@@ -138,21 +146,23 @@ final class CaptureHealth {
             .put("lastFoundAt", found > 0 ? found : JSONObject.NULL).put("checkedAt", now);
     }
     static boolean noRecorder(Context c, String identity, String dialer) {
-        return !identity.isEmpty() && dialer != null && dialer.equals(load(c, identity).optString("noRecorderDialer", "!"));
+        return !identity.isEmpty() && identity.equals(identity(c)) && (dialer == null ? "" : dialer).equals(load(c, identity).optString("noRecorderDialer", "!"));
     }
     static synchronized void markNoRecorder(Context c, String identity, boolean value) throws JSONException {
-        if (identity.isEmpty() || !identity.equals(AutoCapture.prefs(c).getString("identity", ""))) return;
+        if (identity.isEmpty() || !identity.equals(identity(c))) return;
         JSONObject data = load(c, identity);
-        if (value) data.put("noRecorderDialer", RecorderProfile.defaultDialer(c));
+        if (value) data.put("noRecorderDialer", Objects.toString(RecorderProfile.defaultDialer(c), ""));
         else data.remove("noRecorderDialer");
         save(c, identity, data);
     }
     static synchronized void verifiedDialer(Context c, String identity) throws JSONException {
+        if (!active(c, identity)) return;
         JSONObject data = load(c, identity);
         data.put("verifiedDialer", RecorderProfile.defaultDialer(c));
         save(c, identity, data);
     }
     private static synchronized void nudge(Context c, String identity, JSONObject health, long now) throws JSONException {
+        if (!active(c, identity)) return;
         JSONObject data = load(c, identity);
         CaptureHealthRules.State state = new CaptureHealthRules.State(health.optString("state"), health.optString("cause"), health.optString("title"), health.optString("body"), health.optString("fix"));
         String throttle = "nudgeAt:" + state.cause;
@@ -173,7 +183,7 @@ final class CaptureHealth {
     }
     /** A fresh account/lead book binds the request; only coarse setup state leaves this class. */
     static void report(Context c, CaptureApi api) throws Exception {
-        String identity = AutoCapture.prefs(c).getString("identity", "");
+        String identity = identity(c);
         if (identity.isEmpty() || !identity.equals(CaptureRules.identity(api.book()))) return;
         api.identity = identity;
         JSONObject health = snapshot(c, identity);
