@@ -386,7 +386,11 @@ final class CallLogSync {
         } catch (RuntimeException error) {
             cookies = null;
         }
-        if (cookies == null || cookies.isEmpty()) return state(context, "signed_out");
+        if (cookies == null || cookies.isEmpty()) {
+            // Signed out on this phone while logging is on (B02): say so once, calls wait here.
+            tellBlocked(context, "signed_out");
+            return state(context, "signed_out");
+        }
 
         Response book = request("GET", base + "/v1/lead-desk/phone-book", base, cookies, null);
         if (book.code != 200 || book.body == null) {
