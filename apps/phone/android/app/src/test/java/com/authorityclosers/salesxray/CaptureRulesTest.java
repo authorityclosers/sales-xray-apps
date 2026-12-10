@@ -320,4 +320,23 @@ public class CaptureRulesTest {
         assertEquals(1_800_000_001_000L, CaptureRules.queuedAt(old));
     }
 
+    /** G3: the call-end look takes a recording still for a few seconds; never less, never during a call. */
+    @Test public void callEndLookWaitsOnlyAFewSecondsButNeverDuringACall() {
+        long saved = 1_800_000_000_000L;
+        assertTrue(CaptureRules.CALL_END_SETTLE_MS < CaptureRules.SETTLE_MS);
+        assertTrue(CaptureRules.settled(saved, saved + CaptureRules.CALL_END_SETTLE_MS, false, CaptureRules.CALL_END_SETTLE_MS));
+        assertFalse(CaptureRules.settled(saved, saved + CaptureRules.CALL_END_SETTLE_MS - 1, false, CaptureRules.CALL_END_SETTLE_MS));
+        // In a call the full Undo minute still applies, whatever was asked.
+        assertFalse(CaptureRules.settled(saved, saved + CaptureRules.CALL_END_SETTLE_MS, true, CaptureRules.CALL_END_SETTLE_MS));
+        // Requests are bounded: never below the call-end quiet time, never above the usual one.
+        assertEquals(CaptureRules.CALL_END_SETTLE_MS, CaptureRules.settleFor(0));
+        assertEquals(CaptureRules.SETTLE_MS, CaptureRules.settleFor(10 * CaptureRules.SETTLE_MS));
+        assertEquals(CaptureRules.SETTLE_MS, CaptureRules.settleFor(CaptureRules.SETTLE_MS));
+        // The old three-argument form keeps SETTLE_MS.
+        assertFalse(CaptureRules.settled(saved, saved + CaptureRules.CALL_END_SETTLE_MS, false));
+        // A call-history row needs its end the same quiet time before the call-end look takes it.
+        long started = saved - 60_000L;
+        assertTrue(CaptureCallRules.candidate(started, 55, 0, started + 55_000L + CaptureRules.CALL_END_SETTLE_MS, CaptureRules.settleFor(CaptureRules.CALL_END_SETTLE_MS)));
+        assertFalse(CaptureCallRules.candidate(started, 55, 0, started + 55_000L + CaptureRules.CALL_END_SETTLE_MS - 1, CaptureRules.settleFor(CaptureRules.CALL_END_SETTLE_MS)));
+    }
 }

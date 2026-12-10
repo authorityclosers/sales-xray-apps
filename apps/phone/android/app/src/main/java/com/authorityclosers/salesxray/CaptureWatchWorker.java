@@ -3,6 +3,8 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.work.*;
 public class CaptureWatchWorker extends Worker {
+    /** Input: the quiet time for this look (G3's call-end look asks for less; CaptureRules.settleFor bounds it). */
+    static final String SETTLE_MS = "settleMs";
     public CaptureWatchWorker(@NonNull Context c, @NonNull WorkerParameters p) { super(c, p); }
     @NonNull public Result doWork() {
         Context c = getApplicationContext();
@@ -12,7 +14,7 @@ public class CaptureWatchWorker extends Worker {
             // The call-end trigger again on every look: it does not survive a reboot or an update (CaptureTriggerJob).
             CaptureTrigger.arm(c);
             if (!CaptureNet.await(c, this)) return Result.retry();
-            AutoCapture.scan(c); return Result.success();
+            AutoCapture.scan(c, getInputData().getLong(SETTLE_MS, CaptureRules.SETTLE_MS)); return Result.success();
         }
         catch (CaptureApi.Failure e) {
             // Signed out or refused: uploads stay on, the seller is told, and the next look resumes them.

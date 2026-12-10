@@ -286,8 +286,44 @@ final class PhoneBridge {
                     break;
                 case "forgetCall":
                     calls.forget(args.optString("leadId"), args.optString("identity"), args.optString("appCallId"));
+                    // The answer is saved: its kept half-answer (B03) goes with the pin.
+                    AfterCallStore.doneForCall(activity, args.optString("identity"), args.optString("appCallId"));
                     reply(reply, id, new JSONObject());
                     break;
+                case "afterCallKeep": {
+                    // B03 (10 Dec 2026 sweep): "How did it go?" as the seller has left it, on disk before the page
+                    // hears back, so Android killing the app a moment later (69 times in 30 days) loses nothing.
+                    final String asked = id;
+                    final JSONObject row = AfterCallRules.row(args.optString("identity"), args.optString("key"),
+                        args.optString("leadId"), args.optString("appCallId"), args.optLong("startedMs"),
+                        args.optLong("savedAt"), args.optJSONObject("state"));
+                    if (row == null) { fail(reply, asked, "bad_message"); break; }
+                    io.execute(() -> {
+                        boolean kept = AfterCallStore.keep(activity, row);
+                        JSONObject result = new JSONObject();
+                        try { result.put("kept", kept); } catch (JSONException ignored) {}
+                        reply(reply, asked, result);
+                    });
+                    break;
+                }
+                case "afterCallRead": {
+                    // The next launch: this person's kept half-answers in this workspace, newest first.
+                    final String asked = id;
+                    final String scope = args.optString("identity");
+                    io.execute(() -> reply(reply, asked, AfterCallStore.read(activity, scope)));
+                    break;
+                }
+                case "afterCallDone": {
+                    // Saved, skipped or gone: idempotent, a missing row is fine.
+                    final String asked = id;
+                    final String scope = args.optString("identity");
+                    final String key = args.optString("key");
+                    io.execute(() -> {
+                        AfterCallStore.done(activity, scope, key);
+                        reply(reply, asked, new JSONObject());
+                    });
+                    break;
+                }
                 case "openAllFiles":
                     openAllFilesSettings();
                     reply(reply, id, status());
@@ -755,6 +791,8 @@ final class PhoneBridge {
             status.put("callLog", CallLogSync.supported(activity));
             status.put("store", Permissions.store(activity));
             status.put("setup", true);
+            // "afterCallKeep" / "afterCallRead" / "afterCallDone": the after-call answer kept on the phone (B03).
+            status.put("afterCallKeep", true);
             status.put("connect", true);
             // Facebook and Apple sign-in also open in the phone's browser (GoogleSignIn).
             status.put("signIn", true);

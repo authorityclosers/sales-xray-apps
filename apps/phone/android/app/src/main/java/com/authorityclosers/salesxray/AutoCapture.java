@@ -132,8 +132,24 @@ final class AutoCapture {
         if (android.os.Build.VERSION.SDK_INT >= 31) look.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST);
         WorkManager.getInstance(c).enqueueUniqueWork("sx-auto-capture-now", ExistingWorkPolicy.KEEP, look.build());
     }
+    /**
+     * G3: a look the moment a call ends (the app saw it end, or the call history changed), with the short quiet
+     * time (CaptureRules.CALL_END_SETTLE_MS), so the recording's job and its Undo minute start at once instead of
+     * after the settled look. Expedited when Android allows; REPLACE, so the newest end wins; the settled look and
+     * the 90-second look stay as they were, and job ids, used files and covered calls keep every look idempotent.
+     * The after-call sheet plays no part: the seller saves it whenever they like.
+     */
+    static void callEnded(Context c) {
+        if (!prefs(c).getBoolean("on", false)) return;
+        OneTimeWorkRequest.Builder look = new OneTimeWorkRequest.Builder(CaptureWatchWorker.class).addTag("sx-auto-capture")
+            .setInputData(new Data.Builder().putLong(CaptureWatchWorker.SETTLE_MS, CaptureRules.CALL_END_SETTLE_MS).build())
+            .setInitialDelay(CaptureRules.CALL_END_SETTLE_MS + 1_000L, TimeUnit.MILLISECONDS)
+            .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build());
+        WorkManager.getInstance(c).enqueueUniqueWork("sx-auto-capture-call-end", ExistingWorkPolicy.REPLACE, look.build());
+    }
     static void afterCall(Context c, long started) {
         if (!prefs(c).getBoolean("on", false)) return;
+        callEnded(c);
         // The settled look comes first; this later one catches a dialler that saves its file slowly.
         CaptureTrigger.settled(c);
         WorkManager.getInstance(c).enqueueUniqueWork("sx-auto-after-call:" + started, ExistingWorkPolicy.KEEP,
@@ -171,7 +187,9 @@ final class AutoCapture {
     static boolean audio(RecordingFolder.Document doc) {
         return doc.size > 0 && doc.size <= CaptureRules.MAX_BYTES && Arrays.asList("m4a", "mp3", "mpeg", "wav", "ogg", "flac", "aac", "amr", "awb", "3gp", "opus").contains(RecordingScanner.extension(doc.name));
     }
-    static void scan(Context c) throws Exception {
+    static void scan(Context c) throws Exception { scan(c, CaptureRules.SETTLE_MS); }
+    /** {@code settleMs}: how long a recording and its call must have been still (G3's call-end look is shorter). */
+    static void scan(Context c, long settleMs) throws Exception {
         // Before anything that can end this look early: a call already on its way always has its upload job.
         flush(c);
         CaptureApi api = new CaptureApi(c);
@@ -212,9 +230,9 @@ final class AutoCapture {
         for (RecordingFolder.Document doc : recordings(c, window)) {
             if (!audio(doc)) continue;
             seen.files++;
-            if (CaptureRules.settled(doc.modifiedMs, now, calling)) candidates.add(doc);
+            if (CaptureRules.settled(doc.modifiedMs, now, calling, settleMs)) candidates.add(doc);
         }
-        seen.matched += byCallLog(c, api, book, candidates, window, now);
+        seen.matched += byCallLog(c, api, book, candidates, window, now, settleMs);
         release(c, api, CaptureRules.identity(book), now);
         // Recover a process death between saving a job and enqueueing it.
         flush(c);
@@ -227,11 +245,14 @@ final class AutoCapture {
      * Needs call history access (the work-call logging the seller turned on); without it nothing changes.
      */
     static int byCallLog(Context c, CaptureApi api, JSONObject book, List<RecordingFolder.Document> unnamed, long window, long now) throws Exception {
+        return byCallLog(c, api, book, unnamed, window, now, CaptureRules.SETTLE_MS);
+    }
+    static int byCallLog(Context c, CaptureApi api, JSONObject book, List<RecordingFolder.Document> unnamed, long window, long now, long settleMs) throws Exception {
         if (!CallLogSync.hasAccess(c)) return 0;
         String identity = CaptureRules.identity(book);
         List<JSONObject> jobs = jobs(c);
         List<CaptureCallRules.Call> calls = new ArrayList<>();
-        List<CaptureCallRules.Call> allCalls = leadCalls(c, book, window, now);
+        List<CaptureCallRules.Call> allCalls = leadCalls(c, book, window, now, settleMs);
         for (CaptureCallRules.Call call : allCalls) {
             String id = CaptureRules.id(identity, call.number, call.startedMs);
             if (prefs(c).contains("job:" + id) || prefs(c).contains("refused:" + id)) continue;
@@ -328,6 +349,9 @@ final class AutoCapture {
 
     /** Connected calls with this seller's leads since {@code from}, from the phone's call history; never another number. */
     static List<CaptureCallRules.Call> leadCalls(Context c, JSONObject book, long from, long now) {
+        return leadCalls(c, book, from, now, CaptureRules.SETTLE_MS);
+    }
+    static List<CaptureCallRules.Call> leadCalls(Context c, JSONObject book, long from, long now, long settleMs) {
         List<CaptureCallRules.Call> calls = new ArrayList<>();
         JSONArray numbers = book.optJSONArray("numbers");
         String[] columns = { android.provider.CallLog.Calls.NUMBER, android.provider.CallLog.Calls.DATE, android.provider.CallLog.Calls.DURATION };
@@ -336,7 +360,7 @@ final class AutoCapture {
                 android.provider.CallLog.Calls.DATE + " DESC")) {
             while (cursor != null && cursor.moveToNext() && calls.size() < 300) {
                 long started = cursor.getLong(1), seconds = cursor.getLong(2);
-                if (!CaptureCallRules.candidate(started, seconds, from, now, CaptureRules.SETTLE_MS)) continue;
+                if (!CaptureCallRules.candidate(started, seconds, from, now, CaptureRules.settleFor(settleMs))) continue;
                 String number = CaptureRules.leadNumber(cursor.getString(0), numbers);
                 if (number != null) calls.add(new CaptureCallRules.Call(number, started, seconds));
             }

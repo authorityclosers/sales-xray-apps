@@ -53,6 +53,8 @@ public class CaptureTrigger extends Worker {
         boolean look = !calling && (callChanged || newRecording(c, seen));
         AutoCapture.log("trigger", from + (callChanged ? " call history" : " audio") + (calling ? ", in a call" : "") + (look ? ", look queued" : ", no look"));
         if (look) settled(c);
+        // A call just ended (its call-history row arrived): the short-quiet look too (G3), not only the settled one.
+        if (look && callChanged) AutoCapture.callEnded(c);
     }
 
     /** The call history changed: a call just ended. */

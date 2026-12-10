@@ -39,6 +39,34 @@ final class CallLogRules {
     private CallLogRules() {}
 
     /** Date alone is not a cursor: OEMs can write several rows in the same millisecond. */
+    /**
+     * What a refused phone-book or log request means for the page (B02): "signed_out" (401: sign in again),
+     * "refused" (403: the server refuses this app or this person here; update the app or sign in again),
+     * "offline" (no answer) or "error". None of them switches logging off; they pause it.
+     */
+    static String bookFailure(int code) {
+        if (code == 401) return "signed_out";
+        if (code == 403) return "refused";
+        if (code <= 0) return "offline";
+        return "error";
+    }
+
+    /** The phone notice for a paused call log (title, text, page to open); null when there is nothing to say. */
+    static String[] blockedNotice(String state) {
+        if ("signed_out".equals(state))
+            return new String[] {"Sign in to keep logging lead calls",
+                "Sales X-Ray is signed out on this phone, so calls with your leads wait here. Open it and sign in; they are logged by themselves after.", "/leads"};
+        if ("refused".equals(state))
+            return new String[] {"Update Sales X-Ray to keep logging lead calls",
+                "Sales X-Ray couldn't check your leads, so calls with them wait on this phone. Update the app, or open it and sign in again.", "/leads"};
+        return null;
+    }
+
+    /** States in which logging is on but nothing reaches the leads until the seller acts (B02 banner). */
+    static boolean blocked(String state) {
+        return "signed_out".equals(state) || "refused".equals(state);
+    }
+
     static boolean afterCursor(long date, long id, long cursorDate, long cursorId) {
         return date > cursorDate || (date == cursorDate && id > cursorId);
     }

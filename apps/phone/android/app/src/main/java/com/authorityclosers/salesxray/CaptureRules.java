@@ -192,7 +192,22 @@ final class CaptureRules {
     /** AudioManager modes of a phone call or a VoIP call (MODE_IN_CALL 2, MODE_IN_COMMUNICATION 3, MODE_CALL_SCREENING 4). */
     static boolean inCall(int audioMode) { return audioMode == 2 || audioMode == 3 || audioMode == 4; }
     /** During a call a recording may still be open: only files still for the old full minute are taken then. */
-    static boolean settled(long saved, long now, boolean inCall) { return now - saved >= (inCall ? UNDO_MS : SETTLE_MS); }
+    static boolean settled(long saved, long now, boolean inCall) { return settled(saved, now, inCall, SETTLE_MS); }
+    /** The same with a shorter quiet time for the look right after a call ends (G3); never during a call. */
+    static boolean settled(long saved, long now, boolean inCall, long settleMs) {
+        return now - saved >= (inCall ? UNDO_MS : settleFor(settleMs));
+    }
+    /**
+     * G3 (Dipak's calls, 10 Dec 2026: the AI came about a minute after the after-call sheet, so its commitments
+     * could not show while the seller was still on it): the look made the moment a call ends takes a recording
+     * that has been still for this long, instead of SETTLE_MS. Safe because nothing about the match is looser:
+     * the call-history row still needs its talk time, a plain file still needs a length that fits the call, the
+     * job still gets its full Undo minute, and the upload re-checks the file (a recording finished later is
+     * hashed again and its length checked again; one still being written waits). Later looks keep SETTLE_MS.
+     */
+    static final long CALL_END_SETTLE_MS = 4_000L;
+    /** A requested quiet time, kept between CALL_END_SETTLE_MS and SETTLE_MS. */
+    static long settleFor(long requested) { return Math.max(CALL_END_SETTLE_MS, Math.min(SETTLE_MS, requested)); }
     static String number(String name, long saved, long now, long since, TimeZone zone, JSONObject book) {
         return number(name, saved, now, since, zone, book, KEEP_MS);
     }

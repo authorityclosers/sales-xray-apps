@@ -390,8 +390,14 @@ final class CallLogSync {
 
         Response book = request("GET", base + "/v1/lead-desk/phone-book", base, cookies, null);
         if (book.code != 200 || book.body == null) {
-            if (book.code == 401 || book.code == 403) setOn(context, false, "");
-            return state(context, failure(book.code));
+            // B02 (10 Dec 2026 sweep): a lapsed sign-in (401) or a refusal (403, e.g. an app too old for the server)
+            // used to switch logging off here without a word, so calls stopped reaching leads until someone noticed.
+            // Logging now stays on and paused: nothing is read or sent while the phone book is refused, the cursor
+            // stays where it was, and the same person in the same workspace picks up from there once signed in (a
+            // different person or workspace still switches it off below). The state tells the page what to show.
+            String why = CallLogRules.bookFailure(book.code);
+            if (CallLogRules.blocked(why)) tellBlocked(context, why);
+            return state(context, why);
         }
         Map<String, String> numbers = new HashMap<>();
         String person;
@@ -659,10 +665,34 @@ final class CallLogSync {
         return logged;
     }
 
+    /**
+     * Logging is paused for the seller's sign-in or app version (B02): one notice when it starts, so a seller who
+     * calls from the dialer and never opens the app still learns why calls stopped reaching leads. Said again only
+     * after logging worked in between (the state changed). Nothing about any call or number is in it.
+     */
+    private static void tellBlocked(Context context, String why) {
+        if (why.equals(prefs(context).getString(STATE, ""))) return;
+        String[] words = CallLogRules.blockedNotice(why);
+        if (words == null) return;
+        android.app.NotificationManager manager = context.getSystemService(android.app.NotificationManager.class);
+        if (manager == null) return;
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(new android.app.NotificationChannel(
+            "capture_attention", "Call uploads that need you", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+        android.content.Intent open = new android.content.Intent(context, MainActivity.class)
+            .putExtra(LeadAlerts.EXTRA_OPEN, words[2]).addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        androidx.core.app.NotificationCompat.Builder notice = new androidx.core.app.NotificationCompat.Builder(context, "capture_attention")
+            .setSmallIcon(R.drawable.ic_stat_sx).setContentTitle(words[0]).setContentText(words[1])
+            .setStyle(new androidx.core.app.NotificationCompat.BigTextStyle().bigText(words[1])).setAutoCancel(true)
+            .setContentIntent(android.app.PendingIntent.getActivity(context, BLOCKED_NOTICE_ID, open,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE));
+        try { manager.notify(BLOCKED_NOTICE_ID, notice.build()); } catch (SecurityException notAllowed) { /* Notices off: the app's banner says it. */ }
+    }
+
+    /** Outside AutoCapture's attention ids (7500 + reasons). */
+    private static final int BLOCKED_NOTICE_ID = 7480;
+
     private static String failure(int code) {
-        if (code == 401) return "signed_out";
-        if (code <= 0) return "offline";
-        return "error";
+        return CallLogRules.bookFailure(code);
     }
 
     private static int state(Context context, String state) {

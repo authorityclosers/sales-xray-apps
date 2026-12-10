@@ -228,6 +228,9 @@ final class CallTracker {
         bringBack();
         watchCovered(call);
         JSONObject recording = findRecording(call);
+        // G3: the recording is on the phone now: its upload job (and Undo minute) starts without waiting for the
+        // after-call sheet or the settled look. A no-op unless automatic uploads are on; idempotent per call.
+        if (recording != null) AutoCapture.callEnded(activity);
         if (recording != null) {
             // A silent recording is flagged before anything is sent (#53).
             JSONObject check = AudioLevels.check(activity, recording.optString("source"));

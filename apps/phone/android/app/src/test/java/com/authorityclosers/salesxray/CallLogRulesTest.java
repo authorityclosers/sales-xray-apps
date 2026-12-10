@@ -259,4 +259,25 @@ public class CallLogRulesTest {
         // Never stuck: it always moves past where it started.
         assertEquals(last + 1, CallLogRules.deepNext(last, 600, 600, last, since));
     }
+
+    /** B02: a refused phone book pauses logging with a reason the page can show; it never turns logging off. */
+    @Test public void refusedPhoneBookPausesWithAReasonInsteadOfSwitchingOff() {
+        assertEquals("signed_out", CallLogRules.bookFailure(401));
+        assertEquals("refused", CallLogRules.bookFailure(403));
+        assertEquals("offline", CallLogRules.bookFailure(0));
+        assertEquals("offline", CallLogRules.bookFailure(-1));
+        assertEquals("error", CallLogRules.bookFailure(500));
+        assertEquals("error", CallLogRules.bookFailure(404));
+        assertTrue(CallLogRules.blocked("signed_out"));
+        assertTrue(CallLogRules.blocked("refused"));
+        assertFalse(CallLogRules.blocked("offline"));
+        assertFalse(CallLogRules.blocked("ok"));
+        assertFalse(CallLogRules.blocked(null));
+        // The phone notice names what to do and never a call, a lead or a number.
+        assertTrue(CallLogRules.blockedNotice("signed_out")[0].startsWith("Sign in"));
+        assertTrue(CallLogRules.blockedNotice("refused")[0].startsWith("Update Sales X-Ray"));
+        assertEquals("/leads", CallLogRules.blockedNotice("refused")[2]);
+        assertNull(CallLogRules.blockedNotice("offline"));
+        assertNull(CallLogRules.blockedNotice("ok"));
+    }
 }

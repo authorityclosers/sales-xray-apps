@@ -55,6 +55,12 @@ android {
         play {
             dimension "store"
             resValue "string", "sx_store", "play"
+            // Plan A internal build (11 Dec 2026): a Play bundle built by hand (no CI run number, no
+            // SX_VERSION_CODE) is 1.0.170. Play already has 100169 (run 169, 10 Dec 2026, alpha + internal).
+            if (!System.getenv("SX_VERSION_CODE") && !System.getenv("SX_BUILD_NUMBER")) {
+                versionCode 100170
+                versionName "1.0.170"
+            }
         }
     }
     // Staging uses the Play permission/service overlay, never a fork of native code.
@@ -95,6 +101,17 @@ android {
             }
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
+    }
+}
+
+// Play holds versionCode 100169 (run 169, 10 Dec 2026): a Play bundle at or below it could never be uploaded
+// over it, so the bundle task stops before signing anything that low (Plan A, 11 Dec 2026).
+def sxPlayFloor = 100170
+tasks.matching { it.name == "bundlePlayRelease" }.configureEach { task ->
+    task.doFirst {
+        def code = android.productFlavors.getByName("play").versionCode ?: android.defaultConfig.versionCode
+        if (code == null || code < sxPlayFloor)
+            throw new GradleException("Play versionCode ${code} is not above 100169 (already on Play); set SX_VERSION_CODE >= ${sxPlayFloor}")
     }
 }
 
