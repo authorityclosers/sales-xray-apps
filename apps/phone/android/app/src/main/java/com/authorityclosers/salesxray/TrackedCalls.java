@@ -171,7 +171,9 @@ final class TrackedCalls {
             while (cursor != null && cursor.moveToNext()) {
                 if (!TrackedCallRules.eligible(pin, pin.optString("identity"), cursor.getString(0), cursor.getLong(4), cursor.getString(3))) continue;
                 int type = cursor.getInt(1);
-                if (type == CallLog.Calls.INCOMING_TYPE || type == CallLog.Calls.MISSED_TYPE) continue;
+                // OnePlus Wi-Fi incoming (101) is an incoming row too; the raw type is kept below.
+                int kind = CallLogRules.normalType(type, cursor.getLong(2), true);
+                if (kind == CallLog.Calls.INCOMING_TYPE || kind == CallLog.Calls.MISSED_TYPE) continue;
                 if (found != null) return; // Two plausible rows: keep Not confirmed.
                 found = new JSONObject().put("type", type).put("seconds", cursor.getLong(2)).put("id", cursor.getString(3)).put("date", cursor.getLong(4));
             }

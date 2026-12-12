@@ -352,14 +352,17 @@ final class CallTracker {
             if (cursor == null) return null;
             long[] found = null;
             while (cursor.moveToNext()) {
-                int type = cursor.getInt(2);
+                int raw = cursor.getInt(2);
+                // This call was placed from the app: OEM types (OnePlus Wi-Fi 100) count as outgoing.
+                int type = CallLogRules.normalType(raw, cursor.getLong(1), true);
                 if (
                     type != CallLog.Calls.OUTGOING_TYPE && type != CallLog.Calls.REJECTED_TYPE && type != CallLog.Calls.BLOCKED_TYPE
                 ) continue;
                 if (!sameNumber(digits, digits(cursor.getString(0)))) continue;
                 if (!TrackedCallRules.eligible(call, call.optString("identity"), cursor.getString(0), cursor.getLong(4), cursor.getString(3))) continue;
                 if (found != null) return null;
-                found = new long[] { cursor.getLong(1), type, cursor.getLong(3), cursor.getLong(4) };
+                // The raw type goes on: TrackedCallRules.measured stores it as rawType and normalises it itself.
+                found = new long[] { cursor.getLong(1), raw, cursor.getLong(3), cursor.getLong(4) };
             }
             return found;
         } catch (RuntimeException ignored) {

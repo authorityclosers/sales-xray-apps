@@ -22,6 +22,18 @@ public class TrackedCallRulesTest {
         assertEquals(0, TrackedCallRules.pending(reopened, "").length());
         assertEquals(0, TrackedCallRules.pending(reopened, "workspace:new-person").length());
     }
+    @Test public void onePlusWifiCallPlacedFromTheAppIsConfirmed() throws Exception {
+        // Play session, 12 Dec 2026, OnePlus: the Wi-Fi call's row has type 100, not 2.
+        JSONObject measured = TrackedCallRules.measured(pin("wifi", "workspace:person"), "41", 1500, 100, 30);
+        assertEquals("call_log", measured.getString("confirmation"));
+        assertTrue(measured.getBoolean("connected"));
+        assertEquals("answered", measured.getString("result"));
+        assertEquals(30, measured.getLong("durationSeconds"));
+        assertEquals(100, measured.getInt("rawType"));
+        JSONObject unknown = TrackedCallRules.measured(pin("odd", "workspace:person"), "42", 1500, 150, 0);
+        assertEquals("not_confirmed", unknown.getString("confirmation"));
+        assertEquals(150, unknown.getInt("rawType"));
+    }
     @Test public void lateSettlementCannotUndoRepAnswerOrMeasuredLog() throws Exception {
         JSONObject old = pin("first", "workspace:person").put("handled", true)
             .put("ack", "receipt").put("confirmation", "call_log").put("durationSeconds", 42)

@@ -70,9 +70,12 @@ final class TrackedCallRules {
     }
     static JSONObject measured(JSONObject pin, String logId, long logStartedMs, int type, long seconds) throws JSONException {
         JSONObject result = new JSONObject(pin.toString());
-        boolean known = type == 2 || type == 5 || type == 6;
+        // A pin is a call placed from the app: OEM types (OnePlus Wi-Fi 100) read as outgoing.
+        // rawType below stays the provider's own value.
+        int kind = CallLogRules.normalType(type, seconds, true);
+        boolean known = kind == CallLogRules.OUTGOING || kind == CallLogRules.REJECTED || kind == CallLogRules.BLOCKED;
         long talk = known ? Math.max(0, Math.min(14400, seconds)) : 0;
-        boolean connected = type == 2 && talk > 0;
+        boolean connected = kind == CallLogRules.OUTGOING && talk > 0;
         result.put("logId", logId).put("logStartedMs", logStartedMs).put("rawType", type).put("durationSeconds", talk)
             .put("confirmation", known ? "call_log" : "not_confirmed")
             .put("connected", known ? connected : JSONObject.NULL)
