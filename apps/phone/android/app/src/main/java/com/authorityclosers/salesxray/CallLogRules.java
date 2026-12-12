@@ -28,6 +28,11 @@ final class CallLogRules {
     static final int MISSED = 3;
     static final int REJECTED = 5;
     static final int BLOCKED = 6;
+    /** Highest standard type (7 = answered on another device); anything above is an OEM's own code. */
+    static final int LAST_STANDARD = 7;
+    /** OnePlus/ColorOS writes Wi-Fi calls with its own types (Play session, 12 Dec 2026, OnePlus). */
+    static final int ONEPLUS_WIFI_OUTGOING = 100;
+    static final int ONEPLUS_WIFI_INCOMING = 101;
 
     /** A call placed from the app is the call-history row dialled within this window of it. */
     static final long IN_APP_BEFORE_MS = 15_000;
@@ -60,6 +65,26 @@ final class CallLogRules {
             if (date != null && at.getIndex() == iso.length()) return date.getTime();
         }
         return 0;
+    }
+
+    /**
+     * A call-history type as one of Android's own. OnePlus/ColorOS writes Wi-Fi
+     * calls as 100 (outgoing) and 101 (incoming) instead of 2 and 1 (Play
+     * session, 12 Dec 2026, OnePlus: an app-placed Wi-Fi call showed "Not
+     * confirmed"). Any other OEM type above 7 that has talk time is a completed
+     * call, but its direction is not written anywhere: a call placed from the
+     * app is ours, so it is outgoing; in the general history sync it could as
+     * well be an incoming call, and a guess would send a wrong direction, so it
+     * stays unknown there (as before). An app-placed call is still confirmed
+     * through its pin (TrackedCallRules.measured). An unknown type with no talk
+     * time is left as it is: nothing says it was a call at all. Standard types
+     * (including 4 voicemail and 7 answered elsewhere) never change.
+     */
+    static int normalType(int type, long durationSeconds, boolean placedFromApp) {
+        if (type == ONEPLUS_WIFI_OUTGOING) return OUTGOING;
+        if (type == ONEPLUS_WIFI_INCOMING) return INCOMING;
+        if (type > LAST_STANDARD && durationSeconds > 0 && placedFromApp) return OUTGOING;
+        return type;
     }
 
     /** The way the call went, or null for rows that are not a call with someone (voicemail). */

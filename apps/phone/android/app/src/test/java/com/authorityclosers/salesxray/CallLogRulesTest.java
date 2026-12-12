@@ -61,6 +61,41 @@ public class CallLogRulesTest {
     }
 
     @Test
+    public void onePlusWifiCallTypesReadAsAndroidOwn() {
+        // Play session, 12 Dec 2026, OnePlus: Wi-Fi calls are written as 100 and 101.
+        assertEquals(CallLogRules.OUTGOING, CallLogRules.normalType(100, 30, true));
+        assertEquals(CallLogRules.OUTGOING, CallLogRules.normalType(100, 0, false));
+        assertEquals(CallLogRules.INCOMING, CallLogRules.normalType(101, 30, false));
+        assertEquals(CallLogRules.INCOMING, CallLogRules.normalType(101, 0, true));
+        assertEquals("outgoing", CallLogRules.direction(CallLogRules.normalType(100, 30, false)));
+        assertEquals("incoming", CallLogRules.direction(CallLogRules.normalType(101, 30, false)));
+    }
+
+    @Test
+    public void unknownOemTypeWithTalkTimeIsOutgoingOnlyWhenPlacedFromTheApp() {
+        assertEquals(CallLogRules.OUTGOING, CallLogRules.normalType(150, 30, true));
+        // The history sync can't tell which way it went: left unmapped, as before.
+        assertEquals(150, CallLogRules.normalType(150, 30, false));
+        assertNull(CallLogRules.direction(CallLogRules.normalType(150, 30, false)));
+        // No talk time: nothing says it was a call.
+        assertEquals(150, CallLogRules.normalType(150, 0, true));
+        assertEquals(150, CallLogRules.normalType(150, 0, false));
+    }
+
+    @Test
+    public void standardCallTypesNeverChange() {
+        for (int type = 1; type <= 7; type++) {
+            for (boolean app : new boolean[] { true, false }) {
+                assertEquals(type, CallLogRules.normalType(type, 30, app));
+                assertEquals(type, CallLogRules.normalType(type, 0, app));
+            }
+        }
+        // Voicemail and calls answered on another device stay without a direction.
+        assertNull(CallLogRules.direction(CallLogRules.normalType(4, 30, true)));
+        assertNull(CallLogRules.direction(CallLogRules.normalType(7, 30, true)));
+    }
+
+    @Test
     public void numbersMatchOnTheirLastTenDigits() {
         assertEquals("9876543210", CallLogRules.key("+91 98765 43210"));
         assertEquals("9876543210", CallLogRules.key("098765-43210"));

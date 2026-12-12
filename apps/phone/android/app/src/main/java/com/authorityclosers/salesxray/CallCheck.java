@@ -36,9 +36,11 @@ final class CallCheck {
                 matches++;
                 int type = cursor.getInt(1);
                 long seconds = cursor.getLong(2);
+                // The test call is placed from the app; rawType keeps the OEM's own code for the report.
+                int kind = CallLogRules.normalType(type, seconds, true);
                 result.put("rawType", type).put("seconds", seconds)
-                    .put("answered", (type == CallLogRules.INCOMING || type == CallLogRules.OUTGOING) && seconds > 0)
-                    .put("state", CallLogRules.direction(type) == null ? "not_confirmed" : "found");
+                    .put("answered", (kind == CallLogRules.INCOMING || kind == CallLogRules.OUTGOING) && seconds > 0)
+                    .put("state", CallLogRules.direction(kind) == null ? "not_confirmed" : "found");
             }
             if (matches > 1) {
                 result.put("state", "ambiguous");

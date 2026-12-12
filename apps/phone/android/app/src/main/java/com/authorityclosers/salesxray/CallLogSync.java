@@ -518,7 +518,8 @@ final class CallLogSync {
                 if (CallLogRules.afterCursor(date, rowId, newest, newestId)) { newest = date; newestId = rowId; }
                 lastRow = date;
                 lastRowId = rowId;
-                String direction = CallLogRules.direction(cursor.getInt(4));
+                // OEM codes (OnePlus Wi-Fi 100/101) read as Android's own; raw_type stays the provider's.
+                String direction = CallLogRules.direction(CallLogRules.normalType(cursor.getInt(4), cursor.getLong(3), false));
                 if (direction == null) continue;
                 if (!CallLogRules.inWorkHours(date, workDays, workStart, workEnd)) continue;
                 String account = cursor.isNull(5) ? "" : cursor.getString(5);
