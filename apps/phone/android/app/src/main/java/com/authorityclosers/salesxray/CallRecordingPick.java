@@ -134,6 +134,10 @@ final class CallRecordingPick {
             }
             String file = item.optString("name");
             RecordingMatch.Name read = RecordingMatch.read(file, zone);
+            if (read.startMinute && !read.matchesStartMinute(call.startedMs, call.number)) {
+                other = true;
+                continue;
+            }
             if (read.stampMs > 0 && read.stampMs < call.startedMs - NAME_CLOCK_SLACK_MS) {
                 stale = true;
                 continue;

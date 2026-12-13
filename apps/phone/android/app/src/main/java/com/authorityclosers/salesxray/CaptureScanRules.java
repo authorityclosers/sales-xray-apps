@@ -1,6 +1,5 @@
 package com.authorityclosers.salesxray;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -15,24 +14,12 @@ final class CaptureScanRules {
 
     /** Lead calls this recent are checked for their recording. */
     static final long CALLS_MS = 6L * 60 * 60 * 1000;
-    /** A recording belongs to a call that started this close to its file's clock. */
-    static final long NEAR_MS = 3L * 60 * 1000;
     /** Ages are sent in seconds, at most 30 days. */
     static final long MAX_AGE_S = 30L * 24 * 60 * 60;
     /** Known folders reported, in the profile's order. */
     static final int FOLDERS = 8;
 
     private CaptureScanRules() {}
-
-    /**
-     * A recent lead call's recording: "matched" when one recording (a job, or one the server
-     * refused) has its number and a clock near its start, "ambiguous" when several do, else "none".
-     */
-    static String callResult(long callStartMs, List<Long> stampsForNumber) {
-        int near = 0;
-        for (Long stamp : stampsForNumber) if (stamp != null && Math.abs(stamp - callStartMs) <= NEAR_MS) near++;
-        return near == 0 ? "none" : near == 1 ? "matched" : "ambiguous";
-    }
 
     /** Seconds since {@code atMs}, from 0 to 30 days; -1 when unknown. */
     static long ageSeconds(long atMs, long nowMs) {

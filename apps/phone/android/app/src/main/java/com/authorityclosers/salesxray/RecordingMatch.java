@@ -50,6 +50,10 @@ final class RecordingMatch {
     private static final Pattern SHORT_STAMP = Pattern.compile(
         "(?<!\\d)(\\d\\d)(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])[-_]?([01]\\d|2[0-3])([0-5]\\d)([0-5]\\d)(?!\\d)"
     );
+    // OnePlus/OPPO: the number and the minute the call started, without seconds.
+    private static final Pattern NUMBER_MINUTE_STAMP = Pattern.compile(
+        "^\\+?([0-9]{10,15})-(\\d\\d)(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])([01]\\d|2[0-3])([0-5]\\d)$"
+    );
     private static final Pattern DIGITS = Pattern.compile("\\d+");
 
     private RecordingMatch() {}
@@ -59,15 +63,28 @@ final class RecordingMatch {
 
         final long stampMs;
         final List<String> numbers;
+        final boolean startMinute;
 
-        Name(long stampMs, List<String> numbers) {
+        Name(long stampMs, List<String> numbers, boolean startMinute) {
             this.stampMs = stampMs;
             this.numbers = numbers;
+            this.startMinute = startMinute;
+        }
+
+        boolean matchesStartMinute(long startedMs, String number) {
+            return startMinute && number != null && stampMs > 0 && startedMs >= stampMs && startedMs - stampMs < 60_000
+                && CaptureRules.samePhone(numbers.get(0), number);
         }
     }
 
     static Name read(String fileName, TimeZone zone) {
         String base = fileName == null ? "" : fileName.replaceFirst("\\.[A-Za-z0-9]{1,5}$", "");
+        Matcher minute = NUMBER_MINUTE_STAMP.matcher(base);
+        if (minute.matches()) {
+            long stamp = clock(zone, 2000 + Integer.parseInt(minute.group(2)), minute, 3, 0);
+            return new Name(stamp, java.util.Collections.singletonList(minute.group(1)), true);
+        }
+
         long stamp = 0;
         Matcher found = LONG_STAMP.matcher(base);
         if (found.find()) {
@@ -83,20 +100,24 @@ final class RecordingMatch {
         List<String> numbers = new ArrayList<>();
         Matcher digits = DIGITS.matcher(base);
         while (digits.find()) if (digits.group().length() >= 7) numbers.add(digits.group());
-        return new Name(stamp, numbers);
+        return new Name(stamp, numbers, false);
     }
 
     private static long clock(TimeZone zone, int year, Matcher found) {
+        return clock(zone, year, found, 2, Integer.parseInt(found.group(6)));
+    }
+
+    private static long clock(TimeZone zone, int year, Matcher found, int monthGroup, int seconds) {
         Calendar calendar = Calendar.getInstance(zone, Locale.ROOT);
         calendar.clear();
         calendar.setLenient(false);
         calendar.set(
             year,
-            Integer.parseInt(found.group(2)) - 1,
-            Integer.parseInt(found.group(3)),
-            Integer.parseInt(found.group(4)),
-            Integer.parseInt(found.group(5)),
-            Integer.parseInt(found.group(6))
+            Integer.parseInt(found.group(monthGroup)) - 1,
+            Integer.parseInt(found.group(monthGroup + 1)),
+            Integer.parseInt(found.group(monthGroup + 2)),
+            Integer.parseInt(found.group(monthGroup + 3)),
+            seconds
         );
         try { return calendar.getTimeInMillis(); } catch (IllegalArgumentException invalid) { return 0; }
     }
@@ -111,7 +132,7 @@ final class RecordingMatch {
 
     /**
      * How well one recording fits the call: NONE, PLAIN, CONTACT or NUMBER.
-     * {@code key} is the lead's number (last ten digits); times are in ms.
+     * {@code key} is the lead's number or a legacy last-ten-digit key; times are in ms.
      */
     static int fit(JSONObject item, String key, long startedMs, long seconds, TimeZone zone) {
         if (item == null || !item.optBoolean("supported", true)) return NONE;
@@ -120,8 +141,11 @@ final class RecordingMatch {
         // Unknown duration cannot prove a match; a short ring-only file must never pass.
         if (!lengthFits(item.optLong("durationMs"), seconds * 1000L)) return NONE;
         Name name = read(item.optString("name"), zone);
-        boolean stampFits = name.stampMs > 0 && name.stampMs >= startedMs - STAMP_BEFORE_MS && name.stampMs <= startedMs + STAMP_AFTER_MS;
         boolean savedFits = saved >= startedMs - SAVED_BEFORE_MS && saved <= endedMs + SAVED_AFTER_MS;
+        if (name.startMinute) {
+            return name.matchesStartMinute(startedMs, key) && savedFits ? NUMBER : NONE;
+        }
+        boolean stampFits = name.stampMs > 0 && name.stampMs >= startedMs - STAMP_BEFORE_MS && name.stampMs <= startedMs + STAMP_AFTER_MS;
         boolean ours = false;
         for (String number : name.numbers) {
             if (sameNumber(number, key)) ours = true;

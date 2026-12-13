@@ -149,6 +149,10 @@ final class CallLogSync {
         return true;
     }
 
+    static boolean hasHistoryAccess(Context context) {
+        return granted(context, Manifest.permission.READ_CALL_LOG);
+    }
+
     private static boolean granted(Context context, String permission) {
         return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED;
     }
@@ -197,7 +201,7 @@ final class CallLogSync {
             // Only declared CRM call-history permissions are offered in this build.
             status.put("supported", supported(context));
             status.put("access", hasAccess(context));
-            status.put("historyAccess", granted(context, Manifest.permission.READ_CALL_LOG));
+            status.put("historyAccess", hasHistoryAccess(context));
             status.put("sims", sims(context));
             status.put("sim", prefs.getString(SIM, ""));
             long last = prefs.getLong(LAST_SYNC, 0);

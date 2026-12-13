@@ -37,7 +37,7 @@ public class CaptureUploadTest {
         // A refusal before any byte is accepted, as the edge and the API send them (Redmi test, 30 Oct 2026).
         int refuse; String refusal = ""; boolean profileComplete = true; Boolean minutes = true;
         // v1.99.0 refuses any call outside the workspace's work hours at /recording-call (Mac, 26 Nov 2026 02:04).
-        boolean outsideHours; int recordingCalls, matches; JSONObject lastAttach;
+        boolean outsideHours; int recordingCalls, matches; JSONObject lastAttach, lastRecordingCall;
         FakeApi(Context c) throws Exception { super(c); context = c; }
         @Override JSONObject book() throws Exception {
             if (declineOnBook) { declineOnBook = false; assertTrue(AutoCapture.decline(context, ID)); }
@@ -55,6 +55,7 @@ public class CaptureUploadTest {
             }
             if (path.endsWith("/recording-call")) {
                 recordingCalls++;
+                lastRecordingCall = body;
                 if (outsideHours) throw new Failure(409, "This call is outside work hours.");
                 return new JSONObject().put("lead_id", ID).put("event_id", ID);
             }
@@ -95,6 +96,22 @@ public class CaptureUploadTest {
             .setInputData(new Data.Builder().putString("id", ID).build()).build();
     }
     @After public void cleanup() { AutoCapture.prefs(c).edit().clear().commit(); recording.delete(); }
+    @Test public void analysedOnePlusUploadReusesThePinnedEventAcrossRetries() throws Exception {
+        String appCallId = "00000000-0000-4000-8000-000000000092";
+        JSONObject job = AutoCapture.job(c, ID).put("recordingCallId", appCallId).put("eventId", ID)
+            .put("due", System.currentTimeMillis() + 60_000L).put("seconds", 99);
+        AutoCapture.prefs(c).edit().putString("job:" + ID, job.toString()).commit();
+        assertFalse(AutoCapture.analyseNow(c, SCOPE, ID, appCallId));
+        assertTrue(AutoCapture.analyseNow(c, SCOPE, ID, ID));
+        int generation = AutoCapture.job(c, ID).getInt("generation");
+        assertEquals(1, generation);
+        SeededWorker current = TestWorkerBuilder.from(c, SeededWorker.class, Executors.newSingleThreadExecutor())
+            .setInputData(new Data.Builder().putString("id", ID).putInt("generation", generation).build()).build();
+        current.doWork();
+        assertEquals(appCallId, fake.lastRecordingCall.getString("command_id"));
+        assertEquals(ID, fake.lastAttach.getString("call_event_id"));
+        assertEquals(1, fake.uploads);
+    }
     @Test public void uploadReconcilesAfterRestartAndAcceptsOneStandingPlan() throws Exception {
         worker().doWork(); assertEquals(1, fake.uploads); assertEquals(0, fake.plans);
         worker().doWork(); assertEquals(1, fake.uploads); assertEquals(1, fake.plans);

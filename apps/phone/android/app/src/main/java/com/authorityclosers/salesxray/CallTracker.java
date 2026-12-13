@@ -5,12 +5,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.telephony.PhoneStateListener;
@@ -400,22 +398,7 @@ final class CallTracker {
         String key = item.optString("source") + "#" + item.optLong("size");
         Long cached = cache.get(key);
         if (cached != null) return cached;
-        long ms = 0;
-        MediaMetadataRetriever media = new MediaMetadataRetriever();
-        try (ParcelFileDescriptor descriptor = RecordingScanner.descriptor(activity, item.optString("source"))) {
-            media.setDataSource(descriptor.getFileDescriptor());
-            String duration = media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-            ms = duration == null ? 0 : Long.parseLong(duration);
-        } catch (Exception unreadable) {
-            // Unknown duration cannot prove an automatic match; keep looking or offer manual attach.
-            ms = 0;
-        } finally {
-            try {
-                media.release();
-            } catch (Exception ignored) {
-                // Already released.
-            }
-        }
+        long ms = RecordingScanner.durationMs(activity, item.optString("source"));
         cache.put(key, ms);
         return ms;
     }

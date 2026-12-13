@@ -40,6 +40,8 @@ final class RecordingFolder {
         String folder;
         long modifiedMs;
         long size;
+        /** The media index's duration, when available. Folder-only files are measured on demand. */
+        long durationMs;
         String mime;
         /** The listing's own name for it ("tree:", "media:" or "file:" and the address), as RecordingScanner opens it. */
         String source;

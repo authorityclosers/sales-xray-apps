@@ -69,6 +69,49 @@ public class CaptureCallRulesTest {
         assertFalse(CaptureCallRules.candidate(start, 20_000, start - 1, now + 30_000_000, 15_000)); // over 4 hours
     }
 
+    @Test public void onePlusWifiCallsMatchMinuteNamesFromAllRecordingSources() throws Exception {
+        String[] minutes = {"2043", "2026", "2021"};
+        long[] starts = {1797174807000L, 1797173766000L, 1797173519000L};
+        long[] seconds = {99, 35, 93};
+        String[] sources = {"media:", "tree:", "file:"};
+
+        List<CaptureCallRules.Call> calls = new ArrayList<>();
+        List<JSONObject> items = new ArrayList<>();
+        for (int i = 0; i < starts.length; i++) {
+            String number = CaptureRules.leadNumber("0" + keyNumber(), new org.json.JSONArray().put(lead));
+            assertEquals(lead, number);
+            assertTrue(CaptureCallRules.answered(100, seconds[i]));
+            assertTrue(CaptureCallRules.candidate(starts[i], seconds[i], starts[2] - 1, starts[0] + 240_000, 15_000));
+            calls.add(new CaptureCallRules.Call(number, starts[i], seconds[i], Integer.toString(i), 100));
+            items.add(item(lead + "-261213" + minutes[i] + ".mp3", starts[i] + seconds[i] * 1000,
+                seconds[i] * 1000, sources[i] + i));
+        }
+        Set<String> used = new HashSet<>();
+        Map<CaptureCallRules.Call, JSONObject> matched = CaptureCallRules.match(calls, items, used, zone);
+        assertEquals(3, matched.size());
+        for (int i = 0; i < calls.size(); i++) assertSame(items.get(i), matched.get(calls.get(i)));
+        assertTrue(CaptureCallRules.match(calls, items, used, zone).isEmpty());
+        assertTrue(CaptureCallRules.answered(101, 35));
+        assertTrue(CaptureCallRules.answered(CallLogRules.OUTGOING, 35));
+        assertFalse(CaptureCallRules.answered(100, 0));
+        assertFalse(CaptureCallRules.answered(CallLogRules.MISSED, 35));
+    }
+
+    @Test public void onePlusMinuteDoesNotMatchAnAdjacentRedialOrAnotherCountry() throws Exception {
+        long stamp = 1797174807000L;
+        JSONObject file = item(lead + "-2612132043.mp3", stamp + 100_000, 99_000, "media:a");
+        assertEquals(RecordingMatch.NUMBER, RecordingMatch.fit(file, keyNumber(), stamp, 99, zone));
+        assertEquals(RecordingMatch.NONE, RecordingMatch.fit(file, "+44" + keyNumber(), stamp, 99, zone));
+        assertEquals(RecordingMatch.NONE, RecordingMatch.fit(file, lead, stamp + 33_000, 99, zone));
+        assertEquals(RecordingMatch.NONE, RecordingMatch.fit(file, lead, stamp, 10, zone));
+        CaptureCallRules.Call a = new CaptureCallRules.Call(lead, stamp, 99);
+        CaptureCallRules.Call b = new CaptureCallRules.Call(lead, stamp + 10_000, 99);
+        assertTrue(CaptureCallRules.ambiguous(a, List.of(a, b), List.of(file), Set.of(), zone));
+        assertTrue(CaptureCallRules.match(List.of(a, b), List.of(file), new HashSet<>(), zone).isEmpty());
+    }
+
+    private String keyNumber() { return lead.substring(3); }
+
     @Test public void aJobForTheSameCallCoversIt() throws Exception {
         List<JSONObject> jobs = List.of(new JSONObject().put("number", lead).put("stamp", start + 2_000));
         assertTrue(CaptureCallRules.covered(jobs, lead, start));
