@@ -126,6 +126,12 @@ public class CaptureRulesTest {
         assertEquals("18001230000", CaptureRules.dialable("18001230000"));
         assertEquals("", CaptureRules.dialable(null));
     }
+    @Test public void indianDialAndHistoryNumbersMatchRegardlessOfWhichHasTheCountryCode() {
+        assertTrue(CaptureRules.samePhone("+91 80000 00123", "0 80000 00123"));
+        assertTrue(CaptureRules.samePhone("0 80000 00123", "+91 80000 00123"));
+        assertTrue(CaptureRules.samePhone("80000 00123", "0 80000 00123"));
+        assertFalse(CaptureRules.samePhone("+92 80000 00123", "0 80000 00123"));
+    }
     @Test public void internationalNumbersNeverMatchBySuffixAlone() {
         assertFalse(CaptureRules.samePhone("442025550123", "+12025550123"));
         assertTrue(CaptureRules.samePhone("0012025550123", "+12025550123"));

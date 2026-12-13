@@ -5,14 +5,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.database.Cursor;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
-import android.provider.CallLog;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.telephony.PhoneStateListener;
 import android.telephony.ServiceState;
@@ -60,8 +59,6 @@ final class CallTracker {
     /** Another app's after-call screen opens a moment after the call ends. */
     private static final long COVER_RETRY_MS = 3_000;
     private static final long COVER_NOTICE_MS = 7_000;
-    /** A call that rang this long and never connected was most likely not answered. */
-    private static final long RANG_OUT_MS = 20_000;
     /** A call older than this is no longer offered to the page. */
     private static final long KEEP_MS = 6L * 60 * 60 * 1000;
 
@@ -189,8 +186,11 @@ final class CallTracker {
         JSONObject call = load();
         if (call == null) return;
         if (!call.isNull("endedMs")) {
-            // A process may die after saving the end but before the history/recording pass.
-            if (!call.optBoolean("final") && !finishing) {
+            // The worker can find the provider row after the Activity's search ended.
+            JSONObject pin = tracked(call);
+            boolean recoveredTalk = pin != null && pin.optBoolean("connected") && !call.optBoolean("connected");
+            if (!finishing && System.currentTimeMillis() - call.optLong("startedMs") <= KEEP_MS
+                && (!call.optBoolean("final") || recoveredTalk)) {
                 finishing = true;
                 io.execute(() -> settle(call));
             }
@@ -222,12 +222,23 @@ final class CallTracker {
     }
 
     private void settle(JSONObject call) {
-        readHistory(call);
+        copyHistory(call, tracked(call));
+        boolean canRead = waitsForHistory(call) && canReadHistory(call);
+        if (canRead) awaitHistory(call, SystemClock.elapsedRealtime() + LOG_WAIT_MS);
+        if (!call.has("confirmation")) historyUnavailable(call);
         if (!keep(call)) return;
         listener.onCall(copy(call));
         bringBack();
         watchCovered(call);
-        JSONObject recording = findRecording(call);
+        long deadline = SystemClock.elapsedRealtime() + RECORDING_WAIT_MS;
+        if (canRead && waitsForHistory(call)) {
+            // A provider row or its talk time can arrive after the initial after-call reply.
+            // Keep the same recording search budget and publish new evidence when it arrives.
+            awaitHistory(call, deadline);
+            if (!keep(call)) return;
+            if (!waitsForHistory(call)) listener.onCall(copy(call));
+        }
+        JSONObject recording = findRecording(call, Math.max(0, deadline - SystemClock.elapsedRealtime()));
         if (recording != null) {
             // A silent recording is flagged before anything is sent (#53).
             JSONObject check = AudioLevels.check(activity, recording.optString("source"));
@@ -241,6 +252,7 @@ final class CallTracker {
         put(call, "recordingMissing", missing == null ? JSONObject.NULL : missing);
         put(call, "final", true);
         if (!keep(call)) return;
+        if ("call_log".equals(call.optString("confirmation"))) TrackedCalls.afterCall(activity, call.optString("appCallId"));
         synchronized (this) {
             finishing = false;
         }
@@ -256,44 +268,60 @@ final class CallTracker {
         return true;
     }
 
-    private void readHistory(JSONObject call) {
-        long started = call.optLong("startedMs");
-        long ended = call.optLong("endedMs");
-        String digits = digits(call.optString("number"));
-        boolean corporate = false;
+    private JSONObject tracked(JSONObject call) {
+        return TrackedCalls.find(activity, call.optString("identity"), call.optString("appCallId"));
+    }
+
+    private boolean canReadHistory(JSONObject call) {
+        if (!granted(activity, Manifest.permission.READ_CALL_LOG)) return false;
         try {
             JSONObject book = new CaptureApi(activity).book();
+            String identity = CaptureRules.identity(book);
+            if (identity.isEmpty() || !identity.equals(call.optString("identity"))) return false;
             org.json.JSONArray numbers = book.optJSONArray("numbers");
-            if (!CaptureRules.identity(book).isEmpty()) {
-                for (int i = 0; numbers != null && i < numbers.length(); i++)
-                    if (CaptureRules.samePhone(digits, numbers.optString(i))) corporate = true;
-            }
-        } catch (Exception ignored) { }
-        if (corporate && granted(activity, Manifest.permission.READ_CALL_LOG)) {
-            long deadline = System.currentTimeMillis() + LOG_WAIT_MS;
-            do {
-                long[] row = loggedCall(call, digits);
-                if (row != null) {
-                    JSONObject measured = TrackedCalls.observe(activity, call.optString("identity"), call.optString("number"),
-                        row[3], String.valueOf(row[2]), (int)row[1], row[0]);
-                    if (measured == null || !call.optString("appCallId").equals(measured.optString("appCallId"))) { sleep(POLL_MS); continue; }
-                    for (String key : new String[] {"logId", "logStartedMs", "rawType", "ringSeconds", "confirmation", "durationSeconds", "connected", "result"})
-                        if (measured.has(key)) put(call, key, measured.opt(key));
-                    return;
-                }
-                sleep(POLL_MS);
-            } while (System.currentTimeMillis() < deadline);
+            for (int i = 0; numbers != null && i < numbers.length(); i++)
+                if (CaptureRules.samePhone(call.optString("number"), numbers.optString(i))) return true;
+            return false;
+        } catch (Exception unavailable) {
+            return false;
         }
+    }
+
+    private static boolean waitsForHistory(JSONObject call) {
+        return !"call_log".equals(call.optString("confirmation"))
+            || (call.optInt("rawType") == CallLogRules.ONEPLUS_WIFI_OUTGOING && call.optLong("durationSeconds") == 0);
+    }
+
+    private void awaitHistory(JSONObject call, long deadline) {
+        do {
+            JSONObject pin = tracked(call);
+            if (pin == null) return;
+            copyHistory(call, pin);
+            if (!waitsForHistory(call)) return;
+            try {
+                copyHistory(call, TrackedCalls.readHistory(activity, pin));
+            } catch (JSONException unavailable) {
+                return;
+            }
+            long remaining = deadline - SystemClock.elapsedRealtime();
+            if (!waitsForHistory(call) || remaining <= 0) return;
+            sleep(Math.min(POLL_MS, remaining));
+        } while (true);
+    }
+
+    private static void copyHistory(JSONObject call, JSONObject measured) {
+        if (measured == null || !"call_log".equals(measured.optString("confirmation"))) return;
+        for (String key : new String[] {"logId", "logStartedMs", "rawType", "ringSeconds", "confirmation", "durationSeconds", "connected", "result"})
+            if (measured.has(key)) put(call, key, measured.opt(key));
+    }
+
+    private static void historyUnavailable(JSONObject call) {
         boolean offline = !call.isNull("network");
         put(call, "durationSeconds", offline ? 0 : JSONObject.NULL);
         put(call, "connected", offline ? false : JSONObject.NULL);
         put(call, "result", offline ? "no_network" : "unknown");
         put(call, "confirmation", offline ? "network_unavailable" : "not_confirmed");
         put(call, "ringSeconds", JSONObject.NULL);
-    }
-
-    private static String missed(JSONObject call, int type, long rangMs) {
-        return CallLogRules.missedResult(type, !call.isNull("network"), call.optBoolean("endObserved") && rangMs >= RANG_OUT_MS);
     }
 
     /**
@@ -332,64 +360,17 @@ final class CallTracker {
     }
 
     /**
-     * The call to this number since the call started, from the phone's history:
-     * {talk seconds, type}. The outgoing row, or a declined or blocked one.
-     */
-    private long[] loggedCall(JSONObject call, String digits) {
-        long started = call.optLong("startedMs");
-        String[] columns = { CallLog.Calls.NUMBER, CallLog.Calls.DURATION, CallLog.Calls.TYPE, CallLog.Calls._ID, CallLog.Calls.DATE };
-        try (
-            Cursor cursor = activity
-                .getContentResolver()
-                .query(
-                    CallLog.Calls.CONTENT_URI,
-                    columns,
-                    CallLog.Calls.DATE + " >= ? AND " + CallLog.Calls.DATE + " <= ?",
-                    new String[] { String.valueOf(started - 10_000), String.valueOf(started + CallLogRules.IN_APP_AFTER_MS) },
-                    CallLog.Calls.DATE + " DESC"
-                )
-        ) {
-            if (cursor == null) return null;
-            long[] found = null;
-            while (cursor.moveToNext()) {
-                int raw = cursor.getInt(2);
-                // This call was placed from the app: OEM types (OnePlus Wi-Fi 100) count as outgoing.
-                int type = CallLogRules.normalType(raw, cursor.getLong(1), true);
-                if (
-                    type != CallLog.Calls.OUTGOING_TYPE && type != CallLog.Calls.REJECTED_TYPE && type != CallLog.Calls.BLOCKED_TYPE
-                ) continue;
-                if (!sameNumber(digits, digits(cursor.getString(0)))) continue;
-                if (!TrackedCallRules.eligible(call, call.optString("identity"), cursor.getString(0), cursor.getLong(4), cursor.getString(3))) continue;
-                if (found != null) return null;
-                // The raw type goes on: TrackedCallRules.measured stores it as rawType and normalises it itself.
-                found = new long[] { cursor.getLong(1), raw, cursor.getLong(3), cursor.getLong(4) };
-            }
-            return found;
-        } catch (RuntimeException ignored) {
-            // History unavailable: the person answers by hand.
-        }
-        return null;
-    }
-
-    /**
      * This call's own recording, or null (CallRecordingPick): saved since the call started, the
      * length of this call, and never one already given to another call. Oppo saves late, so the
      * phone keeps looking for up to a minute instead of taking an older file (Oppo CPH2835, 20 Nov
      * 2026: the previous call's recording was sent for the next call). Nothing found or nothing
      * certain: nothing is sent, and the call says why ("recordingSkipped").
      */
-    private JSONObject findRecording(JSONObject call) {
-        if (!RecordingScanner.hasAudioAccess(activity) && !RecordingScanner.hasAllFilesAccess()) return null;
-        // No conversation, nothing worth analysing.
-        if (Boolean.FALSE.equals(call.opt("connected"))) return null;
-        CallRecordingPick.Call wanted = new CallRecordingPick.Call(
-            CallRecordingPick.key(call.optString("leadId"), call.optLong("startedMs")),
-            call.optLong("startedMs"),
-            call.optLong("endedMs"),
-            call.isNull("durationSeconds") ? -1 : call.optLong("durationSeconds", -1),
-            call.optString("number"),
-            call.optString("name")
-        );
+    private JSONObject findRecording(JSONObject call, long waitMs) {
+        if (!call.optBoolean("connected") || call.optLong("durationSeconds") <= 0) return null;
+        if (!RecordingScanner.hasAudioAccess(activity) && !RecordingScanner.hasAllFilesAccess()
+            && RecordingFolder.paths(activity).isEmpty()) return null;
+        CallRecordingPick.Call wanted = CallRecordingPick.forTrackedCall(call);
         Map<String, Long> lengths = new HashMap<>();
         CallRecordingPick.Result result = CallRecordingPick.await(
             () -> RecordingScanner.list(activity, SCAN_LIMIT),
@@ -397,9 +378,9 @@ final class CallTracker {
             usedRecordings(),
             item -> lengthMs(item, lengths),
             TimeZone.getDefault(),
-            System::currentTimeMillis,
+            SystemClock::elapsedRealtime,
             CallTracker::sleep,
-            RECORDING_WAIT_MS,
+            waitMs,
             POLL_MS * 2
         );
         if (result.recording != null) {
@@ -565,13 +546,6 @@ final class CallTracker {
 
     static String digits(String raw) {
         return raw == null ? "" : raw.replaceAll("\\D", "");
-    }
-
-    /** The same number when the last ten digits match (so +91 and 0 prefixes don't matter). */
-    static boolean sameNumber(String a, String b) {
-        if (a.isEmpty() || b.isEmpty()) return false;
-        int n = Math.min(10, Math.min(a.length(), b.length()));
-        return a.substring(a.length() - n).equals(b.substring(b.length() - n));
     }
 
     private SharedPreferences prefs() {
