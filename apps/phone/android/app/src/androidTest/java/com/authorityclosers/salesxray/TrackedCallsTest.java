@@ -1,9 +1,11 @@
 package com.authorityclosers.salesxray;
 
 import static org.junit.Assert.*;
+import android.Manifest;
 import android.content.Context;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
@@ -77,4 +79,12 @@ public class TrackedCallsTest {
         assertEquals(start + 21_000, stored.getLong("logStartedMs"));
     }
 
+    @Test public void historyPermissionIsReportedSeparatelyFromSimAccess() throws Exception {
+        assertFalse(CallLogSync.status(context).getBoolean("historyAccess"));
+        InstrumentationRegistry.getInstrumentation().getUiAutomation()
+            .grantRuntimePermission(context.getPackageName(), Manifest.permission.READ_CALL_LOG);
+        JSONObject status = CallLogSync.status(context);
+        assertTrue(status.getBoolean("historyAccess"));
+        assertFalse(status.getBoolean("access"));
+    }
 }
