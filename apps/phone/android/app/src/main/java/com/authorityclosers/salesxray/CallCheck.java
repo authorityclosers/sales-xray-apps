@@ -28,7 +28,7 @@ final class CallCheck {
         String[] columns = { CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DURATION };
         try (Cursor cursor = context.getContentResolver().query(CallLog.Calls.CONTENT_URI, columns,
             CallLog.Calls.DATE + " >= ? AND " + CallLog.Calls.DATE + " <= ?",
-            new String[] { String.valueOf(started - 10_000), String.valueOf(started + CallLogRules.IN_APP_AFTER_MS) },
+            new String[] { String.valueOf(started - CallLogRules.IN_APP_BEFORE_MS), String.valueOf(started + CallLogRules.IN_APP_AFTER_MS) },
             CallLog.Calls.DATE + " ASC")) {
             int matches = 0;
             while (cursor != null && cursor.moveToNext()) {

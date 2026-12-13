@@ -1,6 +1,9 @@
 package com.authorityclosers.salesxray;
 
 import static org.junit.Assert.*;
+import java.util.Collections;
+import java.util.List;
+import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -22,14 +25,53 @@ public class TrackedCallRulesTest {
         assertEquals(0, TrackedCallRules.pending(reopened, "").length());
         assertEquals(0, TrackedCallRules.pending(reopened, "workspace:new-person").length());
     }
-    @Test public void onePlusWifiCallPlacedFromTheAppIsConfirmed() throws Exception {
-        // Play session, 12 Dec 2026, OnePlus: the Wi-Fi call's row has type 100, not 2.
-        JSONObject measured = TrackedCallRules.measured(pin("wifi", "workspace:person"), "41", 1500, 100, 30);
+    @Test public void onePlusWifiProviderRowConfirmsAndFindsTheAppCallsRecording() throws Exception {
+        long date = 1_797_171_510_136L;
+        long tap = date + 12_000; // Inside the pin's 15-second skew, outside the previous SQL lower bound.
+        JSONObject app = dial("wifi", tap).put("number", "0 80000 00123")
+            .put("endedMs", date + 63_000).put("endObserved", true);
+        // Actual provider metadata from Play 1.0.183. Dial offset, phone and file are fixture values.
+        JSONObject row = new JSONObject().put("type", 100).put("duration", 58).put("date", date)
+            .put("features", 8).put("subscription_component_name", "com.android.phone/...TelephonyConnectionService");
+        String providerNumber = "+91 80000 00123";
+        String scope = app.getString("identity");
+        long started = row.getLong("date");
+        int type = row.getInt("type");
+        String rowId = "41";
+        assertTrue(TrackedCallRules.eligible(app, scope, providerNumber, started, rowId));
+        assertSame(app, TrackedCallRules.match(new JSONArray().put(app), scope, providerNumber, started, rowId));
+
+        JSONObject unconfirmed = app.put("confirmation", "not_confirmed");
+        JSONObject initial = TrackedCallRules.measured(unconfirmed, rowId, started, type, 0);
+        assertFalse(initial.getBoolean("connected"));
+        assertTrue(TrackedCallRules.eligible(initial, scope, providerNumber, started, rowId));
+        JSONObject measured = TrackedCallRules.measured(initial, rowId, started, type, row.getLong("duration"));
         assertEquals("call_log", measured.getString("confirmation"));
         assertTrue(measured.getBoolean("connected"));
         assertEquals("answered", measured.getString("result"));
-        assertEquals(30, measured.getLong("durationSeconds"));
+        assertEquals(58, measured.getLong("durationSeconds"));
         assertEquals(100, measured.getInt("rawType"));
+        assertEquals(5, measured.getLong("ringSeconds"));
+        assertEquals(58, TrackedCallRules.merge(measured, initial).getLong("durationSeconds"));
+
+        CallRecordingPick.Call wanted = CallRecordingPick.forTrackedCall(measured);
+        assertEquals(started, wanted.startedMs);
+        assertEquals(CallRecordingPick.key("fictional-lead", tap), wanted.key);
+        JSONObject recording = new JSONObject().put("source", "tree:oneplus-call")
+            .put("name", "call_20261213194830.m4a").put("addedMs", started + 1_000)
+            .put("durationMs", 55_000);
+        List<JSONObject> files = Collections.singletonList(recording);
+        TimeZone zone = TimeZone.getTimeZone("Asia/Kolkata");
+        assertNull(CallRecordingPick.pick(files, CallRecordingPick.forTrackedCall(unconfirmed), "", null, zone).recording);
+        assertSame(recording, CallRecordingPick.pick(files, wanted, "", null, zone).recording);
+    }
+    @Test public void onePlusIncomingIsRecordableButCannotMeasureAnOutgoingPin() throws Exception {
+        assertEquals("incoming", CallLogRules.direction(CallLogRules.normalType(101, 58, false)));
+        assertTrue(CallLogRules.wantsRecording("incoming", 58));
+        assertFalse(TrackedCallRules.measuresDial(101, 58));
+        assertTrue(TrackedCallRules.measuresDial(2, 58));
+        assertTrue(TrackedCallRules.measuresDial(150, 58));
+        assertFalse(TrackedCallRules.measuresDial(150, 0));
         JSONObject unknown = TrackedCallRules.measured(pin("odd", "workspace:person"), "42", 1500, 150, 0);
         assertEquals("not_confirmed", unknown.getString("confirmation"));
         assertEquals(150, unknown.getInt("rawType"));

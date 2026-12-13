@@ -106,6 +106,12 @@ final class CallRecordingPick {
         return (leadId == null ? "" : leadId) + ":" + startedMs;
     }
 
+    static Call forTrackedCall(JSONObject call) {
+        long tap = call.optLong("startedMs");
+        return new Call(key(call.optString("leadId"), tap), call.optLong("logStartedMs", tap),
+            call.optLong("endedMs"), call.optLong("durationSeconds", -1), call.optString("number"), call.optString("name"));
+    }
+
     /** One look at the files: this call's recording, or why there is none. */
     static Result pick(List<JSONObject> items, Call call, String used, Lengths lengths, TimeZone zone) {
         String digits = call.number.replaceAll("\\D", "");

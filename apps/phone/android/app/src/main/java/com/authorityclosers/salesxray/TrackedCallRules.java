@@ -13,7 +13,9 @@ final class TrackedCallRules {
         copy.put("handled", old.optBoolean("handled")).put("ack", old.optString("ack"));
         boolean otherLog = !old.optString("logId").isEmpty() && !copy.optString("logId").isEmpty()
             && !old.optString("logId").equals(copy.optString("logId"));
-        if (otherLog || ("call_log".equals(old.optString("confirmation")) && !"call_log".equals(copy.optString("confirmation"))))
+        boolean lostTalk = old.optBoolean("connected") && old.optLong("durationSeconds") > 0
+            && copy.optLong("durationSeconds") <= 0;
+        if (otherLog || lostTalk || ("call_log".equals(old.optString("confirmation")) && !"call_log".equals(copy.optString("confirmation"))))
             for (String key : new String[] {"confirmation", "durationSeconds", "connected", "result", "logId", "logStartedMs", "rawType", "ringSeconds"})
                 if (old.has(key)) copy.put(key, old.get(key));
         if (old.optBoolean("endObserved") && old.optLong("endedMs") > 0)
@@ -31,7 +33,7 @@ final class TrackedCallRules {
     /** Provider start must fit the dial, and a bound pin can only be replayed for its own row. */
     static boolean eligible(JSONObject pin, String scope, String number, long date, String logId) {
         if (scope == null || scope.isEmpty() || !scope.equals(pin.optString("identity"))
-            || !CaptureRules.samePhone(number, pin.optString("number"))) return false;
+            || number == null || !CaptureRules.samePhone(number, pin.optString("number"))) return false;
         long start = pin.optLong("startedMs");
         if (start <= 0 || date < start - CallLogRules.IN_APP_BEFORE_MS || date > start + CallLogRules.IN_APP_AFTER_MS) return false;
         if (pin.optBoolean("endObserved") && pin.optLong("endedMs") > 0 && date > pin.optLong("endedMs") + 2_000) return false;
@@ -68,12 +70,18 @@ final class TrackedCallRules {
         }
         return false;
     }
+    /** Only these provider rows can measure a call placed from the app. */
+    static boolean measuresDial(int type, long seconds) {
+        int kind = CallLogRules.normalType(type, seconds, true);
+        return kind == CallLogRules.OUTGOING || kind == CallLogRules.REJECTED || kind == CallLogRules.BLOCKED;
+    }
+
     static JSONObject measured(JSONObject pin, String logId, long logStartedMs, int type, long seconds) throws JSONException {
         JSONObject result = new JSONObject(pin.toString());
         // A pin is a call placed from the app: OEM types (OnePlus Wi-Fi 100) read as outgoing.
         // rawType below stays the provider's own value.
         int kind = CallLogRules.normalType(type, seconds, true);
-        boolean known = kind == CallLogRules.OUTGOING || kind == CallLogRules.REJECTED || kind == CallLogRules.BLOCKED;
+        boolean known = measuresDial(type, seconds);
         long talk = known ? Math.max(0, Math.min(14400, seconds)) : 0;
         boolean connected = kind == CallLogRules.OUTGOING && talk > 0;
         result.put("logId", logId).put("logStartedMs", logStartedMs).put("rawType", type).put("durationSeconds", talk)
