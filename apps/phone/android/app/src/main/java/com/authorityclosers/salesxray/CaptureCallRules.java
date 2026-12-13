@@ -26,11 +26,19 @@ final class CaptureCallRules {
         final String number;
         final long startedMs;
         final long seconds;
+        final String logId;
+        final int rawType;
 
         Call(String number, long startedMs, long seconds) {
+            this(number, startedMs, seconds, "", 0);
+        }
+
+        Call(String number, long startedMs, long seconds, String logId, int rawType) {
             this.number = number;
             this.startedMs = startedMs;
             this.seconds = seconds;
+            this.logId = logId;
+            this.rawType = rawType;
         }
     }
 
@@ -55,6 +63,13 @@ final class CaptureCallRules {
         return now - (startedMs + seconds * 1000L) >= settleMs;
     }
 
+    /** Accept OEM rows with talk time and exclude standard non-conversation entries. */
+    static boolean answered(int rawType, long seconds) {
+        int type = CallLogRules.normalType(rawType, seconds, false);
+        return seconds > 0 && (type == CallLogRules.OUTGOING || type == CallLogRules.INCOMING
+            || type > CallLogRules.LAST_STANDARD);
+    }
+
     /** A job already made for this call (by the file's name, or an earlier scan): the same lead, the same start. */
     static boolean covered(List<JSONObject> jobs, String number, long startedMs) {
         for (JSONObject job : jobs) {
@@ -68,12 +83,12 @@ final class CaptureCallRules {
 
     /** Both multiple files for one call and one file for multiple calls require a manual pick. */
     static boolean ambiguous(Call call, List<Call> calls, List<JSONObject> items, Set<String> used, TimeZone zone) {
-        List<JSONObject> candidates = RecordingMatch.candidates(items, key(call.number), call.startedMs, call.seconds, used, zone);
+        List<JSONObject> candidates = RecordingMatch.candidates(items, call.number, call.startedMs, call.seconds, used, zone);
         if (candidates.size() > 1) return true;
         if (candidates.isEmpty()) return false;
         int compatible = 0;
         for (Call other : calls) {
-            if (RecordingMatch.fit(candidates.get(0), key(other.number), other.startedMs, other.seconds, zone) != RecordingMatch.NONE) compatible++;
+            if (RecordingMatch.fit(candidates.get(0), other.number, other.startedMs, other.seconds, zone) != RecordingMatch.NONE) compatible++;
         }
         return compatible > 1;
     }
@@ -90,11 +105,11 @@ final class CaptureCallRules {
         for (Call call : newest) {
             String key = key(call.number);
             if (key.length() < 10) continue;
-            JSONObject best = RecordingMatch.best(items, key, call.startedMs, call.seconds, used, zone);
+            JSONObject best = RecordingMatch.best(items, call.number, call.startedMs, call.seconds, used, zone);
             if (best == null) continue;
             int compatibleCalls = 0;
             for (Call other : newest) {
-                if (RecordingMatch.fit(best, key(other.number), other.startedMs, other.seconds, zone) != RecordingMatch.NONE) compatibleCalls++;
+                if (RecordingMatch.fit(best, other.number, other.startedMs, other.seconds, zone) != RecordingMatch.NONE) compatibleCalls++;
             }
             if (compatibleCalls == 1) found.put(call, best);
         }

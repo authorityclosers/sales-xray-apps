@@ -2,7 +2,7 @@ package com.authorityclosers.salesxray;
 
 import android.content.*;
 import android.app.*;
-import android.media.MediaMetadataRetriever;
+import android.provider.CallLog;
 import android.net.Uri;
 import androidx.core.app.NotificationCompat;
 import androidx.work.*;
@@ -10,7 +10,7 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import org.json.*;
 
-/** The seller opts in per workspace/person. Only the SAF grant is scanned. */
+/** The seller opts in per workspace and person. Only readable call recordings are scanned. */
 final class AutoCapture {
     static final String PREFS = "sx_auto_capture";
     static final String DISCLOSURE = "Sales X-Ray reads call history only while you are signed in to an organisation workspace, to log the number, time, duration and direction of calls with that workspace's leads. Only calls from now on are logged. Lead numbers are matched on this phone; personal calls are never uploaded. You can turn work-call logging off at any time.";
@@ -54,7 +54,7 @@ final class AutoCapture {
             .put("lastUploadLead", p.getString("lastUploadLead", null) == null ? JSONObject.NULL : p.getString("lastUploadLead", null))
             .put("lastScanAt", p.getLong("lastScanAt", 0) > 0 ? p.getLong("lastScanAt", 0) : JSONObject.NULL)
             .put("failed", failed).put("folders", folders)
-            .put("callLogMatch", CallLogSync.hasAccess(c))
+            .put("callLogMatch", CallLogSync.hasHistoryAccess(c))
             .put("wifiOnly", p.getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT)).put("health", health)
             .put("healthCalls", calls == null ? pending : calls).put("pending", pending).put("held", new JSONObject(held))
             .put("offSinceMs", !on && p.getLong("offAt", 0) > 0 ? p.getLong("offAt", 0) : JSONObject.NULL);
@@ -163,6 +163,7 @@ final class AutoCapture {
             doc.folder = item.optString("folder", "");
             doc.modifiedMs = item.optLong("modifiedMs", item.optLong("addedMs"));
             doc.size = item.optLong("size");
+            doc.durationMs = item.optLong("durationMs");
             doc.mime = item.optString("mime", null);
             if (doc.name != null && doc.modifiedMs >= afterMs) docs.add(doc);
         }
@@ -222,12 +223,11 @@ final class AutoCapture {
         CaptureScanReport.send(c, "ran", book, seen);
     }
     /**
-     * Lead calls in the call history that no file name named, each matched to the one recording that fits its time
-     * (CaptureCallRules): the same lead call, job, 60-second Undo and upload as a recording named after the number.
-     * Needs call history access (the work-call logging the seller turned on); without it nothing changes.
+     * Match call-history evidence to a recording before registering a job and starting its Undo period.
+     * Requires the call-history grant and the automatic-upload opt-in checked by scan().
      */
-    static int byCallLog(Context c, CaptureApi api, JSONObject book, List<RecordingFolder.Document> unnamed, long window, long now) throws Exception {
-        if (!CallLogSync.hasAccess(c)) return 0;
+    static int byCallLog(Context c, CaptureApi api, JSONObject book, List<RecordingFolder.Document> recordings, long window, long now) throws Exception {
+        if (!CallLogSync.hasHistoryAccess(c)) return 0;
         String identity = CaptureRules.identity(book);
         List<JSONObject> jobs = jobs(c);
         List<CaptureCallRules.Call> calls = new ArrayList<>();
@@ -243,10 +243,13 @@ final class AutoCapture {
             return 0;
         }
         Set<String> used = new HashSet<>();
+        Set<String> usedFiles = new HashSet<>();
         for (JSONObject job : jobs) {
             // Jobs before 25 Nov 2026 keep the picked folder's document without "tree:".
             used.add(job.optString("source"));
             used.add("tree:" + job.optString("source"));
+            if (job.has("name") && job.optLong("size") > 0)
+                usedFiles.add(RecordingScanner.fileKey(job.optString("name"), job.optLong("size")));
         }
         long first = Long.MAX_VALUE, last = 0;
         for (CaptureCallRules.Call call : calls) {
@@ -255,18 +258,12 @@ final class AutoCapture {
         }
         List<JSONObject> items = new ArrayList<>();
         Map<String, RecordingFolder.Document> docs = new HashMap<>();
-        for (RecordingFolder.Document doc : unnamed) {
+        for (RecordingFolder.Document doc : recordings) {
             // Only files saved around one of these calls are opened for their length.
             if (doc.modifiedMs < first - RecordingMatch.SAVED_BEFORE_MS || doc.modifiedMs > last + RecordingMatch.SAVED_AFTER_MS) continue;
             String source = doc.source;
-            if (used.contains(source)) continue;
-            long length = 0;
-            MediaMetadataRetriever media = new MediaMetadataRetriever();
-            try {
-                media.setDataSource(c, doc.uri);
-                length = Long.parseLong(media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
-            } catch (Exception unsupported) { length = 0; }
-            finally { try { media.release(); } catch (Exception ignored) { } }
+            if (used.contains(source) || usedFiles.contains(RecordingScanner.fileKey(doc.name, doc.size))) continue;
+            long length = doc.durationMs > 0 ? doc.durationMs : RecordingScanner.durationMs(c, source);
             items.add(new JSONObject().put("name", doc.name).put("addedMs", doc.modifiedMs)
                 .put("durationMs", length).put("source", source));
             docs.put(source, doc);
@@ -282,7 +279,7 @@ final class AutoCapture {
         for (CaptureCallRules.Call call : calls) {
             String id = CaptureRules.id(identity, call.number, call.startedMs);
             String key = "match:" + id;
-            if (CaptureCallRules.ambiguous(call, calls, items, used, TimeZone.getDefault())) {
+            if (ambiguous.contains(call)) {
                 JSONObject match = new JSONObject().put("id", id).put("identity", identity)
                     .put("stamp", call.startedMs).put("seconds", call.seconds).put("state", "ambiguous");
                 // Resolve only this on-device lead-book match; personal numbers never reach this path.
@@ -297,11 +294,20 @@ final class AutoCapture {
             RecordingFolder.Document doc = docs.get(found.getValue().optString("source"));
             if (doc == null) continue;
             String id = CaptureRules.id(identity, call.number, call.startedMs);
+            JSONObject pin = TrackedCalls.capturePin(c, identity, call);
+            String recordingCallId = id;
+            if (pin != null) {
+                if (!TrackedCalls.syncCapturePin(c, api, pin)) continue;
+                recordingCallId = pin.getString("appCallId");
+            } else if (CallLogRules.normalType(call.rawType, call.seconds, false) == CallLogRules.OUTGOING
+                && TrackedCalls.covers(c, identity, call.number, call.startedMs, call.logId)) {
+                // The phone has a possible pin but has not resolved it to a unique provider row.
+                continue;
+            }
+
             JSONObject logged;
             try {
-                logged = api.json("POST", "/v1/lead-desk/recording-call", new JSONObject()
-                    .put("command_id", id).put("number", call.number).put("started_at", CallLogRules.iso(call.startedMs))
-                    .put("duration_seconds", call.seconds), id, false);
+                logged = registerCall(api, recordingCallId, call.number, call.startedMs, call.seconds);
             } catch (CaptureApi.Failure rejected) {
                 JSONObject kept = new JSONObject().put("identity", identity).put("matched", "call_log")
                     .put("source", doc.source).put("name", doc.name).put("number", call.number)
@@ -314,31 +320,46 @@ final class AutoCapture {
                 .put("matched", "call_log").put("source", doc.source).put("name", doc.name).put("number", call.number)
                 .put("stamp", call.startedMs).put("saved", doc.modifiedMs).put("size", doc.size)
                 .put("seconds", call.seconds).put("leadId", logged.getString("lead_id"))
+                .put("recordingCallId", recordingCallId)
                 .put("eventId", logged.getString("event_id")).put("leadName", logged.optString("lead_name", "lead"))
                 .put("recordingMs", found.getValue().optLong("durationMs"))
                 .put("queuedAt", System.currentTimeMillis()).put("state", "waiting").put("due", System.currentTimeMillis() + CaptureRules.UNDO_MS);
-            prefs(c).edit().putString("job:" + id, job.toString()).commit();
+            synchronized (AutoCapture.class) {
+                if (prefs(c).contains("job:" + id)) continue;
+                if (!prefs(c).edit().putString("job:" + id, job.toString()).commit()) continue;
+            }
             notice(c, id, "Call with " + job.optString("leadName", "lead") + " waiting for upload", "Uploads in 60 seconds. Undo keeps this recording on your phone.", true);
             enqueue(c, id, CaptureRules.UNDO_MS);
             log(id, "made by call history, " + doc.source.substring(0, Math.max(0, doc.source.indexOf(':'))));
             made++;
         }
+        if (made > 0) PhoneBridge.signalActive("recordings");
         return made;
+    }
+
+    /** An app pin is already a call command; reusing it makes the server return its exact event. */
+    static JSONObject registerCall(CaptureApi api, String commandId, String number, long start, long seconds) throws Exception {
+        return api.json("POST", "/v1/lead-desk/recording-call", new JSONObject()
+            .put("command_id", commandId).put("number", number).put("started_at", CallLogRules.iso(start))
+            .put("duration_seconds", seconds), commandId, false);
     }
 
     /** Connected calls with this seller's leads since {@code from}, from the phone's call history; never another number. */
     static List<CaptureCallRules.Call> leadCalls(Context c, JSONObject book, long from, long now) {
         List<CaptureCallRules.Call> calls = new ArrayList<>();
         JSONArray numbers = book.optJSONArray("numbers");
-        String[] columns = { android.provider.CallLog.Calls.NUMBER, android.provider.CallLog.Calls.DATE, android.provider.CallLog.Calls.DURATION };
-        try (android.database.Cursor cursor = c.getContentResolver().query(android.provider.CallLog.Calls.CONTENT_URI, columns,
-                android.provider.CallLog.Calls.DATE + " > ?", new String[] { String.valueOf(from) },
-                android.provider.CallLog.Calls.DATE + " DESC")) {
+        if (!CallLogSync.hasHistoryAccess(c)) return calls;
+        String[] columns = { CallLog.Calls.NUMBER, CallLog.Calls.DATE, CallLog.Calls.DURATION,
+            CallLog.Calls._ID, CallLog.Calls.TYPE };
+        try (android.database.Cursor cursor = c.getContentResolver().query(CallLog.Calls.CONTENT_URI, columns,
+                CallLog.Calls.DATE + " >= ?", new String[] { String.valueOf(from) }, CallLog.Calls.DATE + " DESC")) {
             while (cursor != null && cursor.moveToNext() && calls.size() < 300) {
                 long started = cursor.getLong(1), seconds = cursor.getLong(2);
-                if (!CaptureCallRules.candidate(started, seconds, from, now, CaptureRules.SETTLE_MS)) continue;
+                int rawType = cursor.getInt(4);
+                if (!CaptureCallRules.answered(rawType, seconds)
+                    || !CaptureCallRules.candidate(started, seconds, from, now, CaptureRules.SETTLE_MS)) continue;
                 String number = CaptureRules.leadNumber(cursor.getString(0), numbers);
-                if (number != null) calls.add(new CaptureCallRules.Call(number, started, seconds));
+                if (number != null) calls.add(new CaptureCallRules.Call(number, started, seconds, cursor.getString(3), rawType));
             }
         } catch (RuntimeException unreadable) {
             // No call history access or no provider: leave the recording for manual attach.
@@ -567,6 +588,7 @@ final class AutoCapture {
             .put("id", job.optString("id")).put("leadId", job.optString("leadId")).put("leadName", job.optString("leadName", "lead"))
             .put("stamp", job.optLong("stamp")).put("seconds", job.optLong("seconds")).put("due", job.optLong("due"))
             .put("recordingMs", job.optLong("recordingMs", job.optLong("seconds") * 1000L))
+            .put("canAnalyse", "waiting".equals(job.optString("state")) && !job.optString("eventId").isEmpty())
             .put("canCancel", "waiting".equals(job.optString("state"))).put("uploadedAt", job.optLong("uploadedAt"))
             .put("matched", job.optString("matched", "name"));
         if ("held".equals(job.optString("state"))) state.put("hold", reason(job));
@@ -671,6 +693,21 @@ final class AutoCapture {
         enqueue(c, id, 0);
         return true;
     }
+    /** An explicit tap starts this exact queued recording without waiting out the Undo minute. */
+    static synchronized boolean analyseNow(Context c, String identity, String id, String eventId) throws JSONException {
+        JSONObject job = job(c, id);
+        if (identity.isEmpty() || eventId.isEmpty() || !identity.equals(prefs(c).getString("identity", ""))
+            || !identity.equals(job.optString("identity")) || !eventId.equals(job.optString("eventId"))
+            || !prefs(c).getBoolean("on", false) || !"waiting".equals(job.optString("state"))) return false;
+        if (job.optLong("due") > System.currentTimeMillis()) {
+            job.put("generation", job.optInt("generation") + 1).put("due", System.currentTimeMillis());
+            save(c, job, "waiting");
+            WorkManager.getInstance(c).cancelUniqueWork("sx-capture:" + id);
+            enqueue(c, id, 0);
+        }
+        return true;
+    }
+
     /** Shares the worker's transition lock: a successful decline is durable before any bytes leave. */
     static synchronized boolean decline(Context c, String id, String identity) throws JSONException {
         JSONObject job = job(c, id);

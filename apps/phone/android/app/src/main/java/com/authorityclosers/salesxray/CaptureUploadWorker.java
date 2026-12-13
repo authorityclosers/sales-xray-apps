@@ -182,10 +182,8 @@ public class CaptureUploadWorker extends Worker {
             // Create/reuse the exact lead call BEFORE uploading; a stale/non-owned lead blocks audio.
             if (!job.optBoolean("onLead")) {
                 try {
-                    JSONObject call = api.json("POST", "/v1/lead-desk/recording-call", new JSONObject()
-                        .put("command_id", id).put("number", job.getString("number"))
-                        .put("started_at", CallLogRules.iso(job.getLong("stamp")))
-                        .put("duration_seconds", job.getLong("seconds")), id, false);
+                    JSONObject call = AutoCapture.registerCall(api, job.optString("recordingCallId", id),
+                        job.getString("number"), job.getLong("stamp"), job.getLong("seconds"));
                     job.put("leadId", call.getString("lead_id")).put("eventId", call.getString("event_id"));
                 } catch (CaptureApi.Failure refused) {
                     // "Upload anyway" on a call refused for work hours (AutoCapture.uploadAnyway): the recording goes

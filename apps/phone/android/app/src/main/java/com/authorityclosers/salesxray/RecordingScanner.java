@@ -5,6 +5,7 @@ import android.content.ContentUris;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -199,7 +200,7 @@ final class RecordingScanner {
                 String folder = cursor.getString(2);
                 if (name == null || skip(folder) || !AUDIO.contains(extension(name))) continue;
                 long size = cursor.getLong(4);
-                if (!seen.add(name.toLowerCase(Locale.ROOT) + ":" + size)) continue;
+                if (!seen.add(fileKey(name, size))) continue;
                 Uri uri = ContentUris.withAppendedId(collection, id);
                 JSONObject entry = item("media:" + uri, name, folderLabel(folder), cursor.getLong(3) * 1000L, cursor.getLong(6), size, cursor.getString(5));
                 // When the dialer last wrote it (automatic uploads check the file is unchanged before sending it).
@@ -219,7 +220,7 @@ final class RecordingScanner {
             if (files == null) continue;
             for (File file : files) {
                 if (!file.isFile() || !AUDIO.contains(extension(file.getName()))) continue;
-                if (!seen.add(file.getName().toLowerCase(Locale.ROOT) + ":" + file.length())) continue;
+                if (!seen.add(fileKey(file.getName(), file.length()))) continue;
                 found.add(item("file:" + file.getAbsolutePath(), file.getName(), relative, file.lastModified(), 0, file.length(), null));
             }
         }
@@ -228,7 +229,7 @@ final class RecordingScanner {
     private static void fromPickedFolders(Context context, List<JSONObject> found, Set<String> seen, long sinceMs) {
         for (RecordingFolder.Document file : RecordingFolder.files(context, sinceMs)) {
             if (skip(file.folder) || !AUDIO.contains(extension(file.name))) continue;
-            if (!seen.add(file.name.toLowerCase(Locale.ROOT) + ":" + file.size)) continue;
+            if (!seen.add(fileKey(file.name, file.size))) continue;
             String mime = file.mime == null || !file.mime.startsWith("audio/") ? null : file.mime;
             found.add(item("tree:" + file.uri, file.name, file.folder, file.modifiedMs, 0, file.size, mime));
         }
@@ -241,7 +242,7 @@ final class RecordingScanner {
         if (files == null) return;
         for (File file : files) {
             if (!file.isFile() || file.length() == 0 || !AUDIO.contains(extension(file.getName()))) continue;
-            if (!seen.add(file.getName().toLowerCase(Locale.ROOT) + ":" + file.length())) continue;
+            if (!seen.add(fileKey(file.getName(), file.length()))) continue;
             JSONObject entry = item("app:" + file.getName(), file.getName(), "Sales X-Ray", file.lastModified(), 0, file.length(), null);
             boolean call = file.getName().startsWith(CallRecorderService.PREFIX);
             try {
@@ -295,6 +296,11 @@ final class RecordingScanner {
         String trimmed = folder.replaceAll("/+$", "");
         int storage = trimmed.indexOf("/0/");
         return storage >= 0 ? trimmed.substring(storage + 3) : trimmed;
+    }
+
+    /** Treat the same file listed by the media index and a folder as one candidate. */
+    static String fileKey(String name, long size) {
+        return name.toLowerCase(Locale.ROOT) + ":" + size;
     }
 
     static String extension(String name) {
@@ -380,6 +386,19 @@ final class RecordingScanner {
             return descriptor;
         }
         return ParcelFileDescriptor.open(allowedFile(context, source), ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    /** Duration from the readable recording, including files outside the media index. */
+    static long durationMs(Context context, String source) {
+        MediaMetadataRetriever media = new MediaMetadataRetriever();
+        try (ParcelFileDescriptor descriptor = descriptor(context, source)) {
+            media.setDataSource(descriptor.getFileDescriptor());
+            return Long.parseLong(media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+        } catch (Exception unreadable) {
+            return 0;
+        } finally {
+            try { media.release(); } catch (Exception ignored) {}
+        }
     }
 
     /** Only the shared audio index, never contacts, calls or other providers. */

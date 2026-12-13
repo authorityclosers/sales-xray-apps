@@ -112,6 +112,25 @@ final class TrackedCalls {
             } catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
         }
     }
+    /** Capture only pins confirmed against this exact provider row, including during a background scan. */
+    static JSONObject capturePin(Context c, String scope, CaptureCallRules.Call call) throws JSONException {
+        if (CallLogRules.normalType(call.rawType, call.seconds, false) != CallLogRules.OUTGOING) return null;
+        JSONObject pin;
+        synchronized (LOCK) {
+            pin = TrackedCallRules.match(read(c), scope, call.number, call.startedMs, call.logId);
+        }
+        if (pin == null) return null;
+        if (!call.logId.equals(pin.optString("logId"))) pin = readHistory(c, pin);
+        return pin != null && call.logId.equals(pin.optString("logId"))
+            && call.startedMs == pin.optLong("logStartedMs") && pin.optBoolean("connected") ? pin : null;
+    }
+
+    /** Register the confirmed pin before the recording lookup can fall back to creating a call. */
+    static boolean syncCapturePin(Context c, CaptureApi api, JSONObject pin) throws Exception {
+        JSONObject answer = send(c, api, payload(pin));
+        return TrackedCallRules.acknowledgedPin(answer, pin.getString("appCallId"));
+    }
+
     static boolean covers(Context c, String scope, String number, long date, String logId) {
         synchronized (LOCK) {
             try { return TrackedCallRules.covers(read(c), scope, number, date, logId); }
@@ -131,6 +150,19 @@ final class TrackedCalls {
         for (String[] key : new String[][] {{"ringSeconds", "ring_seconds"}, {"rawType", "raw_type"}})
             if (pin.has(key[0])) payload.put(key[1], pin.get(key[0]));
     }
+    private static JSONObject payload(JSONObject pin) throws JSONException {
+        JSONObject payload = new JSONObject().put("log_id", pin.optString("logId", "app-" + pin.getString("appCallId")))
+            .put("number", pin.getString("number")).put("duration_seconds", Math.max(0, pin.optLong("durationSeconds")))
+            .put("direction", "outgoing");
+        decorate(payload, pin);
+        return payload;
+    }
+
+    private static JSONObject send(Context c, CaptureApi api, JSONObject payload) throws Exception {
+        return api.json("POST", "/v1/lead-desk/phone-log", new JSONObject()
+            .put("device_id", CallLogSync.deviceId(c)).put("calls", new JSONArray().put(payload)), null, false);
+    }
+
     private static boolean busy(Context c) {
         try {
             TelephonyManager manager = (TelephonyManager)c.getSystemService(Context.TELEPHONY_SERVICE);
@@ -160,14 +192,10 @@ final class TrackedCalls {
             if (pin.isNull("endedMs")) pin.put("endedMs", System.currentTimeMillis()).put("final", true);
             if (!pin.has("confirmation")) pin.put("confirmation", "not_confirmed");
             save(c, pin);
-            JSONObject payload = new JSONObject().put("log_id", pin.optString("logId", "app-" + pin.getString("appCallId")))
-                .put("number", pin.getString("number")).put("duration_seconds", Math.max(0, pin.optLong("durationSeconds")))
-                .put("direction", "outgoing");
-            decorate(payload, pin);
+            JSONObject payload = payload(pin);
             String receipt = payload.toString();
             if (receipt.equals(pin.optString("ack"))) continue;
-            JSONObject answer = api.json("POST", "/v1/lead-desk/phone-log", new JSONObject()
-                .put("device_id", CallLogSync.deviceId(c)).put("calls", new JSONArray().put(payload)), null, false);
+            JSONObject answer = send(c, api, payload);
             // Reassigned/stale lead: retain this pin and let subsequent eligible calls proceed.
             if (PendingCallRules.complete(answer, 1) && answer.optInt("skipped") == 1) continue;
             if (!TrackedCallRules.acknowledgedPin(answer, pin.getString("appCallId")))

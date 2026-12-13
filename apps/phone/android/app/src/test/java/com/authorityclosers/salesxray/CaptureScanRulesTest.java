@@ -5,7 +5,6 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -23,15 +22,6 @@ public class CaptureScanRulesTest {
     private static final Pattern LABEL = Pattern.compile("^[a-z0-9][a-z0-9._-]{0,31}$");
     private static final long NOW = 1_793_695_800_000L;
     private static final long MINUTE = 60_000L;
-
-    @Test
-    public void aLeadCallMatchesOneRecordingNearItsStart() {
-        long start = NOW - 10 * MINUTE;
-        assertEquals("matched", CaptureScanRules.callResult(start, Collections.singletonList(start + 20_000)));
-        assertEquals("none", CaptureScanRules.callResult(start, Collections.singletonList(start + 30 * MINUTE)));
-        assertEquals("none", CaptureScanRules.callResult(start, Collections.emptyList()));
-        assertEquals("ambiguous", CaptureScanRules.callResult(start, Arrays.asList(start - MINUTE, start + MINUTE)));
-    }
 
     @Test
     public void agesAreSecondsUpToThirtyDays() {

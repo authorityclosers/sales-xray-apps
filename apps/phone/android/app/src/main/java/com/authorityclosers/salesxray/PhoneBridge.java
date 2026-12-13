@@ -444,6 +444,11 @@ final class PhoneBridge {
                     reply(reply, id, new JSONObject().put("items", AutoCapture.localStates(activity, args.optString("identity"))));
                     break;
                 }
+                case "autoCaptureAnalyseNow": {
+                    reply(reply, id, new JSONObject().put("accepted", AutoCapture.analyseNow(activity,
+                        args.optString("identity"), args.optString("id"), args.optString("eventId"))));
+                    break;
+                }
                 case "autoCaptureDecline": {
                     // The origin-restricted page may suppress its local queued upload even offline.
                     // Reads and uploads still require the current authenticated lead book.

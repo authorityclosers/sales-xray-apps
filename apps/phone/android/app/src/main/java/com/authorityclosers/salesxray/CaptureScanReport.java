@@ -6,7 +6,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
 import java.io.File;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -105,7 +104,7 @@ final class CaptureScanReport {
             f.put("files_seen", Math.min(10_000, seen.files));
             f.put("files_matched", Math.min(10_000, seen.matched));
         }
-        calls(c, book, now, f);
+        calls(c, book, seen, now, f);
         jobs(c, f);
         return f;
     }
@@ -140,30 +139,27 @@ final class CaptureScanReport {
     }
 
     /** How the last 6 hours' lead calls matched their recordings (no numbers: counts and an age). */
-    private static void calls(Context c, JSONObject book, long now, JSONObject f) throws JSONException {
-        f.put("call_log", CallLogSync.isOn(c) ? "yes" : "no");
-        if (book == null) return;
-        JSONArray numbers = book.optJSONArray("numbers");
-        List<JSONObject> jobs = AutoCapture.jobs(c);
-        int lead = 0, matched = 0, none = 0, ambiguous = 0;
+    private static void calls(Context c, JSONObject book, Seen seen, long now, JSONObject f) throws JSONException {
+        f.put("call_log", CallLogSync.hasHistoryAccess(c) ? "yes" : "no");
+        if (book == null || seen == null) return;
+        String identity = CaptureRules.identity(book);
+        JSONObject outcomes = CaptureHealth.load(c, identity).optJSONObject("calls");
+        long from = Math.max(AutoCapture.prefs(c).getLong("since", now), now - CaptureScanRules.CALLS_MS);
+        List<CaptureCallRules.Call> calls = AutoCapture.leadCalls(c, book, from, now);
+        int matched = 0, none = 0, ambiguous = 0;
         long noneAge = -1;
-        for (ShareRules.Call call : ShareIn.calls(c)) {
-            if (now - call.startedMs > CaptureScanRules.CALLS_MS) continue;
-            String number = CaptureRules.leadNumber(call.number, numbers);
-            if (number == null) continue;
-            lead++;
-            List<Long> stamps = new ArrayList<>();
-            for (JSONObject job : jobs) if (number.equals(job.optString("number"))) stamps.add(job.optLong("stamp"));
-            String result = CaptureScanRules.callResult(call.startedMs, stamps);
-            if ("matched".equals(result)) matched++;
-            else if ("ambiguous".equals(result)) ambiguous++;
+        for (CaptureCallRules.Call call : calls) {
+            String id = CaptureRules.id(identity, call.number, call.startedMs);
+            JSONObject row = outcomes == null ? null : outcomes.optJSONObject(id);
+            if (row != null && "found".equals(row.optString("outcome"))) matched++;
+            else if (row != null && "ambiguous".equals(row.optString("outcome"))) ambiguous++;
             else {
                 none++;
-                long age = CaptureScanRules.ageSeconds(call.startedMs + call.durationMs, now);
+                long age = CaptureScanRules.ageSeconds(call.startedMs + call.seconds * 1000L, now);
                 if (noneAge < 0 || age < noneAge) noneAge = age;
             }
         }
-        f.put("calls", lead).put("calls_matched", matched).put("calls_none", none).put("calls_ambiguous", ambiguous);
+        f.put("calls", calls.size()).put("calls_matched", matched).put("calls_none", none).put("calls_ambiguous", ambiguous);
         if (noneAge >= 0) f.put("none_age_s", noneAge);
     }
 
