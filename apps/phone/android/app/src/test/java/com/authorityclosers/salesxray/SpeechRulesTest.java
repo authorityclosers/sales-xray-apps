@@ -2,6 +2,7 @@ package com.authorityclosers.salesxray;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -28,6 +29,11 @@ public class SpeechRulesTest {
         assertEquals("audio-capture", SpeechRules.error(3)); // ERROR_AUDIO
         assertEquals("language-not-supported", SpeechRules.error(12));
         assertEquals("service-not-allowed", SpeechRules.error(999));
+        // Silence just turns the mic off; a refusal or a broken service is said.
+        assertNull(SpeechRules.shown("no-speech"));
+        assertNull(SpeechRules.shown("aborted"));
+        assertEquals("not-allowed", SpeechRules.shown("not-allowed"));
+        assertEquals("network", SpeechRules.shown("network"));
     }
 
     @Test
@@ -38,8 +44,9 @@ public class SpeechRulesTest {
         assertTrue(script.contains("window.SXSpeech"));
         // Never the SXPhone channel: sx-phone.js owns its replies.
         assertFalse(script.contains("SXPhone"));
-        // It installs once, and only where the app gave the channel.
-        assertTrue(script.startsWith("(function(){if(window.__sxSpeech||typeof window.SXSpeech===\"undefined\")return;"));
+        // It installs once; the channel is looked up when used, as it may arrive after the script.
+        assertTrue(script.startsWith("(function(){if(window.__sxSpeech)return;"));
+        assertTrue(script.contains("c.onmessage=onmsg"));
     }
 
     @Test

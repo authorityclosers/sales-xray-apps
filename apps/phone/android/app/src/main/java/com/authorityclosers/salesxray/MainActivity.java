@@ -239,6 +239,18 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 @Override
+                public void onPermissionRequest(android.webkit.PermissionRequest request) {
+                    // The Play build has the microphone for Ask Dipak's speech only (Speech, 15 Dec 2026): the
+                    // page's own recording (getUserMedia: voice notes, the microphone check) stays off there,
+                    // as before, and Android is never asked for it without the app's disclosure.
+                    if (!AppRecorder.available(MainActivity.this) && Arrays.asList(request.getResources()).contains(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                        request.deny();
+                        return;
+                    }
+                    super.onPermissionRequest(request);
+                }
+
+                @Override
                 public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                     // "Add the recording" opens in the phone's call recordings folder (#54).
                     if (!RecordingPicker.wantsAudio(params)) return super.onShowFileChooser(view, callback, params);

@@ -68,17 +68,26 @@ final class SpeechRules {
     }
 
     /**
+     * The error the page hears, or null to just end. Silence or a cancelled start is not a failure: the
+     * mic simply turns off, and the page never says the microphone was declined.
+     */
+    static String shown(String code) {
+        return "no-speech".equals(code) || "aborted".equals(code) ? null : code;
+    }
+
+    /**
      * window.SpeechRecognition and webkitSpeechRecognition, before the page's own scripts, on our hosts
      * only. One recogniser at a time; events from an older start are dropped (each start has a session).
      */
     static String script() {
-        return "(function(){if(window.__sxSpeech||typeof window." + CHANNEL + "===\"undefined\")return;"
-            + "var ch=window." + CHANNEL + ",current=null,n=0;"
-            + "function post(m){try{ch.postMessage(JSON.stringify(m))}catch(e){}}"
+        return "(function(){if(window.__sxSpeech)return;var current=null,n=0;"
+            // The channel object may arrive after this script: it is looked up at each use.
+            + "function chan(){var c=window." + CHANNEL + ";if(c&&!c.__sx){c.__sx=1;c.onmessage=onmsg}return c}"
+            + "function post(m){var c=chan();if(!c)return false;try{c.postMessage(JSON.stringify(m));return true}catch(e){return false}}"
             + "function fire(r,type,ev){ev=ev||{};ev.type=type;var h=r[\"on\"+type];"
             + "try{if(typeof h===\"function\")h.call(r,ev)}catch(e){setTimeout(function(){throw e})}"
             + "var l=(r._l&&r._l[type])||[];for(var i=0;i<l.length;i++){try{l[i].call(r,ev)}catch(e){}}}"
-            + "ch.onmessage=function(e){var m;try{m=JSON.parse(e.data)}catch(x){return}"
+            + "function onmsg(e){var m;try{m=JSON.parse(e.data)}catch(x){return}"
             + "var r=current;if(!r||m.session!==r._s)return;"
             + "if(m.type===\"start\"){fire(r,\"start\");fire(r,\"audiostart\")}"
             + "else if(m.type===\"speechstart\"){fire(r,\"speechstart\")}"
@@ -86,14 +95,15 @@ final class SpeechRules {
             + "var res=[alt];res.isFinal=true;res.item=function(i){return res[i]};"
             + "var list=[res];list.item=function(i){return list[i]};fire(r,\"result\",{results:list,resultIndex:0})}"
             + "else if(m.type===\"error\"){fire(r,\"error\",{error:String(m.code||\"aborted\"),message:\"\"})}"
-            + "else if(m.type===\"end\"){current=null;fire(r,\"end\")}};"
+            + "else if(m.type===\"end\"){current=null;fire(r,\"end\")}}"
             + "function Rec(){this.lang=\"\";this.continuous=false;this.interimResults=false;this.maxAlternatives=1;"
             + "this.onstart=this.onaudiostart=this.onspeechstart=this.onresult=this.onerror=this.onend=null;this._l={}}"
             + "Rec.prototype.addEventListener=function(t,f){(this._l[t]=this._l[t]||[]).push(f)};"
             + "Rec.prototype.removeEventListener=function(t,f){var l=this._l[t]||[];var i=l.indexOf(f);if(i>=0)l.splice(i,1)};"
             + "Rec.prototype.start=function(){if(current===this)throw new DOMException(\"already started\",\"InvalidStateError\");"
             + "if(current)current.abort();this._s=\"s\"+(++n)+\"-\"+Date.now();current=this;"
-            + "post({cmd:\"start\",session:this._s,lang:this.lang||document.documentElement.lang||\"\"})};"
+            + "if(!post({cmd:\"start\",session:this._s,lang:this.lang||document.documentElement.lang||\"\"})){var self=this;current=null;"
+            + "setTimeout(function(){fire(self,\"error\",{error:\"service-not-allowed\",message:\"\"});fire(self,\"end\")},0)}};"
             + "Rec.prototype.stop=function(){if(current===this)post({cmd:\"stop\",session:this._s})};"
             + "Rec.prototype.abort=function(){if(current!==this)return;post({cmd:\"abort\",session:this._s});current=null;"
             + "var self=this;setTimeout(function(){fire(self,\"end\")},0)};"

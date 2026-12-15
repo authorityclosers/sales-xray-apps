@@ -185,7 +185,7 @@ final class Speech {
 
             @Override
             public void onError(int error) {
-                if (current(active)) finish(SpeechRules.error(error));
+                if (current(active)) finish(SpeechRules.shown(SpeechRules.error(error)));
             }
 
             @Override
@@ -194,7 +194,7 @@ final class Speech {
                 ArrayList<String> words = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 String text = words == null || words.isEmpty() ? "" : words.get(0);
                 if (text == null || text.trim().isEmpty()) {
-                    finish("no-speech");
+                    finish(null);
                     return;
                 }
                 JSONObject result = new JSONObject();
