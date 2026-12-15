@@ -195,11 +195,15 @@ jobs:
           if grep -E 'android:name="android\.permission\.(WRITE_CALL_LOG|PROCESS_OUTGOING_CALLS|READ_SMS|SEND_SMS|RECEIVE_SMS|RECEIVE_MMS|RECEIVE_WAP_PUSH|READ_CELL_BROADCASTS)"' "$play"; then echo "Play flavour declares a call log or SMS permission the declaration doesn't cover"; exit 1; fi
           # Backup off in the Play build (cloud backup would copy in-app meeting recordings to Google Drive).
           grep -q 'android:allowBackup="false"' "$play" || { echo "Play flavour still allows backup"; exit 1; }
-          # No microphone in the first Play version (owner, 24 Oct 2026); the download-link app keeps the
-          # recorder, and the page's microphone needs both permissions there (BridgeWebChromeClient).
-          for banned in android.permission.RECORD_AUDIO android.permission.FOREGROUND_SERVICE_MICROPHONE com.authorityclosers.salesxray.AppRecorder; do
+          # No conversation recorder in the Play build (owner, 24 Oct 2026); the download-link app keeps it, and
+          # the page's microphone needs both permissions there (BridgeWebChromeClient).
+          for banned in android.permission.FOREGROUND_SERVICE_MICROPHONE com.authorityclosers.salesxray.AppRecorder; do
             if grep -q "android:name=\"$banned\"" "$play"; then echo "Play flavour still declares $banned"; exit 1; fi
           done
+          # The microphone is back in Play for Ask Dipak's speech only (owner, 15 Dec 2026; Speech), and the
+          # speech recogniser must be visible to the app (Android 11+ package visibility).
+          grep -q 'android:name="android.permission.RECORD_AUDIO"' "$play" || { echo "Play flavour lacks RECORD_AUDIO for Ask Dipak's mic"; exit 1; }
+          grep -q 'android:name="android.speech.RecognitionService"' "$play" || { echo "Play flavour can't see the speech recogniser"; exit 1; }
           if grep -q 'foregroundServiceType="microphone"' "$play"; then echo "Play flavour still has a microphone foreground service"; exit 1; fi
           if grep -q 'android:name="android.permission.FOREGROUND_SERVICE"' "$play"; then echo "Play flavour still declares FOREGROUND_SERVICE"; exit 1; fi
           # No Privacy Sandbox ad permissions in either build (Play Console: "No advertising ID").
