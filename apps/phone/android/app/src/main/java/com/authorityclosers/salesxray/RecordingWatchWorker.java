@@ -107,7 +107,7 @@ public class RecordingWatchWorker extends Worker {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
         String title = count == 1 ? "New call recording" : count + " new call recordings";
-        String text = count == 1 ? first.optString("title") + " · tap to analyse in Sales X-Ray" : "Tap to choose which to analyse in Sales X-Ray";
+        String text = count == 1 ? first.optString("title") + " · tap to analyse in Sales XRay" : "Tap to choose which to analyse in Sales XRay";
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_sx)
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))

@@ -1,4 +1,4 @@
-# Sales X-Ray on the iPhone: TestFlight and App Store checklist and listing pack
+# Sales XRay on the iPhone: TestFlight and App Store checklist and listing pack
 
 Owner order, 28 Oct 2026: an Apple-ready iPhone app. This lists what this repo has ready, what the owner's Apple
 account must give it, the App Review risks to clear first, and the listing text to paste. Facts about fees,
@@ -39,7 +39,7 @@ enrolment and review times are from Apple's own pages (checked 28 Oct 2026); lin
 1. **Apple Developer Program** membership (99 USD a year). From India, enrolment goes through the **Apple Developer
    app** on an iPhone, iPad or Mac, not the website. Organisation (Authority Closers) or Individual: see the
    owner-steps note.
-2. **App Store Connect → Apps → + New App:** iOS, name "Sales X-Ray: AI Sales Coach", primary language English
+2. **App Store Connect → Apps → + New App:** iOS, name "Sales XRay: AI Sales Coach", primary language English
    (India), bundle ID `com.authorityclosers.salesxray` (register it under Certificates, IDs & Profiles →
    Identifiers first if the list doesn't offer it), SKU `sales-xray-ios`, Full Access.
 3. **App Store Connect API key** (Users and Access → Integrations → App Store Connect API → Team Keys → +), access
@@ -61,7 +61,7 @@ enrolment and review times are from Apple's own pages (checked 28 Oct 2026); lin
 TestFlight internal testing can start without these. App Store review will check them.
 
 1. **Google sign-in fails inside the app.** Google refuses sign-in from embedded web views (a WKWebView), so
-   "Continue with Google" breaks on the iPhone. **Fixed in the shell (18 Nov 2026):** the app takes over Sales Xray's
+   "Continue with Google" breaks on the iPhone. **Fixed in the shell (18 Nov 2026):** the app takes over Sales XRay's
    Google, Facebook and Apple sign-in starts and runs them in Apple's sign-in sheet (ASWebAuthenticationSession) with
    the Android app's hand-off (`app_challenge`, `com.authorityclosers.salesxray:/auth/return`,
    `/v1/auth/google/app-exchange`), so no server change. Before, the shell sent the provider page to the phone's
@@ -88,7 +88,7 @@ TestFlight internal testing can start without these. App Store review will check
 
 | Field | Text |
 | --- | --- |
-| Name (30) | Sales X-Ray: AI Sales Coach |
+| Name (30) | Sales XRay: AI Sales Coach |
 | Subtitle (30) | Calls, leads and AI coaching |
 | Primary category | Business |
 | Secondary category | Productivity |
@@ -108,7 +108,7 @@ Every analysed sales call becomes a clear Report: what happened, what the buyer 
 **Description**
 
 ```
-Sales X-Ray is the sales CRM that reads your calls like a top sales coach and tells you what to do next. Built for sales teams and closers who sell on the phone.
+Sales XRay is the sales CRM that reads your calls like a top sales coach and tells you what to do next. Built for sales teams and closers who sell on the phone.
 
 AI CALL REPORTS
 • Every analysed call becomes a clear Report: what happened, what the buyer needs and what to do next.
@@ -133,12 +133,12 @@ PRIVATE BY DESIGN
 • Mark any call private to keep it out of the CRM and analysis.
 • Your organisation's data stays yours. Delete your account any time from Settings.
 
-Reports are in English, with an optional second language. A Sales X-Ray account is needed; sign up free in the app.
+Reports are in English, with an optional second language. A Sales XRay account is needed; sign up free in the app.
 ```
 
 Unlike the Play listing, this leaves out automatic call logging and dialler recordings: iOS gives apps neither.
 
-**What's New (1.0):** `The first Sales X-Ray for iPhone.`
+**What's New (1.0):** `The first Sales XRay for iPhone.`
 
 **Screenshots:** the side-notes folder `store-listings-20261028/app-store/` holds the iPhone sets from the real app
 on the dev review fixtures (made-up company and people, no prices, no customer names):
@@ -167,7 +167,7 @@ number is collected).
 ## Age rating (App Store Connect questionnaire): draft
 
 No violence, sexual content, profanity, drugs, gambling, horror or mature themes; no unrestricted web access (the
-app shows only Sales X-Ray). Messaging: sellers message their own business leads (WhatsApp, Messenger, Instagram
+app shows only Sales XRay). Messaging: sellers message their own business leads (WhatsApp, Messenger, Instagram
 inbox); no chat with strangers, no public profiles. No user-generated content shown to the public. Apple computes
 the rating from the answers; the lowest band is expected. Answer the live questionnaire as it is worded.
 
@@ -175,7 +175,7 @@ the rating from the answers; the lowest band is expected. Answer the live questi
 
 - Sign-in required: yes. The owner types the QA account's email and password into App Store Connect (never in
   chat or git). Email-code sign-in needs a code: give Apple a password account, or note how the reviewer gets in.
-- Notes: "Sales X-Ray is a sales CRM for businesses. After sign-in: Home, Leads, Calls and Chats. Calls placed
+- Notes: "Sales XRay is a sales CRM for businesses. After sign-in: Home, Leads, Calls and Chats. Calls placed
   from a lead open the iPhone's Phone app."
 - Contact: the owner's name, phone and email (owner fills in).
 

@@ -324,13 +324,13 @@ final class CaptureRules {
         switch (reason) {
             case PROFILE: return new String[] {"Add your name and phone to upload calls", waiting + " Complete your profile in Settings → Profile and they upload by themselves.", "/settings/profile"};
             case ALLOWANCE: return new String[] {"Call minutes used up", waiting + " They upload by themselves when your workspace has minutes again.", "/settings/privacy#calls-setup"};
-            case SIGNED_OUT: return new String[] {"Sign in to upload your calls", waiting + " Open Sales X-Ray and sign in; they upload by themselves after.", "/leads"};
+            case SIGNED_OUT: return new String[] {"Sign in to upload your calls", waiting + " Open Sales XRay and sign in; they upload by themselves after.", "/leads"};
             case CONSENT: return new String[] {"Automatic call uploads are off", "Automatic analysis is off for you. Turn uploads on again in Settings → Privacy → Calls.", "/settings/privacy#automatic-call-uploads"};
-            case TERMS: return new String[] {"Agree to the new upload terms", waiting + " Sales X-Ray's upload terms changed. Open Sales X-Ray and tap Agree; your calls then upload by themselves.", "/settings/privacy#automatic-call-uploads"};
+            case TERMS: return new String[] {"Agree to the new upload terms", waiting + " Sales XRay's upload terms changed. Open Sales XRay and tap Agree; your calls then upload by themselves.", "/settings/privacy#automatic-call-uploads"};
             case NOTICES: return new String[] {"Automatic call uploads are off", "Upload notices are blocked, so Undo can't show. Allow them, then turn uploads on in Settings → Privacy → Calls.", "/settings/privacy#automatic-call-uploads"};
-            case WORKSPACE: return new String[] {"Calls wait for your organisation", waiting + " Switch to your organisation workspace in Sales X-Ray to upload them.", "/leads"};
-            case FOLDER: return new String[] {"Pick your recordings folder again", waiting + " Sales X-Ray can no longer read the recordings folder.", "/settings/privacy#calls-setup"};
-            case NETWORK: return new String[] {"Your phone is holding back call uploads", waiting + " Set Sales X-Ray's battery use to No restrictions so it can upload in the background.", "/settings/privacy#calls-setup"};
+            case WORKSPACE: return new String[] {"Calls wait for your organisation", waiting + " Switch to your organisation workspace in Sales XRay to upload them.", "/leads"};
+            case FOLDER: return new String[] {"Pick your recordings folder again", waiting + " Sales XRay can no longer read the recordings folder.", "/settings/privacy#calls-setup"};
+            case NETWORK: return new String[] {"Your phone is holding back call uploads", waiting + " Set Sales XRay's battery use to No restrictions so it can upload in the background.", "/settings/privacy#calls-setup"};
             case EXPIRED: return new String[] {"Some calls were too old to upload", "Recordings older than 3 days are not uploaded by themselves. Open the lead to add one by hand.", "/leads"};
             default: return new String[] {"A call needs you", waiting + " Open the lead to upload its recording by hand.", "/leads"};
         }

@@ -152,7 +152,7 @@ jobs:
       - name: Start it on the Mac (smoke check)
         if: matrix.platform == 'macos'
         run: |
-          app=$(find src-tauri/target -path '*/release/bundle/macos/Sales Xray.app' -print -quit)
+          app=$(find src-tauri/target -path '*/release/bundle/macos/Sales XRay.app' -print -quit)
           test -n "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv "$app" 2>&1 | grep -E 'Authority|Signature|TeamIdentifier|flags'
@@ -271,17 +271,17 @@ jobs:
           files=()
           if [ -f windows-signing.txt ]; then
             test "$(cat windows-signing.txt)" = signed
-            files+=(Sales\ Xray_*.exe Sales\ Xray_*.msi)
+            files+=(Sales\ XRay_*.exe Sales\ XRay_*.msi)
           fi
           if [ -f macos-signing.txt ]; then
             test "$(cat macos-signing.txt)" = notarised
-            files+=(Sales\ Xray_*.dmg)
+            files+=(Sales\ XRay_*.dmg)
           fi
           test "${#files[@]}" -gt 0
           ls -l "${files[@]}"
           sha256sum "${files[@]}" > SHA256SUMS-$VERSION.txt
-          title="Sales X-Ray for Windows and Mac"
-          notes="Signed Sales X-Ray installers ($VERSION): Windows (.exe, .msi; code-signed) and Mac (.dmg; notarised by Apple), whichever this run built. Built from $GITHUB_SHA by run $GITHUB_RUN_ID."
+          title="Sales XRay for Windows and Mac"
+          notes="Signed Sales XRay installers ($VERSION): Windows (.exe, .msi; code-signed) and Mac (.dmg; notarised by Apple), whichever this run built. Built from $GITHUB_SHA by run $GITHUB_RUN_ID."
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}" SHA256SUMS-$VERSION.txt
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$title" --notes "$notes"

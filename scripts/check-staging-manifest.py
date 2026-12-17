@@ -22,7 +22,7 @@ def verify(play, staging):
         canonical = lambda root: sorted(attributes(e, root.get('package')) for e in root.findall(tag))
         assert canonical(p) == canonical(s), f'{tag} differs from Play'
     pa, sa = p.find('application'), s.find('application')
-    assert sa.get(A + 'label') == 'Sales X-Ray Staging'
+    assert sa.get(A + 'label') == 'Sales XRay Staging'
     assert sa.get(A + 'allowBackup') == 'false'
     assert 'staging_icon' in sa.get(A + 'icon', '')
     for tag in ['service', 'receiver']:

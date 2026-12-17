@@ -1,7 +1,7 @@
 [package]
 name = "sales-xray-desktop"
 version = "0.1.0"
-description = "Sales Xray for Mac and Windows"
+description = "Sales XRay for Mac and Windows"
 authors = ["Authority Closers"]
 license = "LicenseRef-AllRightsReserved"
 publish = false

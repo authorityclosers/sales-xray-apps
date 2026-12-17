@@ -2,7 +2,7 @@
 
 The Capacitor Android build is the reference for phone bugs. Localhost browser checks do not cover the bundled web copy, Android WebView, native bridge, permissions or system bars.
 
-Staging installs beside Play as `com.authorityclosers.salesxray.staging`, labelled **Sales X-Ray Staging**, with a purple and gold icon. It uses `https://salesxray-staging.authorityclosers.com`. Its native sources (including Play Java) are shared, and its manifest is the **same Play overlay**, including auto-capture changes from PR #10; it does not gain the direct build's restricted recorder services. Its data and sign-in are separate from Play. Staging's source-set Capacitor config overrides the main asset after `cap sync`; the S9 manifest must name staging too.
+Staging installs beside Play as `com.authorityclosers.salesxray.staging`, labelled **Sales XRay Staging**, with a purple and gold icon. It uses `https://salesxray-staging.authorityclosers.com`. Its native sources (including Play Java) are shared, and its manifest is the **same Play overlay**, including auto-capture changes from PR #10; it does not gain the direct build's restricted recorder services. Its data and sign-in are separate from Play. Staging's source-set Capacitor config overrides the main asset after `cap sync`; the S9 manifest must name staging too.
 
 ## Build an exact staging revision
 

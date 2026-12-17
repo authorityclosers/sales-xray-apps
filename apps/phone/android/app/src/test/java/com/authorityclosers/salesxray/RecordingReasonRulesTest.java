@@ -68,7 +68,7 @@ public class RecordingReasonRulesTest {
         assertEquals("Switch to OnePlus Phone", other[2]);
         String[] share = RecordingReasonRules.privateWords(null);
         assertEquals("This phone's Phone app keeps recordings private", share[0]);
-        assertTrue(share[1].contains("Share, then Sales X-Ray"));
+        assertTrue(share[1].contains("Share, then Sales XRay"));
         assertEquals("Open the Phone app", share[2]);
     }
 }

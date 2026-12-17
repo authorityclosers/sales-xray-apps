@@ -20,12 +20,12 @@ final class SpeechRules {
     /** Shown once, before Android's own microphone question. */
     static final String EXPLAINER_TITLE = "Speak your question to Dipak";
     static final String EXPLAINER =
-        "Sales X-Ray uses the microphone only while the mic in Ask Dipak is on, to turn what you say into "
-            + "text in the question box. Android's speech service writes the words; Sales X-Ray does not "
+        "Sales XRay uses the microphone only while the mic in Ask Dipak is on, to turn what you say into "
+            + "text in the question box. Android's speech service writes the words; Sales XRay does not "
             + "record or keep the audio. You read the words, change them if you like, and nothing is sent "
             + "until you tap Send.";
     static final String BLOCKED =
-        "The microphone is off for Sales X-Ray. To speak your questions, open Settings, tap Permissions, "
+        "The microphone is off for Sales XRay. To speak your questions, open Settings, tap Permissions, "
             + "then Microphone, and choose Allow only while using the app. You can always type instead.";
 
     private SpeechRules() {}

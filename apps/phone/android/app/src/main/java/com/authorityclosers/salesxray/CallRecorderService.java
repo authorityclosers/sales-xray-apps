@@ -227,12 +227,12 @@ public class CallRecorderService extends AccessibilityService {
     private void startForegroundNotice() {
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26 && manager != null && manager.getNotificationChannel(CHANNEL) == null) {
-            manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Call recording in Sales X-Ray", NotificationManager.IMPORTANCE_LOW));
+            manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Call recording in Sales XRay", NotificationManager.IMPORTANCE_LOW));
         }
         Notification notice = new NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_sx)
             .setColor(ContextCompat.getColor(this, R.color.notification_accent))
-            .setContentTitle("Sales X-Ray is recording this call")
+            .setContentTitle("Sales XRay is recording this call")
             .setContentText("Tell the other person the call is recorded.")
             .setOngoing(true)
             .setUsesChronometer(true)

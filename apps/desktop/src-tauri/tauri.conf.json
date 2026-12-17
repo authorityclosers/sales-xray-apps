@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Sales Xray",
+  "productName": "Sales XRay",
   "version": "0.1.0",
   "identifier": "com.authorityclosers.salesxray.desktop",
   "build": {
@@ -10,7 +10,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Sales Xray",
+        "title": "Sales XRay",
         "url": "https://app.salesxray.in/",
         "width": 1280,
         "height": 820,
@@ -27,7 +27,7 @@
     "active": true,
     "targets": "all",
     "category": "Business",
-    "shortDescription": "Sales Xray by Authority Closers",
+    "shortDescription": "Sales XRay by Authority Closers",
     "copyright": "Copyright Authority Closers. All rights reserved.",
     "publisher": "Authority Closers",
     "icon": [

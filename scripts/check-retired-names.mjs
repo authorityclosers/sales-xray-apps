@@ -19,7 +19,7 @@ for (const key of ["GITHUB_HEAD_REF", "GITHUB_REF_NAME"]) {
   if (ref.toLowerCase().includes(RETIRED)) bad.push(`branch: ${ref}`);
 }
 if (bad.length) {
-  console.error("Retired name found (use the Sales X-Ray feature name):\n" + bad.slice(0, 40).join("\n"));
+  console.error("Retired name found (use the Sales XRay feature name):\n" + bad.slice(0, 40).join("\n"));
   process.exit(1);
 }
 console.log(`Retired-name guard: ${files.length} tracked files clean.`);

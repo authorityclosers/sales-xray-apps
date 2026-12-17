@@ -1,4 +1,4 @@
-# Sales X-Ray in the Microsoft Store: checklist and listing pack
+# Sales XRay in the Microsoft Store: checklist and listing pack
 
 Owner order, 28 Oct 2026: a signed Windows app anyone can download, and the Microsoft Store. This lists what this
 repo has ready, what the owner's Partner Center account must give it, and the listing text to paste. Facts about
@@ -12,7 +12,7 @@ fees, checks and review times are from Microsoft's own pages (checked 28 Oct 202
   - **Store upload copy** `sales-xray-<version>-store-upload.msix`: carries Partner Center's identity, unsigned.
     The Store signs every MSIX with Microsoft's certificate, so this route needs no certificate of ours.
   - **Test copy** `sales-xray-<version>-test.msix` and its `-test-certificate.cer`: signed with a certificate made
-    on the runner and thrown away with it. The run installs it, opens Sales X-Ray from it and takes a
+    on the runner and thrown away with it. The run installs it, opens Sales XRay from it and takes a
     screenshot (`windows-msix-screen.png`). To try it on a PC: import the `.cer` into Local Machine → Trusted People
     (admin), then open the `.msix`.
 - **Direct download (outside the Store)** stays the NSIS `.exe` and `.msi`. They are unsigned until the owner
@@ -28,8 +28,8 @@ fees, checks and review times are from Microsoft's own pages (checked 28 Oct 202
    not part of your business, and an Individual account can't become a Company one later. Company needs a
    D-U-N-S number (checked automatically) or business documents, and a work email on the company's domain
    (admin@authorityclosers.com).
-2. **Reserve the name** "Sales X-Ray" (Apps and games → New product → MSIX or PWA app). If it's taken, use
-   "Sales X-Ray: AI Sales Coach".
+2. **Reserve the name** "Sales XRay" (Apps and games → New product → MSIX or PWA app). If it's taken, use
+   "Sales XRay: AI Sales Coach".
 3. **Product identity** (Product management → Product identity) shows three values. They are not secrets. Set
    them as repository *variables* (Settings → Secrets and variables → Actions → Variables):
    - `SX_MSSTORE_IDENTITY_NAME` = Package/Identity/Name
@@ -47,8 +47,8 @@ The package declares `en-IN`, so the listing language is English (India).
 
 | Field | Text |
 | --- | --- |
-| Product name | Sales X-Ray (reserved name) |
-| Short title | Sales X-Ray |
+| Product name | Sales XRay (reserved name) |
+| Short title | Sales XRay |
 | Short description | Sales CRM with AI coaching on every call. Keep leads, calls and follow-ups in one place, and get a clear Report on what to do next. |
 | Category | Business → CRM |
 | Privacy policy URL | https://app.salesxray.in/privacy |
@@ -63,9 +63,9 @@ The package declares `en-IN`, so the listing language is English (India).
 **Description**
 
 ```
-Sales X-Ray is the sales CRM that reads your calls like a top sales coach and tells you what to do next. Built for sales teams and closers who sell on the phone.
+Sales XRay is the sales CRM that reads your calls like a top sales coach and tells you what to do next. Built for sales teams and closers who sell on the phone.
 
-This is Sales X-Ray for your Windows PC: the full app in its own window, signed in once, a click away on the taskbar.
+This is Sales XRay for your Windows PC: the full app in its own window, signed in once, a click away on the taskbar.
 
 AI CALL REPORTS
 • Every analysed call becomes a clear Report: what happened, what the buyer needs and what to do next.
@@ -90,10 +90,10 @@ PRIVATE BY DESIGN
 • Mark any call private to keep it out of the CRM and analysis.
 • Your organisation's data stays yours. You can delete your account from Settings.
 
-Reports are in English, with an optional second language. A Sales X-Ray account is needed; sign up free inside the app.
+Reports are in English, with an optional second language. A Sales XRay account is needed; sign up free inside the app.
 ```
 
-**What's new in this version:** `Sales X-Ray for Windows: the full app in its own window.`
+**What's new in this version:** `Sales XRay for Windows: the full app in its own window.`
 
 **Product features** (one per line, up to 20)
 
@@ -120,8 +120,8 @@ Private calls stay out of the CRM
 | --- | --- |
 | Does the product access, collect or transmit personal information? | Yes (account, leads, call recordings the seller uploads). Privacy policy URL above. |
 | System requirements | Internet connection. Minimum: Windows 10 version 1809. |
-| Restricted capability `runFullTrust` | Sales X-Ray is a packaged Win32 desktop app (Tauri with Microsoft Edge WebView2). Full trust is how packaged desktop apps run; it adds no access beyond a normal desktop app. |
-| Notes for certification | Sales X-Ray is a business CRM; signing in is required. Test account: [the owner types the QA account's email and password here, never in chat or git]. After sign-in the app opens the seller's home; Leads, Calls and Chats are in the sidebar. |
+| Restricted capability `runFullTrust` | Sales XRay is a packaged Win32 desktop app (Tauri with Microsoft Edge WebView2). Full trust is how packaged desktop apps run; it adds no access beyond a normal desktop app. |
+| Notes for certification | Sales XRay is a business CRM; signing in is required. Test account: [the owner types the QA account's email and password here, never in chat or git]. After sign-in the app opens the seller's home; Leads, Calls and Chats are in the sidebar. |
 | Markets | India first; all markets is fine (the app is in English). |
 | Visibility | Public, discoverable. For a quiet start: "Public audience, but not discoverable in the Store" (direct link only). |
 
@@ -135,7 +135,7 @@ Category: an app (not a game), business/productivity. Expected answers:
 | Users can interact or exchange content | Yes: sellers message their own business leads (WhatsApp, Messenger, Instagram inbox) and teammates see shared leads. No public profiles, no chat with strangers. |
 | Shares the user's location with others | No |
 | Digital purchases | No |
-| Unrestricted internet access (a general web browser) | No: the app shows only Sales X-Ray |
+| Unrestricted internet access (a general web browser) | No: the app shows only Sales XRay |
 
 Expected result: the lowest age band in most regions (IARC 3+, PEGI 3, ESRB Everyone), with the "Users Interact"
 notice. IARC sets the final rating; answer the live questionnaire as it is worded.

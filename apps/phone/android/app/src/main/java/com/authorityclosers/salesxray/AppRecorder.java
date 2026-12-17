@@ -133,7 +133,7 @@ public class AppRecorder extends Service {
     private Notification notice() {
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26 && manager != null && manager.getNotificationChannel(CHANNEL) == null) {
-            manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Recording in Sales X-Ray", NotificationManager.IMPORTANCE_LOW));
+            manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Recording in Sales XRay", NotificationManager.IMPORTANCE_LOW));
         }
         int immutable = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
         PendingIntent open = PendingIntent.getActivity(
@@ -151,7 +151,7 @@ public class AppRecorder extends Service {
         return new NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_sx)
             .setColor(ContextCompat.getColor(this, R.color.notification_accent))
-            .setContentTitle("Recording in Sales X-Ray")
+            .setContentTitle("Recording in Sales XRay")
             .setContentText("Tap Stop when the conversation ends.")
             .setOngoing(true)
             .setUsesChronometer(true)

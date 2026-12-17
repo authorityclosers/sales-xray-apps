@@ -133,10 +133,10 @@ class ManifestTests(unittest.TestCase):
                     <provider android:authorities="{package}.fileprovider"/>
                   </application></manifest>'''
             play, staging = root / 'play.xml', root / 'staging.xml'
-            play.write_text(xml('com.authorityclosers.salesxray', 'Sales X-Ray', '@mipmap/ic_launcher'))
-            staging.write_text(xml(check.PACKAGE, 'Sales X-Ray Staging', '@drawable/staging_icon'))
+            play.write_text(xml('com.authorityclosers.salesxray', 'Sales XRay', '@mipmap/ic_launcher'))
+            staging.write_text(xml(check.PACKAGE, 'Sales XRay Staging', '@drawable/staging_icon'))
             module.verify(play, staging)
-            staging.write_text(xml(check.PACKAGE, 'Sales X-Ray Staging', '@drawable/staging_icon',
+            staging.write_text(xml(check.PACKAGE, 'Sales XRay Staging', '@drawable/staging_icon',
                                    '<uses-permission android:name="android.permission.RECORD_AUDIO"/>'))
             with self.assertRaisesRegex(AssertionError, 'uses-permission differs'):
                 module.verify(play, staging)

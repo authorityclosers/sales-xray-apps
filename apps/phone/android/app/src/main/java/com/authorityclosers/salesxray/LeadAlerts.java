@@ -140,11 +140,11 @@ final class LeadAlerts {
             path = AlertRules.NUDGE_PATH;
         } else if (one) {
             title = "new".equals(kind) ? "New lead waiting" : "A call is due now";
-            body = "Tap to open it in Sales X-Ray.";
+            body = "Tap to open it in Sales XRay.";
             path = "/leads#lead=" + leadId;
         } else {
             title = waiting > 1 ? waiting + " leads to call now" : "Leads to call now";
-            body = "Tap to see who in Sales X-Ray.";
+            body = "Tap to see who in Sales XRay.";
             path = "/leads";
         }
         if (!path.startsWith("/leads")) path = "/leads";

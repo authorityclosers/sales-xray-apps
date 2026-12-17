@@ -1,15 +1,15 @@
-# Sales Xray for Chrome
+# Sales XRay for Chrome
 
-A Manifest V3 extension that adds leads to Sales Xray from any page (owner order, 16 Oct 2026: "a proper Chrome extension like Pulse has"). Plan: https://claude.ai/artifact/8ZtZ5cgpkjdZnYYq2H3sYD.
+A Manifest V3 extension that adds leads to Sales XRay from any page (owner order, 16 Oct 2026: "a proper Chrome extension like Pulse has"). Plan: https://claude.ai/artifact/8ZtZ5cgpkjdZnYYq2H3sYD.
 
 ## What it does
 
-- **Right-click "Add to Sales Xray"** on selected text: a name, a number, an email, a signature or a chat message. The extension reads the name, phone and email out of it.
-- **Right-click "Add this number to Sales Xray"** on a phone link (`tel:`).
+- **Right-click "Add to Sales XRay"** on selected text: a name, a number, an email, a signature or a chat message. The extension reads the name, phone and email out of it.
+- **Right-click "Add this number to Sales XRay"** on a phone link (`tel:`).
 - **WhatsApp Web button**, off until the person switches it on in the popup. Chrome then asks once for `web.whatsapp.com`. The button sits in the open chat's header and reads only the chat's name or number.
-- **Popup**: paste a contact or message to fill in name and phone, "Open my desk", and the site to use (Sales Xray or Dev).
+- **Popup**: paste a contact or message to fill in name and phone, "Open my desk", and the site to use (Sales XRay or Dev).
 
-Each of these opens Sales Xray's Leads page with **Add lead filled in**. The person checks the details and taps Add lead in their normal signed-in page. The details travel after `#` in the link, so browsers never send them to a server.
+Each of these opens Sales XRay's Leads page with **Add lead filled in**. The person checks the details and taps Add lead in their normal signed-in page. The details travel after `#` in the link, so browsers never send them to a server.
 
 ## What it doesn't do (by design)
 
@@ -20,7 +20,7 @@ Each of these opens Sales Xray's Leads page with **Add lead filled in**. The per
 ## Files
 
 - `manifest.json`: permissions `contextMenus`, `storage`, `scripting`; optional `https://web.whatsapp.com/*`.
-- `worker.js`: the right-click menu, and opening Sales Xray with the lead.
+- `worker.js`: the right-click menu, and opening Sales XRay with the lead.
 - `lead-link.js`: reads a contact out of text and builds the link. Tested in `test/`.
 - `popup.html`, `popup.js`, `popup.css`: the toolbar popup.
 - `whatsapp.js`: the WhatsApp Web button, registered only after the person allows that site.

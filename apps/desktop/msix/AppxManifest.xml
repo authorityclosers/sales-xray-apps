@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Sales X-Ray for the Microsoft Store (MSIX). make-msix.ps1 fills the double-braced values:
+  Sales XRay for the Microsoft Store (MSIX). make-msix.ps1 fills the double-braced values:
   the Identity Name, Publisher and PublisherDisplayName come from Partner Center
   (Product management > Product identity) once the name is reserved. The Store
   signs the package itself, so the Store upload needs no certificate of ours.

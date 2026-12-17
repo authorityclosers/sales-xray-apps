@@ -217,11 +217,11 @@
         " records your calls</b><small>" +
         (found
           ? "Saved in " + escape(found.path) + " · " + found.recordings + " found"
-          : "Sales X-Ray picks them up after each call") +
+          : "Sales XRay picks them up after each call") +
         "</small>";
     } else if (!recorder.canRead) {
       text =
-        "<b>Let Sales X-Ray check your call recordings</b><small>It looks only in " +
+        "<b>Let Sales XRay check your call recordings</b><small>It looks only in " +
         escape((MAKERS[recorder.maker] || app) + "'s") +
         " recordings folder.</small>";
       act = '<button type="button" class="sxp-go" data-act="allow">Allow</button>';
@@ -245,7 +245,7 @@
 
   var CAPTURED = {
     dialer: "Phone app",
-    accessibility: "Call · Sales X-Ray",
+    accessibility: "Call · Sales XRay",
     in_app: "Recorded here",
   };
 
@@ -265,22 +265,22 @@
     }
     if (cr.wanted) {
       return (
-        '<div class="sxp-watch sxp-recorder"><span><b>Almost on: allow the call recorder</b><small>In Accessibility, open Sales X-Ray call recorder and turn it on. If Android says “Restricted setting”, open App info, tap ⋮, Allow restricted settings, then try again.</small></span>' +
+        '<div class="sxp-watch sxp-recorder"><span><b>Almost on: allow the call recorder</b><small>In Accessibility, open Sales XRay call recorder and turn it on. If Android says “Restricted setting”, open App info, tap ⋮, Allow restricted settings, then try again.</small></span>' +
         '<span><button type="button" class="sxp-go" data-call="accessibility">Open</button> <button type="button" class="sxp-go" data-call="appInfo">App info</button></span></div>'
       );
     }
     if (callSetup) {
       return (
-        '<div class="sxp-watch sxp-recorder"><span><b>Record phone calls in Sales X-Ray</b><small>' +
-        "Android lets an app hear a call only through Accessibility, so Sales X-Ray uses it for this and nothing else. " +
+        '<div class="sxp-watch sxp-recorder"><span><b>Record phone calls in Sales XRay</b><small>' +
+        "Android lets an app hear a call only through Accessibility, so Sales XRay uses it for this and nothing else. " +
         "It records only while a call is on: phone calls, and internet calls such as WhatsApp. It does not read your screen, your messages or any other app. " +
-        "Recordings stay on this phone until you tap Analyse. Android will warn that Accessibility can see and control your phone: Sales X-Ray uses none of that. " +
+        "Recordings stay on this phone until you tap Analyse. Android will warn that Accessibility can see and control your phone: Sales XRay uses none of that. " +
         "Mostly your side is heard; put the call on speaker for both sides." +
         '</small></span><span><button type="button" class="sxp-go" data-call="on">Turn on</button> <button type="button" class="sxp-go" data-call="cancel">Not now</button></span></div>'
       );
     }
     return (
-      '<div class="sxp-watch"><span><b>Record phone calls in Sales X-Ray</b><small>Off. For phones whose own Phone app can’t save recordings.</small></span>' +
+      '<div class="sxp-watch"><span><b>Record phone calls in Sales XRay</b><small>Off. For phones whose own Phone app can’t save recordings.</small></span>' +
       '<button type="button" class="sxp-go" data-call="setup">Set up</button></div>'
     );
   }
@@ -293,7 +293,7 @@
       return (
         '<div class="sxp-watch sxp-rec"><span><b>Recording · <span class="sxp-elapsed">' +
         clock(Date.now() - (rec.startedMs || Date.now())) +
-        "</span></b><small>Keep Sales X-Ray near the people talking.</small></span>" +
+        "</span></b><small>Keep Sales XRay near the people talking.</small></span>" +
         '<button type="button" class="sxp-go sxp-stop" data-rec="stop">Stop</button></div>'
       );
     }
@@ -378,7 +378,7 @@
       callCard() +
       recordCard() +
       (state && (state.audio || state.allFiles || state.folderPicked)
-        ? '<div class="sxp-watch"><span><b>Tell me about new recordings</b><small>Checks every 15 minutes, even when Sales X-Ray is closed</small></span>' +
+        ? '<div class="sxp-watch"><span><b>Tell me about new recordings</b><small>Checks every 15 minutes, even when Sales XRay is closed</small></span>' +
           '<button type="button" class="sxp-switch" role="switch" aria-label="Tell me about new recordings" aria-checked="' +
           Boolean(watching) +
           '"></button></div>'
@@ -389,8 +389,8 @@
       body = '<div class="sxp-empty">Looking for call recordings…</div>';
     } else if (!state.audio && !state.allFiles && !state.folderPicked) {
       body =
-        '<div class="sxp-empty"><b>Let Sales X-Ray see your call recordings</b>' +
-        "Allow access to audio files so Sales X-Ray can list the calls your phone recorded. Only the call you pick is uploaded." +
+        '<div class="sxp-empty"><b>Let Sales XRay see your call recordings</b>' +
+        "Allow access to audio files so Sales XRay can list the calls your phone recorded. Only the call you pick is uploaded." +
         '<br><button type="button" class="sxp-action" data-act="allow">Allow access</button></div>';
     } else if (!items.length) {
       body =
@@ -399,7 +399,7 @@
           ? "Record a conversation above, or switch to a Phone app that saves call recordings."
           : "Turn on automatic call recording in your Phone app (see above). If it is already on, your phone may hide the folder.") +
         (state.allFilesSupported && !state.allFiles
-          ? '<br><button type="button" class="sxp-action" data-act="allfiles">Let Sales X-Ray look in the call folder</button>'
+          ? '<br><button type="button" class="sxp-action" data-act="allfiles">Let Sales XRay look in the call folder</button>'
           : !state.allFilesSupported && state.recordingsHidden && state.folderPickSupported
             ? '<br><button type="button" class="sxp-action" data-act="pickfolder">Choose your recordings folder</button>'
             : "") +
@@ -461,8 +461,8 @@
             toast(
               status.watching
                 ? status.notifications
-                  ? "Sales X-Ray will tell you about new call recordings."
-                  : "Turn on notifications for Sales X-Ray to get alerts."
+                  ? "Sales XRay will tell you about new call recordings."
+                  : "Turn on notifications for Sales XRay to get alerts."
                 : "New-recording alerts are off.",
             );
           },
@@ -500,7 +500,7 @@
             .then(function (next) {
               if (!next.enabled) {
                 call("callRecorderOpen", { what: "accessibility" });
-                toast("Open Sales X-Ray call recorder and turn it on, then come back.");
+                toast("Open Sales XRay call recorder and turn it on, then come back.");
               }
               redraw();
             });
@@ -518,7 +518,7 @@
             if (result.outcome === "in_call")
               toast("Android doesn't let apps record during a phone call. Record after the call, or in person.");
             else if (result.outcome === "no_mic")
-              toast("Allow the microphone for Sales X-Ray to record conversations.");
+              toast("Allow the microphone for Sales XRay to record conversations.");
             else rec = { recording: true, startedMs: Date.now() };
             drawSheet(sheet);
             tick(sheet);
@@ -573,7 +573,7 @@
       allFiles.addEventListener("click", function () {
         call("openAllFiles");
         toast(
-          "Turn on “Allow access to manage all files” for Sales X-Ray, then come back.",
+          "Turn on “Allow access to manage all files” for Sales XRay, then come back.",
         );
       });
     Array.prototype.forEach.call(

@@ -276,7 +276,7 @@ final class RecordingQueue {
             .setSmallIcon(R.drawable.ic_stat_sx)
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))
             .setContentTitle(title)
-            .setContentText("Tap to analyse in Sales X-Ray.")
+            .setContentText("Tap to analyse in Sales XRay.")
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT);

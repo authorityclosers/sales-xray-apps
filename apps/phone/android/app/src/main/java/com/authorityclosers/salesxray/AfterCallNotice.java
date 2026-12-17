@@ -36,7 +36,7 @@ final class AfterCallNotice {
         if (manager == null) return;
         if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel channel = new NotificationChannel(CHANNEL, "After a call", NotificationManager.IMPORTANCE_HIGH);
-            channel.setDescription("Reminds you to log how a call you placed from Sales X-Ray went.");
+            channel.setDescription("Reminds you to log how a call you placed from Sales XRay went.");
             manager.createNotificationChannel(channel);
         }
         Intent open = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
@@ -46,7 +46,7 @@ final class AfterCallNotice {
             .setSmallIcon(R.drawable.ic_stat_sx)
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))
             .setContentTitle("How did the call with " + who + " go?")
-            .setContentText("Tap to log it in Sales X-Ray.")
+            .setContentText("Tap to log it in Sales XRay.")
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)

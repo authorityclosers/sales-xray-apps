@@ -33,8 +33,8 @@
     var button = document.createElement("button");
     button.id = BUTTON_ID;
     button.type = "button";
-    button.textContent = "Add to Sales Xray";
-    button.title = "Open Sales Xray with this chat's contact filled in";
+    button.textContent = "Add to Sales XRay";
+    button.title = "Open Sales XRay with this chat's contact filled in";
     button.addEventListener("click", function (event) {
       event.preventDefault();
       event.stopPropagation();

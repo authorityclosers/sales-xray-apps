@@ -103,7 +103,7 @@ final class ShareIn {
             for (Shared one : files) one.call = ShareRules.match(one.durationMs, calls, now);
             int unreadable = streams.size() - files.size();
             activity.runOnUiThread(() -> {
-                if (unreadable > 0) Toast.makeText(activity, "Sales X-Ray couldn't read a shared recording.", Toast.LENGTH_LONG).show();
+                if (unreadable > 0) Toast.makeText(activity, "Sales XRay couldn't read a shared recording.", Toast.LENGTH_LONG).show();
                 ask(activity, files, 0, new ArrayList<>(), openNewAnalysis);
             });
         });
@@ -174,17 +174,17 @@ final class ShareIn {
                         ? "Automatic call uploads are off on this phone."
                         : AutoCapture.SHARED_NO_LEAD.equals(result)
                             ? "This call's number isn't one of your leads."
-                            : "Sales X-Ray can't add this recording to that call.";
+                            : "Sales XRay can't add this recording to that call.";
                     unmatched.add(one);
                     next.run();
                 } else if (result == null) {
                     forget(one);
-                    say(a, "Not added", "Sales X-Ray couldn't be reached. Share the recording again when you're online.", next);
+                    say(a, "Not added", "Sales XRay couldn't be reached. Share the recording again when you're online.", next);
                 } else {
                     // Outside work hours or before the lead: the owner's rules, never uploaded.
                     forget(one);
                     String[] words = CaptureRules.refusedNotice(result, one.call.number);
-                    say(a, "Not added", words != null ? words[1] : "Sales X-Ray can't add this recording to that call.", next);
+                    say(a, "Not added", words != null ? words[1] : "Sales XRay can't add this recording to that call.", next);
                 }
             });
         });

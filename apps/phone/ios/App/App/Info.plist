@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>Sales Xray</string>
+        <string>Sales XRay</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Sales Xray</string>
+	<string>Sales XRay</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -25,7 +25,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Sales X-Ray uses the microphone when you tap the mic to speak a question to Ask Dipak, record a voice note, or record a sales conversation you choose to analyse.</string>
+	<string>Sales XRay uses the microphone when you tap the mic to speak a question to Ask Dipak, record a voice note, or record a sales conversation you choose to analyse.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>When you tap the mic in Ask Dipak, Apple's speech recognition turns what you say into text in the question box. You review the words, and nothing is sent until you tap Send.</string>
 	<key>UIApplicationSceneManifest</key>
