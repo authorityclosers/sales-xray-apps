@@ -6,8 +6,8 @@ enrolment and review times are from Apple's own pages (checked 28 Oct 2026); lin
 
 ## What is ready in this repo
 
-- **`iphone.yml`** (Actions → iPhone → Run workflow), on GitHub's Macs with Xcode 26, which Apple requires for
-  uploads since 28 Apr 2026:
+- **`iphone.yml`** (Actions → iPhone → Run workflow), on GitHub's `xcode-27` Macs (Xcode 27, iOS 27 SDK). Apple requires the iOS 27 SDK for
+  uploads from April 2027 (warning ITMS-90725 on builds made with Xcode 26):
   - **simulator:** a Simulator build, opened in a simulator, with screenshots.
   - **device:** a Release archive for real iPhones. Without the Apple account it is unsigned. It proves the App
     Store build compiles (arm64, iOS 15 and later, iPhone only, version 1.0.<run>, build <run>) and carries its
@@ -186,4 +186,4 @@ the rating from the answers; the lowest band is expected. Answer the live questi
 - Review times (50% within 24 hours, 90% within 48): https://developer.apple.com/distribute/app-review/
 - TestFlight (100 internal, 10,000 external, 90-day builds): https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview
 - Review Guidelines 3.1, 4.2, 4.8, 5.1.1(v): https://developer.apple.com/app-store/review/guidelines/
-- Xcode 26 / iOS 26 SDK for uploads: https://developer.apple.com/news/upcoming-requirements/
+- Xcode 27 / iOS 27 SDK for uploads (from April 2027): https://developer.apple.com/news/upcoming-requirements/
