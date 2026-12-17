@@ -73,9 +73,18 @@ public class AppRecorder extends Service {
         return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION;
     }
 
-    /** This build records conversations (the first Play version doesn't: src/play/AndroidManifest.xml). */
+    /**
+     * This build records conversations: the recorder service is in its manifest. The Play build has the
+     * microphone for Ask Dipak's speech only (15 Dec 2026), not this service (src/play/AndroidManifest.xml).
+     */
     static boolean available(Context context) {
-        return Permissions.declared(context, android.Manifest.permission.RECORD_AUDIO);
+        if (!Permissions.declared(context, android.Manifest.permission.RECORD_AUDIO)) return false;
+        try {
+            context.getPackageManager().getServiceInfo(new android.content.ComponentName(context, AppRecorder.class), 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException error) {
+            return false;
+        }
     }
 
     static JSONObject state(Context context) {

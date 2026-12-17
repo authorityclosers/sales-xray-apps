@@ -36,7 +36,8 @@ All secrets go into the GitHub environment `play-release` from the owner's lapto
 | News app / Government / Financial features / Health | No |
 | Data safety | See below |
 | **Call log permission declaration** | The exact form text, the 45-second video script and the Data safety changes are in [call-log-declaration.md](../../docs/play/call-log-declaration.md). Exception: "Enterprise archive, business and enterprise CRM"; Google decides on review. |
-| **Foreground service (microphone)** | Not in the first Play version (owner, 24 Oct 2026: M5 = drop): the Play build has no RECORD_AUDIO and no microphone service, so no declaration or video. For a later version: The in-app recorder records a meeting or an in-person sales talk that the seller starts. Notification while recording; stops when they stop. |
+| **Microphone (`RECORD_AUDIO`)** | Back from the Play version after 1.0.198 (owner, 15 Dec 2026: "microphone ka chalu kar do"), for one thing: speaking a question to Ask Dipak, turned into text the seller reviews before Send. Disclosure before Android's question; no audio saved. Declaration text, Data safety change and the 30-second video storyboard: [microphone-declaration.md](../../docs/play/microphone-declaration.md). |
+| **Foreground service (microphone)** | Still not in Play (owner, 24 Oct 2026: M5 = drop): no microphone service, so no foreground-service declaration. For a later version: The in-app recorder records a meeting or an in-person sales talk that the seller starts. Notification while recording; stops when they stop. |
 | Phone (`CALL_PHONE`) | No declaration needed |
 
 If Google refuses the Call log declaration, the Play build drops `READ_CALL_LOG` and logs only calls placed from the app (start/end from the app's own call tracking). The sideload build keeps full logging.

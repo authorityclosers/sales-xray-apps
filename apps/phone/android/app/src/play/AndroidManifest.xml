@@ -10,9 +10,11 @@
   - the accessibility call recorder (Play bans accessibility for call recording);
   - asking to skip battery optimisation: the setup screen opens Android's battery list instead;
   - in-app recording of a conversation, for the first Play version (owner, 24 Oct 2026: "Get clearance
-    faster record the audipo can be added in next version after that"): no AppRecorder, RECORD_AUDIO or
-    microphone foreground service, so no microphone declaration with Play. The code stays; deleting these
-    three lines turns it back on.
+    faster record the audipo can be added in next version after that"): no AppRecorder and no
+    microphone foreground service. The code stays; deleting those lines turns it back on.
+  RECORD_AUDIO is back (owner, 15 Dec 2026: "microphone ka chalu kar do") for one use only: speaking a
+  question to Ask Dipak (Speech), while the mic button is on, with a disclosure before Android's own
+  question. No audio is saved. The Play listing's declaration and video: docs/play/microphone-declaration.md.
   Backup is off (23 Oct 2026): Android's cloud backup would copy the sign-in, the phone's id and
   conversations recorded in the app (meeting audio) to the seller's Google Drive. A new phone signs
   in again. Android 12+ still moves the app's data in a phone-to-phone transfer the seller starts.
@@ -23,7 +25,6 @@
     <uses-permission android:name="android.permission.CALL_PHONE" tools:node="remove" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:node="remove" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" tools:node="remove" />
     <!-- Nothing in the Play build runs in the foreground (no recorder), so not even the general permission. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />

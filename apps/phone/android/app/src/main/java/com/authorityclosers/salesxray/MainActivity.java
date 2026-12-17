@@ -75,6 +75,7 @@ public class MainActivity extends BridgeActivity {
 
     private final QaProbe qa = new QaProbe();
     private PhoneBridge phone;
+    private Speech speech;
     private GoogleSignIn google;
     /** The web app's own copy in the app (S9): pages come from the phone, the API from the server. */
     private volatile BundledWeb bundled;
@@ -128,6 +129,8 @@ public class MainActivity extends BridgeActivity {
         FontScale.apply(webView, getResources().getConfiguration().fontScale, PhoneBridge.HOSTS);
         // window.SXHaptics: one haptics engine for the whole app (owner, 25 Oct 2026). See Haptics.
         Haptics.install(webView, PhoneBridge.HOSTS);
+        // Ask Dipak's microphone: window.SpeechRecognition on Android's speech recogniser (Speech, 15 Dec 2026).
+        speech = Speech.install(this, webView, PhoneBridge.HOSTS);
         // Back: through the page's history (it closes sheets and dialogs first); on the first page,
         // the app goes to the background and stays ready, so opening it again is quick. Capacitor's
         // own handler did nothing on the first page.
@@ -233,6 +236,18 @@ public class MainActivity extends BridgeActivity {
                 @Override
                 public void onCloseWindow(WebView window) {
                     closeSignInWindow(window);
+                }
+
+                @Override
+                public void onPermissionRequest(android.webkit.PermissionRequest request) {
+                    // The Play build has the microphone for Ask Dipak's speech only (Speech, 15 Dec 2026): the
+                    // page's own recording (getUserMedia: voice notes, the microphone check) stays off there,
+                    // as before, and Android is never asked for it without the app's disclosure.
+                    if (!AppRecorder.available(MainActivity.this) && Arrays.asList(request.getResources()).contains(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                        request.deny();
+                        return;
+                    }
+                    super.onPermissionRequest(request);
                 }
 
                 @Override
@@ -409,6 +424,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStop() {
         super.onStop();
+        // Not on pause: Android's own microphone question pauses the app too.
+        if (speech != null) speech.stopped();
         if (google != null) google.onStop();
     }
 
@@ -416,6 +433,7 @@ public class MainActivity extends BridgeActivity {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (phone != null) phone.onPermissionResult(requestCode);
+        if (speech != null) speech.onPermissionResult(requestCode);
     }
 
     /** Screens an alert or a long-press shortcut may open: Leads, Calls, Chats and Home. */

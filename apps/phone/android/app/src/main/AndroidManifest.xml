@@ -196,6 +196,10 @@
 
     <!-- The installed dialers, to say which one saves recordings where (RecorderProfile). -->
     <queries>
+        <!-- Ask Dipak's microphone (Speech): Android 11+ hides the speech recogniser without this. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.DIAL" />
         </intent>
