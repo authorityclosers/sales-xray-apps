@@ -1,6 +1,6 @@
-# Sales Xray apps
+# Sales XRay apps
 
-The Sales Xray apps for phones, computers and Chrome, by Authority Closers. Each app opens the Sales Xray web app (https://app.salesxray.in), so every web release reaches all of them at once. Each adds only what a browser can't do on that device.
+The Sales XRay apps for phones, computers and Chrome, by Authority Closers. Each app opens the Sales XRay web app (https://app.salesxray.in), so every web release reaches all of them at once. Each adds only what a browser can't do on that device.
 
 This repo holds app code and build workflows only. The web app, the server and everything private live elsewhere. There are no keys, keystores, certificates, passwords or `.env` files here, and the [No secrets](.github/workflows/no-secrets.yml) check fails any push that adds one.
 
@@ -14,8 +14,8 @@ This repo holds app code and build workflows only. The web app, the server and e
 
 - **Android** places a lead's call from the app, fills in "How did it go?" from the phone's call history, and offers the phone's own recording for analysis. See [apps/phone/README.md](apps/phone/README.md).
 - **iPhone** is the same shell. It builds for the Simulator and as an App Store archive; TestFlight and the App Store need the Apple Developer Program. See [apps/phone/APP-STORE.md](apps/phone/APP-STORE.md).
-- **Chrome** adds leads to Sales Xray from any page with a right-click. It makes no network requests and keeps no sign-in. See [apps/chrome/README.md](apps/chrome/README.md).
-- **Mac and Windows** open Sales Xray in its own window. Tray, alerts and call recording come later. The Microsoft Store package and listing are in [apps/desktop/MICROSOFT-STORE.md](apps/desktop/MICROSOFT-STORE.md).
+- **Chrome** adds leads to Sales XRay from any page with a right-click. It makes no network requests and keeps no sign-in. See [apps/chrome/README.md](apps/chrome/README.md).
+- **Mac and Windows** open Sales XRay in its own window. Tray, alerts and call recording come later. The Microsoft Store package and listing are in [apps/desktop/MICROSOFT-STORE.md](apps/desktop/MICROSOFT-STORE.md).
 
 ## Builds
 
@@ -23,7 +23,7 @@ All builds run on GitHub's standard hosted runners. They are free while this rep
 
 | Workflow | Runs | Keeps | Publishes |
 | --- | --- | --- | --- |
-| [Android](.github/workflows/android.yml) | Push to `main` (`apps/phone`, not `ios/`), or by hand | Test APKs: Sales Xray (live) and a Dev test build (CI only) | Only by hand with "publish" on `main`: the live app alone, signed with the durable key. "signed_only" signs the same way for QA and keeps the APK as the run's artifact; the published release stays as it is |
+| [Android](.github/workflows/android.yml) | Push to `main` (`apps/phone`, not `ios/`), or by hand | Test APKs: Sales XRay (live) and a Dev test build (CI only) | Only by hand with "publish" on `main`: the live app alone, signed with the durable key. "signed_only" signs the same way for QA and keeps the APK as the run's artifact; the published release stays as it is |
 | [Chrome extension](.github/workflows/chrome.yml) | Push to `main` (`apps/chrome`), or by hand | The extension zip | Only by hand with "publish" on `main` |
 | [Mac and Windows](.github/workflows/desktop.yml) | By hand only | Windows `.exe` and `.msi`, Microsoft Store `.msix` (Store upload copy, and a test copy installed and opened on the runner), Mac universal `.dmg`, live and dev, plus screenshots | Only by hand with "publish" on `main`, and only when Windows is code-signed and the Mac app notarised: the `sales-xray-desktop-latest` release |
 | [iPhone](.github/workflows/iphone.yml) | By hand only | Simulator app and screenshots; an App Store archive (unsigned until the Apple account) | Only by hand with "testflight" on `main`: uploads to App Store Connect for TestFlight |

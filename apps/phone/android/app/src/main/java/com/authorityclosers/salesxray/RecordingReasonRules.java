@@ -68,13 +68,13 @@ final class RecordingReasonRules {
             return new String[] {
                 "This phone's Phone app keeps recordings private",
                 "Google's Phone app keeps call recordings inside itself. " + switchTo + " on this phone saves them where "
-                    + "Sales X-Ray adds them by itself: make it your Phone app, and turn on its call recording.",
+                    + "Sales XRay adds them by itself: make it your Phone app, and turn on its call recording.",
                 "Switch to " + switchTo,
             };
         return new String[] {
             "This phone's Phone app keeps recordings private",
             "Google's Phone app keeps call recordings inside itself. To add this one, open the call in the Phone app, "
-                + "tap its recording's Share, then Sales X-Ray.",
+                + "tap its recording's Share, then Sales XRay.",
             "Open the Phone app",
         };
     }
@@ -100,7 +100,7 @@ final class RecordingReasonRules {
             case PRIVATE_DIALER:
                 return new String[] {
                     "This call has no recording",
-                    "Your phone uses Google's Phone app, which keeps call recordings to itself, so Sales X-Ray can't add them. "
+                    "Your phone uses Google's Phone app, which keeps call recordings to itself, so Sales XRay can't add them. "
                         + "For a report, upload the recording from the call, or use your phone's own dialler if it has one.",
                     "OK",
                 };
@@ -113,7 +113,7 @@ final class RecordingReasonRules {
                 };
             case PICK_FOLDER:
                 return new String[] {
-                    "Let Sales X-Ray find your recordings",
+                    "Let Sales XRay find your recordings",
                     "Your phone keeps call recordings in a hidden folder. Choose it once (tap Use this folder, then Allow), "
                         + "and every call gets its recording and a report.",
                     "Choose folder",
@@ -121,14 +121,14 @@ final class RecordingReasonRules {
             case NO_PERMISSION:
                 return new String[] {
                     "Allow access to recordings",
-                    "Sales X-Ray needs to read audio files to find your call recordings. Turn on Music and audio for "
-                        + "Sales X-Ray in its settings.",
+                    "Sales XRay needs to read audio files to find your call recordings. Turn on Music and audio for "
+                        + "Sales XRay in its settings.",
                     "Open settings",
                 };
             default:
                 return new String[] {
                     "No recording for this call",
-                    "Sales X-Ray couldn't find a recording. Check that your phone records calls automatically; when it "
+                    "Sales XRay couldn't find a recording. Check that your phone records calls automatically; when it "
                         + "does, every call gets its recording and a report.",
                     "Check settings",
                 };

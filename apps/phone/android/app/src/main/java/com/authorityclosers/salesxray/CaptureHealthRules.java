@@ -28,11 +28,11 @@ final class CaptureHealthRules {
         if (!i.callAccess) return new State("permission_lost", "call_permission_lost", "Call history access lost", "Allow Phone and Call logs in app settings to match lead recordings.", "appSettings");
         if ("private".equals(i.kind)) {
             if (i.alternative) return new State("switch_dialer", "private_dialer", "Switch your Phone app", "Your current Phone app keeps recordings private. Switch to the installed Phone app that saves files.", "dialer");
-            return new State("google_share", "private_dialer", "Share recordings from Phone", "Open the call in Phone and share its recording to Sales X-Ray.", "share");
+            return new State("google_share", "private_dialer", "Share recordings from Phone", "Open the call in Phone and share its recording to Sales XRay.", "share");
         }
         if (neverRecords(i.dialer)) return new State("third_party_dialer", "third_party_dialer", "This Phone app cannot save call recordings", "Switch to your phone's built-in Phone app, then check recording setup.", "dialer");
         if (i.dialerChanged) return new State("switch_dialer", "dialer_changed", "Your Phone app changed", "Check that the new Phone app records calls and choose its recordings folder.", "recorder");
-        if (i.needsFolder || !i.canRead) return new State("needs_folder", "needs_folder", "Choose your recordings folder", "Give Sales X-Ray access to the folder where your Phone app saves call recordings.", "folder");
+        if (i.needsFolder || !i.canRead) return new State("needs_folder", "needs_folder", "Choose your recordings folder", "Give Sales XRay access to the folder where your Phone app saves call recordings.", "folder");
         if ("off".equals(i.recording)) return new State("not_recording", "recorder_off", "Your phone's recorder is off", "Your Phone app reports automatic recording is off. Turn it on in Phone settings.", "recorder");
         if (i.misses >= MISSES) {
             if (i.wrongFolder) return new State("not_recording", "wrong_folder", "Check your recordings folder", "Three or more answered lead calls have no matching recording. The chosen folder differs from this Phone app's usual folder.", "folder");

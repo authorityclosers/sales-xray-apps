@@ -122,7 +122,7 @@ final class StoreUpdates {
     private void prompt(AppUpdateInfo info) {
         dialog = new AlertDialog.Builder(activity)
             .setTitle("Update available")
-            .setMessage("A new version of Sales X-Ray is on Google Play. Update now; it downloads while you keep working.")
+            .setMessage("A new version of Sales XRay is on Google Play. Update now; it downloads while you keep working.")
             .setPositiveButton("Update", (shown, which) -> startFlexible(info))
             .setNegativeButton("Later", (shown, which) -> hold())
             .setOnCancelListener(shown -> hold())
@@ -151,7 +151,7 @@ final class StoreUpdates {
         if (gone() || (dialog != null && dialog.isShowing())) return;
         dialog = new AlertDialog.Builder(activity)
             .setTitle("Update needed")
-            .setMessage("This version of Sales X-Ray has a fix you need. Update from Google Play to keep using the app.")
+            .setMessage("This version of Sales XRay has a fix you need. Update from Google Play to keep using the app.")
             .setCancelable(false)
             .setPositiveButton("Update", (shown, which) -> {
                 try {
@@ -174,7 +174,7 @@ final class StoreUpdates {
         if (dialog != null && dialog.isShowing()) dialog.dismiss();
         dialog = new AlertDialog.Builder(activity)
             .setTitle("Update ready")
-            .setMessage("A new version of Sales X-Ray has downloaded. Restart to use it; it takes a few seconds.")
+            .setMessage("A new version of Sales XRay has downloaded. Restart to use it; it takes a few seconds.")
             .setPositiveButton("Restart", (shown, which) -> manager.completeUpdate())
             .setNegativeButton("Later", null)
             .show();

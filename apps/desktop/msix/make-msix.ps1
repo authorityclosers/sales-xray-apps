@@ -13,7 +13,7 @@ param(
   [Parameter(Mandatory)] [string] $IdentityName,
   [Parameter(Mandatory)] [string] $Publisher,
   [Parameter(Mandatory)] [string] $PublisherDisplayName,
-  [string] $DisplayName = "Sales X-Ray",
+  [string] $DisplayName = "Sales XRay",
   [Parameter(Mandatory)] [string] $Out
 )
 $ErrorActionPreference = "Stop"

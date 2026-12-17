@@ -19,7 +19,7 @@ Permission: READ_CALL_LOG. Do not request SMS, WRITE_CALL_LOG, PROCESS_OUTGOING_
 MANAGE_EXTERNAL_STORAGE for this feature. The app is not a default phone handler.
 
 Why necessary:
-> Sales X-Ray is a sales CRM. Signed-in company sellers may enable work-call logging after a
+> Sales XRay is a sales CRM. Signed-in company sellers may enable work-call logging after a
 > prominent disclosure. The app matches call history numbers against leads visible in the current
 > organisation workspace and sends only matching lead calls, with number, time, duration and
 > direction. This captures business calls made outside the app. Personal-workspace users cannot
@@ -33,7 +33,7 @@ Corporate login gating:
 > failed membership check stops logging. Android permission alone never authorizes a sync.
 
 Disclosure, shown before the runtime prompt:
-> Sales X-Ray reads call history only while you are signed in to an organisation workspace, to
+> Sales XRay reads call history only while you are signed in to an organisation workspace, to
 > log the number, time, duration and direction of calls with that workspace's leads. Other calls
 > are not uploaded. You can turn work-call logging off at any time.
 

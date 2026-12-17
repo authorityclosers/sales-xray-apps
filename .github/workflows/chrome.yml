@@ -83,7 +83,7 @@ jobs:
         run: |
           cp "sales-xray-chrome-$VERSION.zip" sales-xray-chrome.zip
           sha256sum sales-xray-chrome.zip > SHA256SUMS.txt
-          title="Sales Xray for Chrome $VERSION"
+          title="Sales XRay for Chrome $VERSION"
           notes="Built from $GITHUB_SHA. Unzip, open chrome://extensions, switch on Developer mode, then Load unpacked and pick the folder."
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             # Replace the files in place so the download link never breaks, then move the tag to this build.

@@ -24,12 +24,12 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: MENU_SELECTION,
-      title: "Add to Sales Xray",
+      title: "Add to Sales XRay",
       contexts: ["selection"],
     });
     chrome.contextMenus.create({
       id: MENU_PHONE_LINK,
-      title: "Add this number to Sales Xray",
+      title: "Add this number to Sales XRay",
       contexts: ["link"],
       targetUrlPatterns: ["tel:*"],
     });

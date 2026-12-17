@@ -1,6 +1,6 @@
 # Device matrix
 
-`.github/workflows/device-matrix.yml` checks Sales Xray on every kind of device. It runs nightly at 02:00 IST, on every Android release, and by hand (Actions → Device matrix → Run workflow). Screenshots are kept for 14 days as artifacts named `shots-…`.
+`.github/workflows/device-matrix.yml` checks Sales XRay on every kind of device. It runs nightly at 02:00 IST, on every Android release, and by hand (Actions → Device matrix → Run workflow). Screenshots are kept for 14 days as artifacts named `shots-…`.
 
 | Job | Where | What |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ On each page it checks that the key words render and that nothing is wider than 
 
 ## Cloudflare's bot check (needs the owner)
 
-Production sits behind Cloudflare's bot check. The first run (19 Oct, run 39206406136) showed it to GitHub's Linux and Windows runners and to the Android emulators instead of Sales Xray; only the macOS runners got through. Tests never try to solve the check.
+Production sits behind Cloudflare's bot check. The first run (19 Oct, run 39206406136) showed it to GitHub's Linux and Windows runners and to the Android emulators instead of Sales XRay; only the macOS runners got through. Tests never try to solve the check.
 
 Since 27 Oct (the matrix was red every night until then), the browsers don't open production:
 - the `web-export` job builds the same code that production runs;

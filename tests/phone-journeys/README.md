@@ -41,7 +41,7 @@ A Task Scheduler task that runs at 02:30 IST only when the laptop is idle, on AC
 $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$env:LOCALAPPDATA\sx-phone-journeys\nightly.ps1`" -Serial 192.168.1.20:5555"
 $trigger = New-ScheduledTaskTrigger -Daily -At 02:30
 $settings = New-ScheduledTaskSettingsSet -RunOnlyIfIdle -IdleDuration 00:10:00 -IdleWaitTimeout 02:00:00 -RunOnlyIfNetworkAvailable -ExecutionTimeLimit 01:00:00 -StartWhenAvailable:$false
-Register-ScheduledTask -TaskName "Sales X-Ray phone journeys" -Action $action -Trigger $trigger -Settings $settings
+Register-ScheduledTask -TaskName "Sales XRay phone journeys" -Action $action -Trigger $trigger -Settings $settings
 ```
 
 Before the first night, run `nightly.ps1 -DryRun`. It names the phone, the app and the journeys, and touches nothing.

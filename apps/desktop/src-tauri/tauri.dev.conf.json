@@ -1,11 +1,11 @@
 {
-  "productName": "Sales Xray Dev",
+  "productName": "Sales XRay Dev",
   "identifier": "com.authorityclosers.salesxray.desktop.dev",
   "app": {
     "windows": [
       {
         "label": "main",
-        "title": "Sales Xray Dev",
+        "title": "Sales XRay Dev",
         "url": "https://salesxray-dev.authorityclosers.com/",
         "width": 1280,
         "height": 820,

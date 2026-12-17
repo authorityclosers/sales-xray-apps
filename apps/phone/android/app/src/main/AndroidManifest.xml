@@ -70,7 +70,7 @@
         </activity>
 
         <!-- Facebook sign-in inside the app (NativeSignIn.java). The SDK starts with the app ID
-             Sales X-Ray's server sends for its environment; it logs no app events and collects no
+             Sales XRay's server sends for its environment; it logs no app events and collects no
              advertising ID. Without the Facebook app installed, Facebook's sheet returns here
              (fb + app ID: production and the dev test app). -->
         <meta-data
@@ -111,7 +111,7 @@
         <service
             android:name=".CallRecorderService"
             android:exported="true"
-            android:label="Sales Xray call recorder"
+            android:label="Sales XRay call recorder"
             android:foregroundServiceType="microphone"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

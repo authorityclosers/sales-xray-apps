@@ -243,10 +243,10 @@ final class RecordingScanner {
         for (File file : files) {
             if (!file.isFile() || file.length() == 0 || !AUDIO.contains(extension(file.getName()))) continue;
             if (!seen.add(fileKey(file.getName(), file.length()))) continue;
-            JSONObject entry = item("app:" + file.getName(), file.getName(), "Sales X-Ray", file.lastModified(), 0, file.length(), null);
+            JSONObject entry = item("app:" + file.getName(), file.getName(), "Sales XRay", file.lastModified(), 0, file.length(), null);
             boolean call = file.getName().startsWith(CallRecorderService.PREFIX);
             try {
-                entry.put("title", call ? "Call recorded by Sales X-Ray" : "Recorded in Sales X-Ray");
+                entry.put("title", call ? "Call recorded by Sales XRay" : "Recorded in Sales XRay");
                 entry.put("inApp", true);
                 entry.put("captured", call ? "accessibility" : "in_app");
             } catch (JSONException ignored) {}

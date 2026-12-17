@@ -6,5 +6,5 @@
 fn main() {
     tauri::Builder::default()
         .run(tauri::generate_context!())
-        .expect("Sales Xray could not start");
+        .expect("Sales XRay could not start");
 }

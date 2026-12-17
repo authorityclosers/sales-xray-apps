@@ -1,4 +1,4 @@
-# Sales Xray on Google Play — checklist
+# Sales XRay on Google Play — checklist
 
 Owner, 19 Oct: the Google Play developer account is being created today. This lists what the app side has ready, what is needed from the owner's accounts, and the Play Console forms.
 
@@ -14,7 +14,7 @@ Owner, 19 Oct: the Google Play developer account is being created today. This li
 All secrets go into the GitHub environment `play-release` from the owner's laptop, with `gh secret set NAME --env play-release --repo authorityclosers/sales-xray-apps < file`. They are never pasted into chat.
 
 1. **Play Console account** as an organisation (Authority Closers), with identity verification finished. Organisation accounts need a D-U-N-S number.
-2. **Create the app** in Play Console: name "Sales Xray", default language English (India), App, Free. The package name `com.authorityclosers.salesxray` is set by the first upload.
+2. **Create the app** in Play Console: name "Sales XRay", default language English (India), App, Free. The package name `com.authorityclosers.salesxray` is set by the first upload.
 3. **App signing.** We recommend letting Play use the existing durable key, the one that signs the published sideload APK, as the app signing key. Play Console → App signing → "Use a key from Java keystore" (PEPK export on the owner's laptop). Phones that installed the APK then update from Play without uninstalling.
 4. **Upload key.** On the laptop:
    `keytool -genkeypair -v -keystore sales-xray-upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000`
@@ -45,17 +45,17 @@ If Google refuses the Call log declaration, the Play build drops `READ_CALL_LOG`
 ### Data safety (draft)
 
 - **Collected:** name and email (account); phone numbers of leads the seller works with, and their call times and lengths (app functionality); audio recordings the seller chooses to analyse (app functionality).
-- **Crash logs and diagnostics (S6, Firebase Crashlytics):** collected, not shared, required (no switch). Data types: *Crash logs*, *Diagnostics*, and *Device or other IDs* (a Firebase installation ID, not linked to the seller). Purpose: *App functionality* and *Analytics* (finding and fixing crashes). Google Firebase processes them for us. A report carries the stack trace, device model, Android version, app version, store and web-copy version; never the seller's name, email, leads, numbers or recordings. Reports start once the phone has Sales X-Ray's alert settings (the same Firebase project as lead alerts). Name Firebase Crashlytics in the privacy policy before submitting.
-- **Facebook Login (Facebook SDK 18.3, from 23 Oct 2026):** used only when the seller taps "Continue with Facebook". It has no app events and no advertising ID (`AutoLogAppEventsEnabled` and `AdvertiserIDCollectionEnabled` are off, and `AD_ID` is removed). Facebook gets what its sign-in needs, as an action the seller starts; Sales X-Ray gets the name and email (Account info, above) and keeps no Facebook token on the phone. Google sign-in uses Android's Credential Manager. Name Meta and Google as sign-in providers in the privacy policy.
+- **Crash logs and diagnostics (S6, Firebase Crashlytics):** collected, not shared, required (no switch). Data types: *Crash logs*, *Diagnostics*, and *Device or other IDs* (a Firebase installation ID, not linked to the seller). Purpose: *App functionality* and *Analytics* (finding and fixing crashes). Google Firebase processes them for us. A report carries the stack trace, device model, Android version, app version, store and web-copy version; never the seller's name, email, leads, numbers or recordings. Reports start once the phone has Sales XRay's alert settings (the same Firebase project as lead alerts). Name Firebase Crashlytics in the privacy policy before submitting.
+- **Facebook Login (Facebook SDK 18.3, from 23 Oct 2026):** used only when the seller taps "Continue with Facebook". It has no app events and no advertising ID (`AutoLogAppEventsEnabled` and `AdvertiserIDCollectionEnabled` are off, and `AD_ID` is removed). Facebook gets what its sign-in needs, as an action the seller starts; Sales XRay gets the name and email (Account info, above) and keeps no Facebook token on the phone. Google sign-in uses Android's Credential Manager. Name Meta and Google as sign-in providers in the privacy policy.
 - **Shared with third parties:** none for advertising. Recordings are processed by our AI providers acting for us (processing, not sharing).
-- **Encrypted in transit:** yes. **Deletion:** to confirm before submitting — Google requires an in-app and a web way to ask for account deletion; check what Sales Xray offers today.
+- **Encrypted in transit:** yes. **Deletion:** to confirm before submitting — Google requires an in-app and a web way to ask for account deletion; check what Sales XRay offers today.
 - Recordings stay on the phone until the seller picks one to analyse.
 
 ## Store listing (draft)
 
-- **App name:** Sales Xray
+- **App name:** Sales XRay
 - **Short description (80):** Call leads, log every call and get an AI Report and coaching for each sales call.
-- **Full description:** Sales Xray is the calling desk for sales teams. Leads arrive from your forms, Meta and Google Ads; call them in one tap; say how each call went; and Sales Xray logs the call on the lead. Choose a call's recording and get its Report: what the prospect needs, how the call went, and coaching on what to say next time. Managers see the team's calls and follow-ups in one place.
+- **Full description:** Sales XRay is the calling desk for sales teams. Leads arrive from your forms, Meta and Google Ads; call them in one tap; say how each call went; and Sales XRay logs the call on the lead. Choose a call's recording and get its Report: what the prospect needs, how the call went, and coaching on what to say next time. Managers see the team's calls and follow-ups in one place.
 - **Category:** Business. **Contact:** support email and website https://salesxray.in
 - **Graphics:** icon 512×512 (from the app icon), feature graphic 1024×500, and 4–8 phone screenshots (we capture them from the emulator matrix once the onboarding build is live).
 
@@ -77,8 +77,8 @@ the `SXPhone` and `SXHaptics` bridges, plugins and SDKs) changes only through a 
 | --- | --- |
 | An app may not update itself except through Play's update mechanism. | The APK or bundle never changes. Native updates still come only from Play (in-app updates, `StoreUpdates`). |
 | No executable code (dex, JAR, .so) from outside Play; this doesn't apply to code run by a virtual machine or interpreter that gives indirect access to Android APIs, such as JavaScript in a WebView. | A bundle is web content for the WebView, which reaches the phone only through the bridges the Play build already has. Native code, `.dex`, `.jar`, `.apk`, `.oat`, WebAssembly and unknown files make the whole bundle refused, on the phone (`unpack`) and when it is packed (`sx-web-bundle`). |
-| Interpreted code loaded at run time must not allow policy violations. | Bundles come only from Sales X-Ray's own release pipeline, built from the release's reviewed commit: the same web app as the live site and as the copy inside the Play build. A web release that needs a new native ability says so (`minNative`) and waits for the Play build that adds it. |
-| A listed violation is a WebView with an added JavaScript interface that loads untrusted web content. | Bundles are signed (Ed25519; the private key is only in Infisical, the public key is pinned in the app), bound to the site, named by and checked against their SHA-256, unpacked only inside the app's own folder, and served only at the app's own address. `SXPhone` answers only Sales X-Ray's origins. An unsigned, re-signed, changed or replayed manifest is refused. |
+| Interpreted code loaded at run time must not allow policy violations. | Bundles come only from Sales XRay's own release pipeline, built from the release's reviewed commit: the same web app as the live site and as the copy inside the Play build. A web release that needs a new native ability says so (`minNative`) and waits for the Play build that adds it. |
+| A listed violation is a WebView with an added JavaScript interface that loads untrusted web content. | Bundles are signed (Ed25519; the private key is only in Infisical, the public key is pinned in the app), bound to the site, named by and checked against their SHA-256, unpacked only inside the app's own folder, and served only at the app's own address. `SXPhone` answers only Sales XRay's origins. An unsigned, re-signed, changed or replayed manifest is refused. |
 
 **Safety nets:** a new bundle that doesn't send the page's ready signal (`webReady`) within 15 seconds is rolled back
 to the one before it, then to the app's own copy, and is never fetched again. A start never waits for the network.

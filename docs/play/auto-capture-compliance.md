@@ -7,7 +7,7 @@ Settings → Privacy → Calls. Standing consent must first be on. Choose record
 Android's SAF tree picker (the seller grants it). Turn uploads on shows the exact current server
 standing-consent `notice.text` and upload-policy `privacy_details`, followed by:
 
-> Sales X-Ray checks the recordings folder you choose, including in the background. Only files
+> Sales XRay checks the recordings folder you choose, including in the background. Only files
 > with a lead's number and a matching time are uploaded to your workspace for analysis. You have
 > 60 seconds to Undo before upload. Audio is encrypted in transit and can be deleted from Calls.
 > Turn this off in Settings at any time.
@@ -46,7 +46,7 @@ another call. A call in another workspace isn't remembered, so the phone can tak
 workspace.
 
 ## Recordings shared from the Phone app (3 Nov 2026)
-Google's Phone app keeps call recordings inside itself, so no folder grant reaches them. The seller can share one from the call's recording (its Share, then Sales X-Ray). The app takes `ACTION_SEND` / `SEND_MULTIPLE` of `audio/*` only; it adds no permission.
+Google's Phone app keeps call recordings inside itself, so no folder grant reaches them. The seller can share one from the call's recording (its Share, then Sales XRay). The app takes `ACTION_SEND` / `SEND_MULTIPLE` of `audio/*` only; it adds no permission.
 1. It copies each file into its own storage. That storage is excluded from backup, and copies go after 3 days.
 2. Where work-call logging is on, it finds the seller's call in the call history by the recording's length (ShareRules). Only that call's number and time go to the server, and only when the number is one of the seller's leads.
 3. It asks once ("Add this recording to your call?"). Then the upload follows the same rules as a recording found in the folder: standing consent, 60 seconds to Undo, work hours and before-lead refusals.

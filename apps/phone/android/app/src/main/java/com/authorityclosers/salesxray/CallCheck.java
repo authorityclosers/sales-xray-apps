@@ -69,7 +69,7 @@ final class CallCheck {
                 break;
             case "needs_access": text += "Enable work-call logging in Phone setup and allow call history, then check again."; break;
             case "ambiguous": text += "More than one call fits. Make a new test call to a lead, then check again."; break;
-            default: text += "Call a test lead from Sales X-Ray, talk for 10 seconds and hang up. Then tap Check again. The phone may take a moment to save its log.";
+            default: text += "Call a test lead from Sales XRay, talk for 10 seconds and hang up. Then tap Check again. The phone may take a moment to save its log.";
         }
         new AlertDialog.Builder(activity).setTitle("Check call tracking").setMessage(text)
             .setNegativeButton("Close", null).setPositiveButton("Check again", (dialog, which) -> again.run()).show();

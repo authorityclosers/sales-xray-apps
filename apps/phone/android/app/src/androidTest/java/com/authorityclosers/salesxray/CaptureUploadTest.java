@@ -340,7 +340,7 @@ public class CaptureUploadTest {
         worker().doWork();
     }
     @Test public void profileRefusalHoldsKeepsUploadsOnAndUploadsOnceComplete() throws Exception {
-        fake.refuse = 403; fake.refusal = "Complete your Sales Xray contact profile to continue."; fake.profileComplete = false;
+        fake.refuse = 403; fake.refusal = "Complete your Sales XRay contact profile to continue."; fake.profileComplete = false;
         worker().doWork();
         assertEquals("held", AutoCapture.job(c, ID).getString("state"));
         assertEquals(CaptureRules.PROFILE, AutoCapture.job(c, ID).getString("hold"));

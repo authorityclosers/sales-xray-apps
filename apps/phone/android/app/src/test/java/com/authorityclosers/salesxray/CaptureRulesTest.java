@@ -142,7 +142,7 @@ public class CaptureRulesTest {
         assertFalse(CaptureRules.identity(book()).isEmpty());
     }
     // Real-call test on the Redmi 13, 30 Oct 2026: each refusal below lost a call silently.
-    static final String PROFILE_WORDS = "Complete your Sales Xray contact profile to continue.";
+    static final String PROFILE_WORDS = "Complete your Sales XRay contact profile to continue.";
     static final String ALLOWANCE_WORDS = "Your current free call allowance has been used.";
     @Test public void profileRefusalHoldsInsteadOfTurningUploadsOff() {
         assertEquals(CaptureRules.PROFILE, CaptureRules.refusal(403, PROFILE_WORDS, false, null));

@@ -7,7 +7,7 @@ The orchestrator submits this to Play Console. Nothing in it has been uploaded y
 | Item | Where |
 | --- | --- |
 | PR that adds READ_CALL_LOG to Play and flips the CI checks | authorityclosers/sales-xray-apps PR #12 (merge it at step 2 of "In order") |
-| 45-second declaration video (mp4, 44.97 s, recorded 29 Oct on the Redmi 13 against staging v1.8.0) | Drive "Sales X-Ray Play listing": [sales-xray-call-log-declaration.mp4](https://drive.google.com/file/d/1RZT2OClpx3frYw1nCHUApKGwz7cQw7sp/view) |
+| 45-second declaration video (mp4, 44.97 s, recorded 29 Oct on the Redmi 13 against staging v1.8.0) | Drive "Sales XRay Play listing": [sales-xray-call-log-declaration.mp4](https://drive.google.com/file/d/1RZT2OClpx3frYw1nCHUApKGwz7cQw7sp/view) |
 | Form answers, field by field | [call-log-form-answers.md](call-log-form-answers.md) |
 | Data safety changes | call-log-declaration.md → "Data safety changes"; auto-capture-compliance.md table |
 | Video build (closed, never merged) | PR #13: the staging app with call history, run 40877680915 |
@@ -30,7 +30,7 @@ The orchestrator submits this to Play Console. Nothing in it has been uploaded y
 5. O (browser): App content → Permissions declaration form. Paste every step from
    [call-log-form-answers.md](call-log-form-answers.md). Leave the Step 5 password empty for the OWNER.
 6. O (browser): App content → Data safety: add Contacts → Contacts (as in the answers file). Store listing → full
-   description: add "In your company's workspace, Sales X-Ray logs calls with your leads from the phone's call
+   description: add "In your company's workspace, Sales XRay logs calls with your leads from the phone's call
    history, after you turn it on." Then Next → Save. A listing left as a draft is never submitted.
 7. OWNER: type the reviewer password in Step 5 → Save. Publishing overview → check that it lists the release,
    the declaration, Data safety and the listing → **Send changes for review**.

@@ -1,6 +1,6 @@
 {
   "appId": "com.authorityclosers.salesxray",
-  "appName": "Sales Xray",
+  "appName": "Sales XRay",
   "webDir": "www",
   "appendUserAgent": "SalesXrayApp/0.3",
   "server": {

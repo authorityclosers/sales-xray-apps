@@ -2,7 +2,7 @@
 
 The owner submits this himself. No agent submits to Play or the App Store.
 
-From the Play version after 1.0.198, the Sales X-Ray Play build asks for the microphone again
+From the Play version after 1.0.198, the Sales XRay Play build asks for the microphone again
 (owner, 15 Dec 2026: "microphone ka chalu kar do aur video bana ke bhej dena ki humein kyun chahiye
 microphone access"). The first Play version left it out to get cleared faster (owner, 24 Oct 2026).
 
@@ -14,10 +14,10 @@ microphone access"). The first Play version left it out to get cleared faster (o
   itself.
 - **When:** only between the seller's tap on the mic and the end of what they say (or Stop/Cancel).
   Never in the background, never during a call, no foreground service, no notification.
-- **Audio:** Sales X-Ray does not record, save or upload audio. The app receives text only.
-- **Before Android's question,** the app shows once: *"Speak your question to Dipak. Sales X-Ray uses
+- **Audio:** Sales XRay does not record, save or upload audio. The app receives text only.
+- **Before Android's question,** the app shows once: *"Speak your question to Dipak. Sales XRay uses
   the microphone only while the mic in Ask Dipak is on, to turn what you say into text in the
-  question box. Android's speech service writes the words; Sales X-Ray does not record or keep the
+  question box. Android's speech service writes the words; Sales XRay does not record or keep the
   audio. You read the words, change them if you like, and nothing is sent until you tap Send."*
   Buttons: Not now / Continue.
 - **Still not in the Play build:** the in-app conversation recorder, any microphone foreground
@@ -41,7 +41,7 @@ files access, background location and similar). What changes in Play Console:
 
 ### Why the app needs the microphone (paste where Play asks)
 
-> Sales X-Ray is a sales CRM with a built-in sales coach, Ask Dipak. Sellers are often on the move
+> Sales XRay is a sales CRM with a built-in sales coach, Ask Dipak. Sellers are often on the move
 > between calls, and many ask their questions more easily by voice, in Hindi or English. When the
 > seller taps the microphone in Ask Dipak, the app uses Android's speech recogniser to turn the spoken
 > question into text in the question box. The seller reviews and edits the text and sends it with
@@ -70,16 +70,16 @@ the question out loud if the screen recorder mutes the mic.
 
 | Time | Screen | What happens | On-screen caption (add in the edit) |
 | --- | --- | --- | --- |
-| 0–3 s | Sales X-Ray home | Open Sales X-Ray, tap **Ask Dipak** in the bottom bar | "Ask Dipak: Sales X-Ray's sales coach" |
+| 0–3 s | Sales XRay home | Open Sales XRay, tap **Ask Dipak** in the bottom bar | "Ask Dipak: Sales XRay's sales coach" |
 | 3–6 s | Ask Dipak, empty question box | Tap the **mic** button in the box | "Seller taps the mic to ask by voice" |
 | 6–11 s | App's explanation dialog | Hold on the text 3 s, tap **Continue** | "The app explains the microphone first" |
-| 11–14 s | Android's "Allow Sales X-Ray to record audio?" | Tap **While using the app** | "Android asks once" |
+| 11–14 s | Android's "Allow Sales XRay to record audio?" | Tap **While using the app** | "Android asks once" |
 | 14–20 s | Box shows "Listening… tap Stop when finished." | Speak: "Price objection ko kaise handle karun?" | "Mic is on only while listening" |
 | 20–24 s | The words appear in the box; the mic turns off | Pause 2 s: nothing is sent | "Words appear. Nothing is sent by itself." |
 | 24–27 s | Same | Edit one word, then tap **Send** | "Seller reviews, then taps Send" |
 | 27–30 s | Dipak's answer starts | Hold | "Audio is not recorded or stored. Text only." |
 
-Optional last 3 s: Android Settings → Apps → Sales X-Ray → Permissions → Microphone → "Allowed only
+Optional last 3 s: Android Settings → Apps → Sales XRay → Permissions → Microphone → "Allowed only
 while in use", to show it can be turned off.
 
 Upload it unlisted on YouTube (Play wants a link) and paste the link where Play asks.

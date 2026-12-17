@@ -1,6 +1,6 @@
 # Call log declaration — Play Console answers, ready to paste
 
-Where: Play Console → Sales X-Ray → **App content** → **Permissions declaration form** (Call log). Play shows it
+Where: Play Console → Sales XRay → **App content** → **Permissions declaration form** (Call log). Play shows it
 (and an App content alert) once a release contains the bundle with READ_CALL_LOG. Until it is filled, Play publishes
 no change at all, store listing included. Steps follow Google's form (Play Console Help 9214102, checked 2 Nov 2026).
 
@@ -9,14 +9,14 @@ READ_CALL_LOG only. Declare it. If any other SMS or call-log permission is liste
 
 ## Step 2 — Core functionality
 Tick only: **Enterprise archive, business & enterprise customer relationship management (CRM), and/or enterprise
-device management.** Sales X-Ray is not a default phone, SMS or assistant handler.
+device management.** Sales XRay is not a default phone, SMS or assistant handler.
 
 ## Step 3 — Instructions for review (paste)
-> Sales X-Ray is a sales CRM for companies. Call-log access is offered only inside a company's organisation
+> Sales XRay is a sales CRM for companies. Call-log access is offered only inside a company's organisation
 > workspace, after a prominent disclosure. Sign in with the account given below; it opens the organisation
 > workspace "Example Sales". Open Leads > Now > "Log work calls by themselves" > Turn on. Read the disclosure
 > "Log your company's lead calls", tap Enable call logging, then Allow. Call a lead's number from the phone's own
-> dialer (or add a lead with a number you can call), then reopen Sales X-Ray: the call appears on that lead with
+> dialer (or add a lead with a number you can call), then reopen Sales XRay: the call appears on that lead with
 > its time, duration and direction. Calls with numbers that are not the workspace's leads are not uploaded.
 > The app checks the organisation login before every sync; in a Personal workspace the feature is not offered and
 > Android never asks. Logging can be turned off at any time (Leads or Settings > Selling).

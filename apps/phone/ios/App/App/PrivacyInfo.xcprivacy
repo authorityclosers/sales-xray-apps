@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Sales X-Ray's privacy manifest. No tracking and no tracking domains. The data types are what the
-  Sales X-Ray web app collects through this app, all linked to the seller's account and none used to
+  Sales XRay's privacy manifest. No tracking and no tracking domains. The data types are what the
+  Sales XRay web app collects through this app, all linked to the seller's account and none used to
   track. Keep it in step with App Store Connect > App Privacy and the privacy policy (apps/phone/APP-STORE.md).
   Capacitor's own framework carries its own manifest; the app itself reads only its own UserDefaults.
 -->
