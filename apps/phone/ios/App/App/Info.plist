@@ -24,6 +24,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Sales XRay uses the camera when you choose to take a photo, for your profile, your company or a problem report.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Sales XRay uses the microphone when you tap the mic to speak a question to Ask Dipak, record a voice note, or record a sales conversation you choose to analyse.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
