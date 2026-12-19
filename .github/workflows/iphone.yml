@@ -63,58 +63,21 @@ jobs:
           mkdir -p dist
           ditto -c -k --keepParent "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/App.app" "dist/sales-xray-iphone-simulator-$VERSION.zip"
       - name: Open it in a simulator (smoke check)
-        timeout-minutes: 20
         run: |
-          limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }  # seconds, command: a stuck simulator call fails
           device=$(xcrun simctl list devices available -j | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")).devices; const phone = Object.entries(d).filter(([runtime]) => runtime.includes("iOS")).flatMap(([, list]) => list).find((x) => x.name.startsWith("iPhone")); if (!phone) process.exit(1); console.log(phone.udid);')
-          echo "DEVICE=$device" >> "$GITHUB_ENV"
-          limit 300 xcrun simctl boot "$device"
-          limit 420 xcrun simctl bootstatus "$device" -b
-          limit 180 xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/App.app"
-          limit 180 xcrun simctl launch "$device" com.authorityclosers.salesxray
-          # A fresh simulator's first web page can take a while.
-          sleep 60
-          limit 300 xcrun simctl io "$device" screenshot dist/iphone-simulator.png
-          limit 60 xcrun simctl spawn "$device" launchctl list | grep -q com.authorityclosers.salesxray
-      - name: Home screen and opening screen, light and dark (pictures only)
-        continue-on-error: true
-        timeout-minutes: 18
-        run: |
-          limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
-          app=com.authorityclosers.salesxray
-          limit 60 xcrun simctl terminate "$DEVICE" "$app" || true
-          # A new app lands on the second page, which simctl can't swipe to: put it first on page one.
-          python3 - "$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Library/SpringBoard/IconState.plist" "$app" <<'PY' || true
-          import plistlib, sys
-          file, app = sys.argv[1:]
-          state = plistlib.load(open(file, "rb"))
-          pages = [[i for i in page if i != app] for page in state["iconLists"]]
-          print("pages before:", [len(p) for p in state["iconLists"]])
-          pages[0].insert(0, app)
-          if len(pages) > 1 and len(pages[0]) > 8:
-              pages[1].insert(0, pages[0].pop())
-          state["iconLists"] = [p for p in pages if p]
-          plistlib.dump(state, open(file, "wb"), fmt=plistlib.FMT_BINARY)
-          PY
-          limit 60 xcrun simctl spawn "$DEVICE" launchctl kill SIGKILL system/com.apple.SpringBoard ||
-            limit 60 xcrun simctl spawn "$DEVICE" launchctl stop com.apple.SpringBoard || true
-          sleep 40
-          for look in light dark; do
-            limit 60 xcrun simctl ui "$DEVICE" appearance "$look"
-            sleep 10
-            limit 240 xcrun simctl io "$DEVICE" screenshot "dist/home-screen-$look.png"
-          done
-          for look in dark light; do
-            limit 60 xcrun simctl ui "$DEVICE" appearance "$look"
-            limit 90 xcrun simctl io "$DEVICE" recordVideo --codec h264 --force "dist/opening-$look.mp4" &
-            video=$!
-            sleep 8
-            limit 60 xcrun simctl launch "$DEVICE" "$app" || true
-            sleep 20
-            kill -INT "$video" || true
-            wait "$video" || true
-            limit 60 xcrun simctl terminate "$DEVICE" "$app" || true
-          done
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/App.app"
+          xcrun simctl launch "$device" com.authorityclosers.salesxray
+          # A fresh simulator's first web page can take a while; look twice and keep the app's log.
+          sleep 25
+          xcrun simctl io "$device" screenshot dist/iphone-simulator-25s.png
+          sleep 50
+          xcrun simctl io "$device" screenshot dist/iphone-simulator-75s.png
+          xcrun simctl spawn "$device" log show --last 3m --style compact \
+            --predicate 'process == "App" OR subsystem CONTAINS "WebKit" OR subsystem CONTAINS "capacitor"' > dist/iphone-simulator.log 2>&1 || true
+          tail -40 dist/iphone-simulator.log
+          xcrun simctl spawn "$device" launchctl list | grep -q com.authorityclosers.salesxray
       - name: Keep the simulator app
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
