@@ -64,7 +64,7 @@ The Sales XRay web app (https://app.salesxray.in) in a Capacitor 8 shell. On And
 - **CI build:** `.github/workflows/android.yml` builds two APKs on GitHub-hosted runners for pushes to `main`: "Sales XRay" (live site) and "Sales XRay Dev" (dev site, package `com.authorityclosers.salesxray.dev`, installs beside it). Download them from the run's artifacts. Build the dev one locally with `./gradlew assembleDebug -PsxDev` after pointing `capacitor.config.json` at dev.
 - **Signing:** no key lives here. CI signs with the durable key from this repo's GitHub secrets when the owner has set them; otherwise with the runner's throwaway debug key, and such builds are never published. Versions are 0.3.x with codes from 1001, above the 0.2.x builds the main repo made.
 - **iPhone:** `.github/workflows/iphone.yml` builds a simulator app by hand. No Apple account or signing yet.
-- **Icons:** `scripts/make-icons.mjs` draws the Android and iPhone icons and splash screens, and the desktop app's source icon.
+- **Icons:** `scripts/make-icons.mjs` draws the Android and iPhone icons and splash screens, and the desktop app's source icon. Add `ios` after the sharp path for the iPhone's images alone. Commit everything it writes: `scripts/ios-icons.test.mjs` (in `checks.yml`) fails when the iPhone's images are not the drawn ones.
 
 ## Local build
 

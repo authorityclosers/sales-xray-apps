@@ -78,6 +78,44 @@ jobs:
             --predicate 'process == "App" OR subsystem CONTAINS "WebKit" OR subsystem CONTAINS "capacitor"' > dist/iphone-simulator.log 2>&1 || true
           tail -40 dist/iphone-simulator.log
           xcrun simctl spawn "$device" launchctl list | grep -q com.authorityclosers.salesxray
+      - name: Home screen and opening screen, light and dark (pictures only)
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          app=com.authorityclosers.salesxray
+          device=$(xcrun simctl list devices booted -j | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")).devices; console.log(Object.values(d).flat()[0].udid);')
+          # New apps land on the second page, which simctl can't swipe to: put this one first on page one.
+          xcrun simctl terminate "$device" "$app" || true
+          sleep 5
+          xcrun simctl shutdown "$device"
+          python3 - "$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Library/SpringBoard/IconState.plist" "$app" <<'PY' || true
+          import plistlib, sys
+          file, app = sys.argv[1:]
+          state = plistlib.load(open(file, "rb"))
+          pages = [[i for i in page if i != app] for page in state["iconLists"]]
+          pages[0].insert(0, app)
+          while len(pages[0]) > 12:
+              pages[1].insert(0, pages[0].pop())
+          state["iconLists"] = pages
+          plistlib.dump(state, open(file, "wb"), fmt=plistlib.FMT_BINARY)
+          PY
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          sleep 15
+          for look in light dark; do
+            xcrun simctl ui "$device" appearance "$look"
+            sleep 6
+            xcrun simctl io "$device" screenshot "dist/home-screen-$look.png"
+            xcrun simctl io "$device" recordVideo --codec h264 --force "dist/opening-$look.mp4" &
+            video=$!
+            sleep 3
+            xcrun simctl launch "$device" "$app"
+            sleep 8
+            kill -INT "$video"
+            wait "$video" || true
+            xcrun simctl terminate "$device" "$app" || true
+            sleep 3
+          done
       - name: Keep the simulator app
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

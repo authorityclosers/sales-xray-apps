@@ -29,3 +29,5 @@ jobs:
         run: |
           python3 -m unittest discover -s tests/play -v
           python3 -m unittest discover -s tests/testlab -v
+      - name: iPhone icon and opening screen are the current ones
+        run: node --test scripts/ios-icons.test.mjs
