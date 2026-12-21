@@ -28,8 +28,14 @@ java -jar "$BUNDLETOOL" dump manifest --bundle="$aab" > "$out/bundle-manifest.xm
 # secret), so the APK installs for a test and updates the debug builds made with the same key. Without one the
 # APK is unsigned and serves only for reading its permissions.
 sign=()
-if [ -f "$HOME/.android/debug.keystore" ]; then
-  sign=(--ks="$HOME/.android/debug.keystore" --ks-pass=pass:android --ks-key-alias=androiddebugkey --key-pass=pass:android)
+debug_ks=""
+for candidate in "${ANDROID_USER_HOME:-}/debug.keystore" "${ANDROID_SDK_HOME:-}/.android/debug.keystore" "$HOME/.android/debug.keystore" "$HOME/.config/.android/debug.keystore"; do
+  if [ -f "$candidate" ]; then debug_ks=$candidate; break; fi
+done
+[ -n "$debug_ks" ] || debug_ks=$(find "$HOME" -maxdepth 4 -name debug.keystore -type f 2>/dev/null | head -1)
+if [ -n "$debug_ks" ]; then
+  echo "Universal APK signed with the debug key at $debug_ks"
+  sign=(--ks="$debug_ks" --ks-pass=pass:android --ks-key-alias=androiddebugkey --key-pass=pass:android)
 fi
 java -jar "$BUNDLETOOL" build-apks --bundle="$aab" --output="$out/universal.apks" --mode=universal --overwrite ${sign[@]+"${sign[@]}"}
 unzip -o -q "$out/universal.apks" universal.apk -d "$out"

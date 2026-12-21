@@ -220,6 +220,8 @@ jobs:
           cp app/build/outputs/apk/play/debug/app-play-debug.apk "$out/sales-xray-play-no-call-log-0.3.${{ github.run_number }}-debug.apk"
           BUNDLETOOL="$RUNNER_TEMP/bundletool.jar" bash ../../../scripts/check-play-bundle.sh "$out/sales-xray-play-no-call-log-0.3.${{ github.run_number }}-test.aab" "$out" --no-call-log
           mv "$out/universal.apk" "$out/sales-xray-play-no-call-log-0.3.${{ github.run_number }}-universal.apk"
+          # It must install (the emulator job, the PC, Test Lab): signed with this runner's debug key.
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify --print-certs "$out/sales-xray-play-no-call-log-0.3.${{ github.run_number }}-universal.apk" | head -3
           # The Play build with call history as it was, for an emulator upgrade test (same throwaway key).
           ./gradlew --no-daemon --stacktrace assemblePlayDebug
           cp app/build/outputs/apk/play/debug/app-play-debug.apk "$out/sales-xray-play-with-call-log-0.3.${{ github.run_number }}-debug.apk"
