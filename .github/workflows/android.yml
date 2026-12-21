@@ -111,6 +111,39 @@ jobs:
           path: auto-capture-*.txt
           retention-days: 14
 
+  # The Play build without call history (Plan B, 21 Dec 2026) on an emulator: updated over the build with call
+  # history (logging and uploads switch off), then the final bundle's universal APK (no call log or SMS
+  # permission, no permission dialog, no crash).
+  emulator-play-no-call-log:
+    if: ${{ !inputs.publish && !inputs.signed_only }}
+    needs: test-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Get the Play build without call history
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sales-xray-play-no-call-log-${{ github.run_number }}-test
+          path: dist/play-no-call-log
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Update over the call-history build, then the final bundle's APK
+        run: bash scripts/emulator-play-no-call-log.sh ${{ github.run_number }} dist/play-no-call-log no-call-log-proof
+      - name: Keep the emulator proof
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: play-no-call-log-emulator-proof
+          path: no-call-log-proof/
+          retention-days: 14
+
   test-build:
     if: ${{ !inputs.publish }}
     runs-on: ubuntu-24.04
@@ -167,6 +200,37 @@ jobs:
           cp android/app/build/outputs/apk/direct/debug/app-direct-debug.apk "dist/sales-xray-android-0.3.${{ github.run_number }}-test.apk"
           # The Play flavour as an installable test APK (same app id; the Play Store gets the bundle).
           cp android/app/build/outputs/apk/play/debug/app-play-debug.apk "dist/sales-xray-android-play-0.3.${{ github.run_number }}-test.apk"
+      # Plan B (21 Dec 2026): Google refused the READ_CALL_LOG declaration, so the Play build goes out without
+      # call history on every track. Built here (live site, this runner's throwaway key) and read from the final
+      # bundle: no call log or SMS permission, nothing that leads to the direct-install capture app.
+      - name: The Play build without call history (-PsxNoCallLog), checked in the final bundle
+        working-directory: apps/phone/android
+        env:
+          SX_BUILD_NUMBER: ${{ github.run_number }}
+          BUNDLETOOL_SHA256: 2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo "$BUNDLETOOL_SHA256  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          ./gradlew --no-daemon --stacktrace bundlePlayRelease assemblePlayDebug -PsxNoCallLog
+          manifest=$(find app/build/intermediates -path '*merged_manifest*playRelease*' -name AndroidManifest.xml | head -1)
+          if grep -E 'android:name="android\.permission\.(READ_CALL_LOG|WRITE_CALL_LOG|PROCESS_OUTGOING_CALLS|READ_SMS|SEND_SMS|WRITE_SMS|RECEIVE_SMS|RECEIVE_MMS|RECEIVE_WAP_PUSH|READ_CELL_BROADCASTS)"' "$manifest"; then echo "::error::Call log or SMS permission in the no-call-log merged manifest ($manifest)"; exit 1; fi
+          out=../dist/play-no-call-log
+          mkdir -p "$out"
+          cp app/build/outputs/bundle/playRelease/app-play-release.aab "$out/sales-xray-play-no-call-log-0.3.${{ github.run_number }}-test.aab"
+          cp app/build/outputs/apk/play/debug/app-play-debug.apk "$out/sales-xray-play-no-call-log-0.3.${{ github.run_number }}-debug.apk"
+          BUNDLETOOL="$RUNNER_TEMP/bundletool.jar" bash ../../../scripts/check-play-bundle.sh "$out/sales-xray-play-no-call-log-0.3.${{ github.run_number }}-test.aab" "$out" --no-call-log
+          mv "$out/universal.apk" "$out/sales-xray-play-no-call-log-0.3.${{ github.run_number }}-universal.apk"
+          # The Play build with call history as it was, for an emulator upgrade test (same throwaway key).
+          ./gradlew --no-daemon --stacktrace assemblePlayDebug
+          cp app/build/outputs/apk/play/debug/app-play-debug.apk "$out/sales-xray-play-with-call-log-0.3.${{ github.run_number }}-debug.apk"
+          sha256sum "$out"/*.aab "$out"/*.apk
+      - name: Keep the Play build without call history (test key) and its permission proof
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sales-xray-play-no-call-log-${{ github.run_number }}-test
+          path: apps/phone/dist/play-no-call-log/
+          retention-days: 14
+          if-no-files-found: error
       - name: Point the shell at dev
         run: |
           node -e 'const fs = require("fs"); const file = "capacitor.config.json"; const config = JSON.parse(fs.readFileSync(file, "utf8")); config.server.url = "https://salesxray-dev.authorityclosers.com"; fs.writeFileSync(file, JSON.stringify(config, null, 2));'
@@ -245,6 +309,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sales-xray-android-${{ github.run_number }}-test
+          # Top level only: the no-call-log build has its own artifact above.
           path: apps/phone/dist/*.apk
           retention-days: 14
           if-no-files-found: error

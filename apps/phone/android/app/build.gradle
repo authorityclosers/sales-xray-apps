@@ -63,6 +63,14 @@ android {
             manifest.srcFile 'src/play/AndroidManifest.xml'
             java.srcDir 'src/play/java'
         }
+        // -PsxNoCallLog: the Play build without call history (Plan B, 21 Dec 2026: Google refused the
+        // READ_CALL_LOG declaration). One more manifest on top of src/play that removes Play's whole call log
+        // and SMS groups, whatever a library adds; the code offers only what the build declares, so call
+        // logging and automatic uploads are simply not there. Without the flag every build is as before.
+        if (project.hasProperty("sxNoCallLog")) {
+            playDebug { manifest.srcFile 'src/playNoCallLog/AndroidManifest.xml' }
+            playRelease { manifest.srcFile 'src/playNoCallLog/AndroidManifest.xml' }
+        }
     }
     signingConfigs {
         // No key lives in this public repo. Debug builds are signed with the

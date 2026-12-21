@@ -134,6 +134,16 @@ final class CallLogSync {
         return supported(context) && prefs(context).getBoolean(ON, false);
     }
 
+    /**
+     * A phone updated from a build with call history to one without (-PsxNoCallLog): logging it had on goes off
+     * and its 15-minute look is cancelled, so nothing reads or waits on call history again.
+     */
+    static void retireUnsupported(Context context) {
+        if (supported(context) || !prefs(context).getBoolean(ON, false)) return;
+        prefs(context).edit().putBoolean(ON, false).commit();
+        WorkManager.getInstance(context).cancelUniqueWork(WORK);
+    }
+
     /** This build declares corporate CRM call-history access. */
     static boolean supported(Context context) {
         return Permissions.declared(context, Manifest.permission.READ_CALL_LOG);

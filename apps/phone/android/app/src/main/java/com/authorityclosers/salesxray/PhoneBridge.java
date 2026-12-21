@@ -497,7 +497,8 @@ final class PhoneBridge {
                     final boolean wifi = args.optBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT);
                     io.execute(() -> {
                         try {
-                            if (!on) {
+                            // A build without call history has no automatic uploads: the page gets "not here", no dialog.
+                            if (!on || !AutoCapture.supported(activity)) {
                                 AutoCapture.configure(activity, new JSONObject(), false, wifi);
                                 reply(reply, asked, AutoCapture.status(activity));
                                 return;

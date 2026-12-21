@@ -30,6 +30,25 @@ final class AutoCapture {
         return true;
     }
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
+    /**
+     * Automatic uploads match each recording to a lead call through the call history (byCallLog), so a build
+     * without it (the Play build without call history, -PsxNoCallLog) doesn't offer them: recordings are added by
+     * hand there. Every other build declares READ_CALL_LOG, so nothing changes for them.
+     */
+    static boolean supported(Context c) { return CallLogSync.supported(c); }
+    /**
+     * A phone updated from a build with call history to one without: uploads it had on go off quietly, with
+     * their watch and after-call trigger, so nothing of them runs again. Nothing is uploaded, nothing asked.
+     */
+    static void retireUnsupported(Context c) {
+        if (supported(c)) return;
+        SharedPreferences p = prefs(c);
+        if (!p.getBoolean("on", false)) return;
+        p.edit().putBoolean("on", false).putLong("offAt", System.currentTimeMillis()).commit();
+        WorkManager.getInstance(c).cancelAllWorkByTag("sx-auto-capture");
+        CaptureTriggerJob.disarm(c);
+        log("off", "this build has no call history");
+    }
     /** Uploads on or off, and what the capture-health card says (newer web reads health, pending, held). */
     static JSONObject status(Context c) throws JSONException {
         SharedPreferences p = prefs(c);
@@ -48,7 +67,7 @@ final class AutoCapture {
             if (!CaptureRules.recoverable(entry.getKey())) failed += entry.getValue();
         JSONArray folders = new JSONArray();
         for (String path : RecordingFolder.paths(c)) folders.put(path);
-        return new JSONObject().put("supported", true).put("on", on)
+        return new JSONObject().put("supported", supported(c)).put("on", on && supported(c))
             // The upload-status screen (SX-AUTOUPLOAD, 25 Nov 2026): last upload, waiting, failed, the folder.
             .put("lastUploadAt", p.getLong("lastUploadAt", 0) > 0 ? p.getLong("lastUploadAt", 0) : JSONObject.NULL)
             .put("lastUploadLead", p.getString("lastUploadLead", null) == null ? JSONObject.NULL : p.getString("lastUploadLead", null))
@@ -64,6 +83,7 @@ final class AutoCapture {
     static void configure(Context c, JSONObject book, boolean on, boolean wifi, boolean includeOffPeriod) throws Exception {
         SharedPreferences p = prefs(c);
         // Turning off keeps whose uploads these were, so turning on again resumes the same seller's calls.
+        if (on && !supported(c)) throw new Exception("This version of Sales XRay doesn't upload calls by itself.");
         String identity = on ? CaptureRules.identity(book) : p.getString("identity", "");
         if (on && !noticesAllowed(c)) throw new Exception("Allow upload notifications first, so Undo is available.");
         if (on && (identity.isEmpty() || (RecordingFolder.trees(c).isEmpty() && !RecordingScanner.hasAudioAccess(c)))) throw new Exception("Pick your recordings folder inside an organisation workspace first.");
@@ -113,6 +133,7 @@ final class AutoCapture {
             CaptureRules.identity(book).equals(prefs(c).getString("identity", ""));
     }
     static void soon(Context c) {
+        retireUnsupported(c);
         if (!CaptureHealth.identity(c).isEmpty()) CaptureHealth.arm(c);
         if (!prefs(c).getBoolean("on", false)) return;
         // Opening the app sends what is already waiting at once (Mac, 25 Nov 2026: "opening the app must flush the queue").
@@ -173,6 +194,8 @@ final class AutoCapture {
         return doc.size > 0 && doc.size <= CaptureRules.MAX_BYTES && Arrays.asList("m4a", "mp3", "mpeg", "wav", "ogg", "flac", "aac", "amr", "awb", "3gp", "opus").contains(RecordingScanner.extension(doc.name));
     }
     static void scan(Context c) throws Exception {
+        // A watch left from a build with call history ends here, uploading nothing.
+        if (!supported(c)) { retireUnsupported(c); return; }
         // Before anything that can end this look early: a call already on its way always has its upload job.
         flush(c);
         CaptureApi api = new CaptureApi(c);

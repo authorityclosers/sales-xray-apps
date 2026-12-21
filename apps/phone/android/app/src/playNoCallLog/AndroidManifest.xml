@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Google Play build without call history (-PsxNoCallLog, Plan B, 21 Dec 2026). Google refused the
+  READ_CALL_LOG declaration ("Enterprise archive, enterprise CRM"), and any active bundle that declares it
+  blocks publishing on every track (Play Console help 9214102), so this build goes to all of them.
+  It merges on top of src/play/AndroidManifest.xml (playDebug/playRelease source sets) and removes Play's
+  whole call log and SMS permission groups, from the app and from any library:
+  - no call history: work calls are not logged by themselves and recordings are not matched to calls
+    automatically. Calls placed with the app's Call button are still timed from the phone's call state
+    (READ_PHONE_STATE) and logged with "How did it go?"; recordings are still added by hand;
+  - no SMS of any kind (the app never used it; this keeps a library from adding it).
+  CI checks the merged manifest and the final bundle (android.yml, play.yml).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.READ_CALL_LOG" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_CALL_LOG" tools:node="remove" />
+    <uses-permission android:name="android.permission.PROCESS_OUTGOING_CALLS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.SEND_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_MMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_CELL_BROADCASTS" tools:node="remove" />
+</manifest>

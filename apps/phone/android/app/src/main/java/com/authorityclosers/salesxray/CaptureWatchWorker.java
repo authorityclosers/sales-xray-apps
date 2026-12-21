@@ -7,6 +7,8 @@ public class CaptureWatchWorker extends Worker {
     @NonNull public Result doWork() {
         Context c = getApplicationContext();
         if (!AutoCapture.prefs(c).getBoolean("on", false)) return Result.success();
+        // Left from a build with call history: no trigger again, no scan (the Play build without it, -PsxNoCallLog).
+        if (!AutoCapture.supported(c)) { AutoCapture.retireUnsupported(c); return Result.success(); }
         CaptureNet.begin();
         try {
             // The call-end trigger again on every look: it does not survive a reboot or an update (CaptureTriggerJob).

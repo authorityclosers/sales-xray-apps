@@ -16,6 +16,11 @@ name: Google Play
 # Workload Identity Federation (pool "github", provider "sales-xray-apps", this repository only), for
 # play-publisher@ac-sales-xray-ads.iam.gserviceaccount.com, which Play Console lets release to testing tracks
 # only; no key exists anywhere, and no third-party action (this repository allows GitHub's own actions only).
+# Plan B (21 Dec 2026): Google refused the READ_CALL_LOG declaration, and any active bundle that declares it blocks
+# publishing on every track (Play Console help 9214102). call_history "without" (the default, so ac's automatic
+# release run builds it too) builds -PsxNoCallLog: no call log or SMS permission, checked in the final bundle by
+# scripts/check-play-bundle.sh, which keeps its proof (permissions.txt). "with" builds as before, behind the
+# declaration. Track "none" builds and keeps the signed bundle and its proof, and uploads nothing.
 # Internal testing and closed testing (alpha) go out to testers at once: each alpha upload is a fresh closed-track
 # release, so Play makes its pre-launch report and sends it to review (orchestrator, 27 Oct 2026). The draft input
 # keeps an alpha release a draft for Play Console instead; open testing (beta) and production always stay drafts.
@@ -27,10 +32,15 @@ on:
         type: string
         default: main
       track:
-        description: Play track
+        description: Play track ("none" builds and keeps the signed bundle, uploads nothing)
         type: choice
-        options: [internal, alpha, beta, production]
+        options: [internal, alpha, beta, production, none]
         default: internal
+      call_history:
+        description: '"without": the Play build with no call history (Plan B, 21 Dec 2026); "with": READ_CALL_LOG, only with its declaration'
+        type: choice
+        options: [without, with]
+        default: without
       notes:
         description: What's new (testers see it)
         type: string
@@ -107,11 +117,16 @@ jobs:
           SX_SIGNING_STORE: ${{ runner.temp }}/upload.jks
           SX_SIGNING_PASSWORD: ${{ secrets.SX_PLAY_UPLOAD_PASSWORD || secrets.SX_ANDROID_SIGNING_PASSWORD }}
           SX_SIGNING_ALIAS: ${{ secrets.SX_PLAY_UPLOAD_ALIAS || 'sales-xray' }}
+          CALL_HISTORY: ${{ inputs.call_history || 'without' }}
         run: |
           # Above every sideload build (1000 + Android run number). Expressions can't add, so the shell does.
           export SX_VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))
           export SX_VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
-          ./gradlew --no-daemon --stacktrace bundlePlayRelease
+          # Plan B: without call history unless the run asks for it (the declaration was refused, 21 Dec 2026).
+          flag=-PsxNoCallLog
+          if [ "$CALL_HISTORY" = with ]; then flag=""; fi
+          echo "Call history: $CALL_HISTORY (versionCode $SX_VERSION_CODE, versionName $SX_VERSION_NAME)" | tee -a "$GITHUB_STEP_SUMMARY"
+          ./gradlew --no-daemon --stacktrace bundlePlayRelease $flag
           # The bundle's merged manifest has no advertising ID (Play Console: "No advertising ID").
           manifest=$(find app/build/intermediates -path '*merged_manifest*playRelease*' -name AndroidManifest.xml | head -1)
           if grep -q 'android:name="com.google.android.gms.permission.AD_ID"' "$manifest"; then echo "::error::AD_ID declared ($manifest)"; exit 1; fi
@@ -124,12 +139,42 @@ jobs:
           size=$(stat -c %s app/build/outputs/bundle/playRelease/app-play-release.aab)
           echo "bundle: $size bytes"
       - name: Keep the bundle (14 days, for a rebuild check or a hand upload)
+        if: ${{ inputs.call_history == 'with' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sales-xray-play-${{ github.run_number }}
+          path: apps/phone/android/app/build/outputs/bundle/playRelease/app-play-release.aab
+          retention-days: 14
+      - name: Without call history, the final bundle has no call log or SMS permission and no way to the capture app
+        if: ${{ (inputs.call_history || 'without') == 'without' }}
+        working-directory: apps/phone/android
+        env:
+          BUNDLETOOL_SHA256: 2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo "$BUNDLETOOL_SHA256  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          manifest=$(find app/build/intermediates -path "*merged_manifests*playRelease*" -name AndroidManifest.xml | head -1)
+          ! grep -E 'android:name="(android\.permission\.(CALL_PHONE|MANAGE_EXTERNAL_STORAGE|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)|[a-z.]*CallRecorderService)"' "$manifest"
+          BUNDLETOOL="$RUNNER_TEMP/bundletool.jar" bash ../../../scripts/check-play-bundle.sh app/build/outputs/bundle/playRelease/app-play-release.aab "$RUNNER_TEMP/play-proof" --no-call-log
+          # The universal APK was made only to read its permissions: it is not kept.
+          rm -f "$RUNNER_TEMP/play-proof/universal.apk"
+          sed -n '/## Declared permissions/,/^$/p' "$RUNNER_TEMP/play-proof/permissions.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the bundle's permission proof (permissions.txt)
+        if: ${{ (inputs.call_history || 'without') == 'without' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sales-xray-play-${{ github.run_number }}-permissions
+          path: ${{ runner.temp }}/play-proof/
+          retention-days: 14
+      - name: Keep the checked bundle (14 days, for a hand upload in Play Console)
+        if: ${{ (inputs.call_history || 'without') == 'without' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sales-xray-play-${{ github.run_number }}
           path: apps/phone/android/app/build/outputs/bundle/playRelease/app-play-release.aab
           retention-days: 14
       - name: No direct calling, accessibility recorder, all-files access or battery request in the bundle; call history only with its declaration
+        if: ${{ inputs.call_history == 'with' }}
         working-directory: apps/phone/android
         env:
           # Set by the orchestrator once Play Console has the Permissions Declaration for READ_CALL_LOG
@@ -160,6 +205,7 @@ jobs:
           esac
           echo "Play bundle: call history under the declaration, none of the others ($manifest)"
       - name: Upload to Play (keyless sign-in with the run's GitHub OIDC token)
+        if: ${{ inputs.track != 'none' }}
         env:
           PLAY_WIF_PROVIDER: projects/501399142248/locations/global/workloadIdentityPools/github/providers/sales-xray-apps
           PLAY_SERVICE_ACCOUNT: play-publisher@ac-sales-xray-ads.iam.gserviceaccount.com

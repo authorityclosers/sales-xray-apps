@@ -398,6 +398,9 @@ public class MainActivity extends BridgeActivity {
      * (capture-gaps review of the cold-start change, 30 Oct 2026). Off the main thread: it reads settings files.
      */
     private static void restoreCaptureJobs(Context app) {
+        // A build without call history (-PsxNoCallLog) stops what an earlier build with it had running.
+        CallLogSync.retireUnsupported(app);
+        AutoCapture.retireUnsupported(app);
         // Dials with no outcome get theirs from the recordings folder, uploads on or off (OutcomeBackfill).
         OutcomeBackfill.soon(app);
         // No scan runs with uploads off: the phone still says what it would scan (sx.capture_scan).
