@@ -26,6 +26,11 @@ on:
         description: "The Android run whose test APKs to use; empty for the latest green run on main"
         type: string
         default: ""
+      variant:
+        description: "play: the Play flavour's test APK; play-no-call-log: the Play build without call history (Plan B, 21 Dec 2026), the universal APK made from its final bundle"
+        type: choice
+        options: [play, play-no-call-log]
+        default: play
 
 permissions:
   contents: read
@@ -113,6 +118,7 @@ jobs:
       TESTLAB_SERVICE_ACCOUNT: play-publisher@ac-sales-xray-ads.iam.gserviceaccount.com
       RUN: ${{ needs.plan.outputs.run }}
       NUMBER: ${{ needs.plan.outputs.number }}
+      VARIANT: ${{ inputs.variant || 'play' }}
     steps:
       - name: Check out
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -120,8 +126,13 @@ jobs:
           persist-credentials: false
       - name: Get the Play flavour's test APK
         run: |
-          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n "sales-xray-android-$NUMBER-test" -D apks
-          apk=$(ls apks/sales-xray-android-play-*-test.apk | head -1)
+          if [ "$VARIANT" = play-no-call-log ]; then
+            gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n "sales-xray-play-no-call-log-$NUMBER-test" -D apks
+            apk=$(ls apks/sales-xray-play-no-call-log-*-universal.apk | head -1)
+          else
+            gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n "sales-xray-android-$NUMBER-test" -D apks
+            apk=$(ls apks/sales-xray-android-play-*-test.apk | head -1)
+          fi
           test -n "$apk"
           echo "APK=$apk" >> "$GITHUB_ENV"
           echo "App: $(basename "$apk") (the Play flavour: the live site, signed out)" >> "$GITHUB_STEP_SUMMARY"

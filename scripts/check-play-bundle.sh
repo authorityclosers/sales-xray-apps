@@ -24,7 +24,14 @@ test -f "$aab"
 mkdir -p "$out"
 
 java -jar "$BUNDLETOOL" dump manifest --bundle="$aab" > "$out/bundle-manifest.xml"
-java -jar "$BUNDLETOOL" build-apks --bundle="$aab" --output="$out/universal.apks" --mode=universal --overwrite
+# Signed with this machine's Android debug key when it has one (its password is Android's public default, not a
+# secret), so the APK installs for a test and updates the debug builds made with the same key. Without one the
+# APK is unsigned and serves only for reading its permissions.
+sign=()
+if [ -f "$HOME/.android/debug.keystore" ]; then
+  sign=(--ks="$HOME/.android/debug.keystore" --ks-pass=pass:android --ks-key-alias=androiddebugkey --key-pass=pass:android)
+fi
+java -jar "$BUNDLETOOL" build-apks --bundle="$aab" --output="$out/universal.apks" --mode=universal --overwrite ${sign[@]+"${sign[@]}"}
 unzip -o -q "$out/universal.apks" universal.apk -d "$out"
 "$AAPT2" dump permissions "$out/universal.apk" > "$out/apk-permissions.txt"
 "$AAPT2" dump badging "$out/universal.apk" | head -1 > "$out/apk-badging.txt"
