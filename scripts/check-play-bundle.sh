@@ -44,8 +44,9 @@ banned='^(android\.permission\.(CALL_PHONE|MANAGE_EXTERNAL_STORAGE|REQUEST_IGNOR
 # Play's call log and SMS permission groups (Play Console help 10208820).
 call_log_sms='^android\.permission\.(READ_CALL_LOG|WRITE_CALL_LOG|PROCESS_OUTGOING_CALLS|READ_SMS|SEND_SMS|WRITE_SMS|RECEIVE_SMS|RECEIVE_MMS|RECEIVE_WAP_PUSH|READ_CELL_BROADCASTS)$'
 # The direct-install capture app for Dipak's team (its own package, never on Play): no package name, no
-# download, no intent to it anywhere in a Play build: code, resources or the web copy inside.
-capture_app='in\.salesxray\.capture|com\.authorityclosers\.salesxray\.capture|sales-xray-capture|salesxray-capture|SalesXRayCapture'
+# download (its APK or release name), no intent to it anywhere in a Play build: code, resources or the web copy
+# inside. Not the web app's own "sales-xray-capture-setup/1" schema, which is about call capture settings.
+capture_app='in\.salesxray\.capture|com\.authorityclosers\.salesxray\.capture|sales-?xray-capture(\.apk|-latest|-android|-[0-9])|SalesXRayCapture'
 
 failed=0
 found=$(declared | grep -E "$banned" || true)

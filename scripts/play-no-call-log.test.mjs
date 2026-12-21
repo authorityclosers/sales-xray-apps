@@ -60,7 +60,7 @@ test('play.yml builds without call history by default, checks the final bundle, 
 });
 
 test('no Play source names, links to or offers the direct-install capture app', () => {
-  const capture = /in\.salesxray\.capture|com\.authorityclosers\.salesxray\.capture|sales-xray-capture|salesxray-capture|SalesXRayCapture/;
+  const capture = /in\.salesxray\.capture|com\.authorityclosers\.salesxray\.capture|sales-?xray-capture(\.apk|-latest|-android|-[0-9])|SalesXRayCapture/;
   const walk = dir => readdirSync(join(root, dir)).flatMap(name => {
     const path = join(dir, name);
     if (name === 'web' && dir.endsWith('assets')) return []; // the web copy is built in CI and read in the bundle
@@ -72,4 +72,9 @@ test('no Play source names, links to or offers the direct-install capture app', 
   for (const path of files) assert.doesNotMatch(read(path), capture, path);
   const bundleCheck = read('scripts/check-play-bundle.sh');
   assert.ok(bundleCheck.includes(capture.source), 'the final-bundle check looks for the same names');
+  // The web app's capture-settings schema is not the capture app.
+  assert.doesNotMatch('schema: "sales-xray-capture-setup/1"', capture);
+  for (const hit of ['in.salesxray.capture', 'com.authorityclosers.salesxray.capture', 'sales-xray-capture.apk',
+    'releases/download/sales-xray-capture-latest/x', 'salesxray-capture-1.0.3.apk', 'SalesXRayCapture'])
+    assert.match(hit, capture, hit);
 });
