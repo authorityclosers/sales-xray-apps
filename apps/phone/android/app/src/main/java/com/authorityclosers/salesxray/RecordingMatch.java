@@ -24,6 +24,11 @@ import org.json.JSONObject;
  * - a file with neither matches only when it was saved as the call ended and
  *   no other file fits.
  * A recording already used for another call is never used again.
+ *
+ * Recorders start and stop a few seconds away from the call history's talk time, which is a
+ * large part of a short call. When no file fits exactly, one within {@link #SLACK_MS} is looked
+ * at next (near): a file named after the lead's number here, any other one only where the
+ * phone's own call history shows no other call it could belong to (CaptureCallRules).
  */
 final class RecordingMatch {
 
@@ -36,6 +41,9 @@ final class RecordingMatch {
     /** A file with no number or time in its name: saved right as the call ended. */
     static final long PLAIN_BEFORE_MS = 20_000;
     static final long PLAIN_AFTER_MS = 60_000;
+
+    /** When nothing fits exactly: how far a recording's length, or the minute in its name, may be from the call's. */
+    static final long SLACK_MS = 8_000;
 
     static final int NONE = 0;
     static final int PLAIN = 1;
@@ -72,7 +80,12 @@ final class RecordingMatch {
         }
 
         boolean matchesStartMinute(long startedMs, String number) {
-            return startMinute && number != null && stampMs > 0 && startedMs >= stampMs && startedMs - stampMs < 60_000
+            return matchesStartMinute(startedMs, number, 0);
+        }
+
+        /** The call started in the name's minute, or at most {@code slackMs} outside it. */
+        boolean matchesStartMinute(long startedMs, String number, long slackMs) {
+            return startMinute && number != null && stampMs > 0 && startedMs >= stampMs - slackMs && startedMs - stampMs < 60_000 + slackMs
                 && CaptureRules.samePhone(numbers.get(0), number);
         }
     }
@@ -135,15 +148,34 @@ final class RecordingMatch {
      * {@code key} is the lead's number or a legacy last-ten-digit key; times are in ms.
      */
     static int fit(JSONObject item, String key, long startedMs, long seconds, TimeZone zone) {
+        return fit(item, key, startedMs, seconds, zone, false);
+    }
+
+    /** Whether a file saved then could be this call's recording at all; its name and length still decide. */
+    static boolean savedNear(long savedMs, long startedMs, long seconds) {
+        long endedMs = startedMs + Math.max(0, seconds) * 1000L;
+        return savedMs >= Math.min(startedMs - SAVED_BEFORE_MS, endedMs - PLAIN_BEFORE_MS)
+            && savedMs <= endedMs + Math.max(SAVED_AFTER_MS, PLAIN_AFTER_MS);
+    }
+
+    /** {@link #fit}, with the length and the name's minute up to {@link #SLACK_MS} off: only for a call no file fits exactly. */
+    static int nearFit(JSONObject item, String key, long startedMs, long seconds, TimeZone zone) {
+        return fit(item, key, startedMs, seconds, zone, true);
+    }
+
+    private static int fit(JSONObject item, String key, long startedMs, long seconds, TimeZone zone, boolean near) {
         if (item == null || !item.optBoolean("supported", true)) return NONE;
         long endedMs = startedMs + Math.max(0, seconds) * 1000L;
         long saved = item.optLong("addedMs");
+        // Most files are of other calls: their saving time alone says so, before any name is read.
+        if (!savedNear(saved, startedMs, seconds)) return NONE;
         // Unknown duration cannot prove a match; a short ring-only file must never pass.
-        if (!lengthFits(item.optLong("durationMs"), seconds * 1000L)) return NONE;
+        long audio = item.optLong("durationMs");
+        if (!(near ? lengthNear(audio, seconds * 1000L) : lengthFits(audio, seconds * 1000L))) return NONE;
         Name name = read(item.optString("name"), zone);
         boolean savedFits = saved >= startedMs - SAVED_BEFORE_MS && saved <= endedMs + SAVED_AFTER_MS;
         if (name.startMinute) {
-            return name.matchesStartMinute(startedMs, key) && savedFits ? NUMBER : NONE;
+            return name.matchesStartMinute(startedMs, key, near ? SLACK_MS : 0) && savedFits ? NUMBER : NONE;
         }
         boolean stampFits = name.stampMs > 0 && name.stampMs >= startedMs - STAMP_BEFORE_MS && name.stampMs <= startedMs + STAMP_AFTER_MS;
         boolean ours = false;
@@ -174,13 +206,31 @@ final class RecordingMatch {
         return audioMs > 0 && talkMs > 0 && Math.abs(audioMs - talkMs) <= talkMs * 0.15;
     }
 
-    /** Every plausible file, so callers can say "pick one" instead of guessing by rank or recency. */
+    /** {@link #lengthFits}, or at most {@link #SLACK_MS} off with at least half of the call in the file. */
+    static boolean lengthNear(long audioMs, long talkMs) {
+        if (lengthFits(audioMs, talkMs)) return true;
+        return audioMs > 0 && talkMs > 0 && audioMs * 2 >= talkMs && Math.abs(audioMs - talkMs) <= SLACK_MS;
+    }
+
+    /**
+     * Every plausible file, so callers can say "pick one" instead of guessing by rank or recency: the ones that
+     * fit exactly, else the ones named after the lead's number that are a few seconds off.
+     */
     static List<JSONObject> candidates(List<JSONObject> items, String key, long startedMs, long seconds, Set<String> used, TimeZone zone) {
+        List<JSONObject> exact = fitting(items, key, startedMs, seconds, used, zone, false);
+        if (!exact.isEmpty()) return exact;
+        List<JSONObject> near = fitting(items, key, startedMs, seconds, used, zone, true);
+        near.removeIf(item -> nearFit(item, key, startedMs, seconds, zone) != NUMBER);
+        return near;
+    }
+
+    /** The files not in {@code used} that fit the call, exactly or ({@code near}) a few seconds off, each source once. */
+    static List<JSONObject> fitting(List<JSONObject> items, String key, long startedMs, long seconds, Set<String> used, TimeZone zone, boolean near) {
         List<JSONObject> matches = new ArrayList<>();
         Set<String> sources = new java.util.HashSet<>();
         for (JSONObject item : items) {
             if (item == null || (used != null && used.contains(item.optString("source")))) continue;
-            if (fit(item, key, startedMs, seconds, zone) == NONE) continue;
+            if (fit(item, key, startedMs, seconds, zone, near) == NONE) continue;
             if (sources.add(item.optString("source"))) matches.add(item);
         }
         return matches;

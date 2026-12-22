@@ -325,6 +325,43 @@ public class LiveWebRulesTest {
     }
 
     @Test
+    public void aBundleThatKeepsFailingAfterItStartedGoesBackToTheOneBeforeIt() {
+        LiveWebRules.State state = new LiveWebRules.State();
+        state.active = held(SUM_B, SHA_B, 2, NOW - 9 * DAY);
+        state.pending = held(SUM_A, SHA_A, 3, NOW - 5 * DAY);
+        LiveWebRules.launch(state, builtIn(), present(SUM_A, SUM_B), NOW);
+        LiveWebRules.ready(state, SUM_A);
+        // It said it was up, then its whole page failed: the error screen's Try again is enough once.
+        assertNull(LiveWebRules.broke(state, SUM_A, NOW));
+        assertEquals(SUM_A, state.active.sha256);
+        // Kept over a restart, the second failure within ten minutes sends it back for good.
+        state = LiveWebRules.State.parse(state.serialize());
+        LiveWebRules.Launch back = LiveWebRules.broke(state, SUM_A, NOW + 60_000);
+        assertEquals(SUM_B, back.bundle.sha256);
+        assertFalse(back.trial);
+        assertTrue(state.isBad(SUM_A));
+        assertEquals(SUM_B, state.boot);
+        assertEquals(SUM_B, LiveWebRules.launch(state, builtIn(), present(SUM_A, SUM_B), NOW).bundle.sha256);
+        // With nothing before it: the app's own copy.
+        LiveWebRules.ready(state, SUM_B);
+        assertNull(LiveWebRules.broke(state, SUM_B, NOW));
+        assertTrue(LiveWebRules.broke(state, SUM_B, NOW + 1).builtIn());
+        assertNull(state.active);
+    }
+
+    @Test
+    public void oneFailureNowAndThenKeepsTheBundle() {
+        LiveWebRules.State state = new LiveWebRules.State();
+        state.active = held(SUM_A, SHA_A, 3, NOW - 5 * DAY);
+        for (int day = 0; day < 5; day++) assertNull(LiveWebRules.broke(state, SUM_A, NOW + day * DAY));
+        assertFalse(state.isBad(SUM_A));
+        // Another copy's failure, or the app's own copy: nothing to go back from.
+        assertNull(LiveWebRules.broke(state, SUM_B, NOW));
+        assertNull(LiveWebRules.broke(state, null, NOW));
+        assertNull(LiveWebRules.broke(new LiveWebRules.State(), SUM_A, NOW));
+    }
+
+    @Test
     public void aReadySignalResetsTheFailures() {
         LiveWebRules.State state = new LiveWebRules.State();
         state.active = held(SUM_A, SHA_A, 3, NOW - 5 * DAY);

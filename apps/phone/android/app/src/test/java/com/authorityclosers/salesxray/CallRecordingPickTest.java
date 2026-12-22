@@ -212,4 +212,20 @@ public class CallRecordingPickTest {
         // Remembering the same file for the same call again adds no line.
         assertEquals(used, CallRecordingPick.remember(used, "lead:204", files.get(204), CallRecordingPick.USED_MAX));
     }
+
+    @Test
+    public void aShortCallsFileAFewSecondsOffIsTakenWhenItNamesTheLead() throws Exception {
+        CallRecordingPick.Call shortCall = call(START, START + 20_000, 10);
+        JSONObject named = file("Ravi Sharma_20261120113804.m4a", START + 22_000, 16_000, 5000);
+        assertSame(named, pick(Collections.singletonList(named), shortCall, "").recording);
+        // A file that says nothing about whose call it is stays a manual pick.
+        JSONObject plain = file("Recording_004.m4a", START + 22_000, 16_000, 5000);
+        CallRecordingPick.Result result = pick(Collections.singletonList(plain), shortCall, "");
+        assertNull(result.recording);
+        assertEquals(CallRecordingPick.OTHER, result.reason);
+        // The one that fits exactly is taken first.
+        JSONObject exact = file("Ravi Sharma_20261120113805.m4a", START + 18_000, 10_000, 4000);
+        assertSame(exact, pick(Arrays.asList(named, exact), shortCall, "").recording);
+    }
+
 }

@@ -11,6 +11,8 @@ import org.json.*;
 final class CaptureHealth {
     static final String PREFS = "sx_capture_health";
     static final String WORK = "sx-capture-health";
+    /** Calls kept at hand: two weeks of a busy seller, as one look reads them. Older ones go to the archive. */
+    private static final int MAX_ROWS = 1000;
     private CaptureHealth() {}
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
     static String identity(Context c) {
@@ -43,7 +45,8 @@ final class CaptureHealth {
                     if (identity.equals(job.optString("identity")) && job.optString("source").length() > 0
                         && (id.equals(job.optString("id")) || CaptureCallRules.covered(Collections.singletonList(job), call.number, call.startedMs))) found = true;
                 }
-                recordInto(c, identity, data, id, call.startedMs, call.seconds, found ? "found" : ambiguous.contains(call) ? "ambiguous" : "missing", now);
+                recordInto(c, identity, data, id, call.startedMs, call.seconds, found ? "found" : ambiguous.contains(call) ? "ambiguous" : "missing",
+                    CallLogRules.normalType(call.rawType, call.seconds, false) == CallLogRules.INCOMING, now);
             }
             prune(c, identity, data, now);
             save(c, identity, data);
@@ -55,14 +58,14 @@ final class CaptureHealth {
     static synchronized void record(Context c, String identity, String id, long start, long seconds, String outcome, long now) throws JSONException {
         if (!active(c, identity)) return;
         JSONObject data = load(c, identity);
-        recordInto(c, identity, data, id, start, seconds, outcome, now);
+        recordInto(c, identity, data, id, start, seconds, outcome, false, now);
         prune(c, identity, data, now);
         save(c, identity, data);
     }
     private static boolean active(Context c, String identity) {
         return !identity.isEmpty() && identity.equals(identity(c)) && identity.equals(AutoCapture.prefs(c).getString("identity", "")) && AutoCapture.prefs(c).getBoolean("on", false);
     }
-    private static void recordInto(Context c, String identity, JSONObject data, String id, long start, long seconds, String outcome, long now) throws JSONException {
+    private static void recordInto(Context c, String identity, JSONObject data, String id, long start, long seconds, String outcome, boolean incoming, long now) throws JSONException {
         if (!CaptureHealthRules.eligible(start, seconds, AutoCapture.prefs(c).getLong("since", now), now)) return;
         JSONObject rows = data.optJSONObject("calls");
         if (rows == null) rows = new JSONObject();
@@ -72,7 +75,9 @@ final class CaptureHealth {
             catch (JSONException unreadable) { before = null; }
         }
         if (before != null && "found".equals(before.optString("outcome"))) outcome = "found";
-        rows.put(id, new JSONObject().put("start", start).put("outcome", outcome));
+        JSONObject row = new JSONObject().put("start", start).put("outcome", outcome);
+        if (incoming || (before != null && before.optBoolean("incoming"))) row.put("incoming", true);
+        rows.put(id, row);
         data.put("calls", rows);
     }
     private static void prune(Context c, String identity, JSONObject data, long now) {
@@ -82,7 +87,7 @@ final class CaptureHealth {
         Iterator<String> keys = rows.keys();
         while (keys.hasNext()) ids.add(keys.next());
         ids.sort(Comparator.comparingLong(k -> rows.optJSONObject(k).optLong("start")));
-        int excess = ids.size() - 300;
+        int excess = ids.size() - MAX_ROWS;
         SharedPreferences.Editor archive = prefs(c).edit();
         List<String> archived = new ArrayList<>();
         for (String old : ids) {
@@ -93,6 +98,11 @@ final class CaptureHealth {
         }
         // Persist the archive before retiring active entries: interruption may duplicate, never lose evidence.
         if (!archived.isEmpty() && archive.commit()) for (String old : archived) rows.remove(old);
+    }
+    /** Connected lead calls of the last days this phone found no recording for, made and taken (CaptureHealthRules.unrecorded). */
+    static JSONObject unrecorded(Context c, String identity) throws JSONException {
+        boolean known = !identity.isEmpty() && identity.equals(identity(c));
+        return CaptureHealthRules.unrecorded(known ? load(c, identity).optJSONObject("calls") : null, System.currentTimeMillis());
     }
     static JSONObject snapshot(Context c, String identity) throws JSONException {
         return snapshot(c, identity, RecorderProfile.status(c));

@@ -29,7 +29,19 @@ final class CaptureRules {
      * It was UNDO_MS, which added a minute before every upload's own minute of Undo (fast upload, 18 Nov 2026).
      */
     static final long SETTLE_MS = 15_000L;
-    static final long KEEP_MS = 3L * 24 * 60 * 60 * 1000;
+    /** A lead call's recording is kept in the queue this long: over a long weekend, a sign-out or an outage. */
+    static final int KEEP_DAYS = 14;
+    static final long KEEP_MS = KEEP_DAYS * 24L * 60 * 60 * 1000;
+    /** What versions before 22 Dec 2026 remembered of a call: its upload, or the seller's Undo. */
+    static final long KEPT_BEFORE_MS = 3L * 24 * 60 * 60 * 1000;
+
+    /**
+     * How far back a look goes: {@link #KEEP_MS}, never before uploads were turned on ({@code since}), nor before the
+     * day this phone still knows every call's upload and Undo from ({@code knownFrom}). A call is looked at once.
+     */
+    static long lookFrom(long since, long knownFrom, long now) {
+        return Math.max(Math.max(since, knownFrom), now - KEEP_MS);
+    }
     /** Uploads use any network unless the seller picks Wi-Fi only (owner, bug 120, 3 Nov 2026: "everyone has 5G"). */
     static final boolean WIFI_ONLY_DEFAULT = false;
     /** Clock slack around the Undo minute: an upload job due within UNDO_MS plus this waits in the job itself. */
@@ -82,7 +94,8 @@ final class CaptureRules {
     // this to every phone at once, and each one turned its uploads off). Now calls wait on the phone, uploads stay
     // on, the seller is asked to agree again, and the waiting calls go by themselves once they do.
     static final String TERMS = "terms";
-    static final String NOTICES = "notices";        // upload notices blocked, so Undo can't be offered: uploads turn off
+    static final String NOTICES = "notices";        // upload notices blocked, so Undo can't be offered: calls wait
+    static final String CALLS = "calls";            // no call history access: no recording can be matched to a lead call
     static final String WORKSPACE = "workspace";    // the app is in another workspace than the call's
     static final String FOLDER = "folder";          // the recordings folder grant is gone
     static final String NETWORK = "network";        // the phone blocks the app's background network
@@ -92,8 +105,12 @@ final class CaptureRules {
     static final String EXPIRED = "expired";        // older than KEEP_MS
     // Highest first: what the capture-health card and the attention notice name.
     static final List<String> PRIORITY = Arrays.asList(
-        CONSENT, TERMS, NOTICES, SIGNED_OUT, PROFILE, ALLOWANCE, FOLDER, NETWORK, WORKSPACE, ACCESS, REVIEW, EXPIRED, OFF);
+        CONSENT, TERMS, NOTICES, SIGNED_OUT, CALLS, PROFILE, ALLOWANCE, FOLDER, NETWORK, WORKSPACE, ACCESS, REVIEW, EXPIRED, OFF);
+    /** Read from the phone each time (AutoCapture.missing): a pause stored earlier for one of these says nothing newer. */
+    static final List<String> LIVE = Arrays.asList(NOTICES, CALLS, FOLDER);
     static final long RENOTIFY_MS = 6L * 60 * 60 * 1000;
+    /** A permission the seller has not given is asked for once a day at most. */
+    static final long RENOTIFY_ACCESS_MS = 24L * 60 * 60 * 1000;
     static final long ACCESS_RETRY_MS = 60L * 60 * 1000;
     static final long NETWORK_FRESH_MS = 30L * 60 * 1000;
 
@@ -107,34 +124,80 @@ final class CaptureRules {
         return book.optString("tenant_id") + ":" + book.optString("person_id");
     }
 
-    // Why the server made no call from a recording (POST /recording-call). Remembered: never posted again.
+    // Why the server made no call from a recording (POST /recording-call). The recording is kept with its reason, listed
+    // on the upload-status screen, and asked about again where the answer can change (askAgain).
     static final String REFUSED_HOURS = "hours";
     static final String REFUSED_EARLY = "before_lead";
+    /** No owner yet, a teammate's, or two leads with this number: goes by itself once it is one lead of the seller's. */
+    static final String REFUSED_LEAD = "no_lead";
+    /** The server can't tell which call it is, or has another recording for it: the seller picks. */
+    static final String REFUSED_PICK = "pick";
+    /** The seller marked this call private: nothing is shown, kept or asked again. */
+    static final String REFUSED_PRIVATE = "private";
     static final String REFUSED_OTHER = "refused";
+    static final long ASK_LEAD_MS = 6L * 60 * 60 * 1000;
+    static final long ASK_OTHER_MS = 24L * 60 * 60 * 1000;
 
-    /** A recording the server won't make a call from, by its {"detail"} words; null when a later scan may succeed. */
+    /** A recording the server won't make a call from, by its {"detail"} words; null when any later scan may succeed. */
     static String refused(int code, String detail) {
         if (code != 404 && code != 409 && code != 422) return null;
         String words = detail == null ? "" : detail.toLowerCase(Locale.ROOT);
         if (words.contains("another workspace")) return null;
         if (words.contains("outside work hours")) return REFUSED_HOURS;
         if (words.contains("before this lead was added")) return REFUSED_EARLY;
+        if (words.contains("exactly one of your leads")) return REFUSED_LEAD;
+        if (words.contains("call is private")) return REFUSED_PRIVATE;
+        if (words.contains("belongs to another call") || words.contains("choose which call")) return REFUSED_PICK;
         return REFUSED_OTHER;
     }
 
+    /** The reason in a kept refusal ("reason:time"). */
+    static String refusedReason(String stored) {
+        if (stored == null) return "";
+        int at = stored.lastIndexOf(':');
+        return at < 0 ? stored : stored.substring(0, at);
+    }
+
+    /** When a kept refusal was last answered; 0 when it doesn't say. */
+    static long refusedAt(String stored) {
+        try { return Long.parseLong(stored.substring(stored.lastIndexOf(':') + 1)); }
+        catch (RuntimeException unknown) { return 0; }
+    }
+
+    /** Whether a refused recording is offered to the server again on this scan: the answer changes when a lead gets its owner. */
+    static boolean askAgain(String stored, long now) {
+        String reason = refusedReason(stored);
+        long waited = now - refusedAt(stored);
+        if (REFUSED_LEAD.equals(reason)) return waited >= ASK_LEAD_MS || waited < 0;
+        if (REFUSED_OTHER.equals(reason)) return waited >= ASK_OTHER_MS || waited < 0;
+        return false;
+    }
+
+    /** The seller may put this refused recording on its lead by hand, with one tap. */
+    static boolean byHand(String reason) {
+        return Arrays.asList(REFUSED_HOURS, REFUSED_EARLY, REFUSED_LEAD, REFUSED_PICK, REFUSED_OTHER).contains(reason);
+    }
+
     /**
-     * One quiet notice for a refusal the seller can act on or should know of ({title, text, action, page}); null stays
-     * silent. Outside work hours: "Upload anyway" uploads that recording onto its lead under the same terms (Mac,
+     * One quiet notice for a refusal ({title, text, action, page}); null stays silent (a call the seller marked private).
+     * Outside work hours: "Upload anyway" uploads that recording onto its lead under the same terms (Mac,
      * 25 Nov 2026 19:20; AutoCapture.uploadAnyway). Before the lead: the server keeps refusing, so the notice opens
-     * Calls, where Find my old calls offers it with Analyse (v1.99.1). {@code who} is the lead's name when the server
-     * gave it, else the number (Mac, 26 Nov 2026 01:45: "the notice shows the phone number instead of the lead name").
+     * Calls, where Find my old calls offers it with Analyse (v1.99.1). The others open Call uploads, which lists the
+     * recording with its reason. {@code who} is the lead's name when the server gave it, else the number (Mac,
+     * 26 Nov 2026 01:45: "the notice shows the phone number instead of the lead name").
      */
     static String[] refusedNotice(String reason, String who) {
         String title = "Call with " + (who == null || who.isEmpty() ? "a lead" : who) + " not uploaded";
         if (REFUSED_HOURS.equals(reason)) return new String[] { title, "Recorded outside work hours.", "Upload anyway", "/leads" };
         if (REFUSED_EARLY.equals(reason)) return new String[] { title, "Made before this lead was added.", null, "/analysis/calls" };
+        if (REFUSED_LEAD.equals(reason)) return new String[] { title, "This lead has no owner yet, or two leads share its number. It uploads by itself once that is fixed.", null, UPLOADS_PAGE };
+        if (REFUSED_PICK.equals(reason)) return new String[] { title, "Sales XRay can't tell which call this recording is. Add it to its lead by hand.", null, UPLOADS_PAGE };
+        if (REFUSED_OTHER.equals(reason)) return new String[] { title, "Sales XRay did not take this recording. It stays on this phone; you can add it to its lead by hand.", null, UPLOADS_PAGE };
         return null;
     }
+
+    /** The upload-status screen: what waits, why, and what to do. */
+    static final String UPLOADS_PAGE = "/settings/call-uploads";
 
     /** Where a call's upload notice opens: its lead's sheet, as lead alerts open it (any stage), else Leads. */
     static String leadPath(String leadId) {
@@ -228,6 +291,19 @@ final class CaptureRules {
         return found;
     }
 
+    /**
+     * The phone book by the last ten digits of its numbers: {@link #leadNumber} then compares a call with its own few,
+     * not with every lead. Two numbers that are the same phone always share them.
+     */
+    static Map<String, org.json.JSONArray> byLastDigits(org.json.JSONArray numbers) {
+        Map<String, org.json.JSONArray> book = new java.util.HashMap<>();
+        for (int i = 0; numbers != null && i < numbers.length(); i++) {
+            String lead = numbers.optString(i);
+            book.computeIfAbsent(CallLogRules.key(lead), key -> new org.json.JSONArray()).put(lead);
+        }
+        return book;
+    }
+
     static String id(String scope, String source, long stamp) {
         return UUID.nameUUIDFromBytes(("sx-auto:" + scope + ":" + source + ":" + stamp)
             .getBytes(StandardCharsets.UTF_8)).toString();
@@ -269,9 +345,51 @@ final class CaptureRules {
         return allowance.optLong("available_seconds") > 0;
     }
 
-    /** These turn uploads off (the seller turns them on again); every other hold keeps them on. */
+    /** Only the seller's own "no" to automatic analysis turns uploads off; every other hold keeps them on and waits. */
     static boolean stops(String reason) {
-        return CONSENT.equals(reason) || NOTICES.equals(reason);
+        return CONSENT.equals(reason);
+    }
+
+    /**
+     * Uploads that this phone turned off by itself, as earlier versions did when it was signed out or its upload notices
+     * were blocked: the seller never said no, so they come back on for the same seller (AutoCapture.restore).
+     */
+    static boolean comesBack(String stopped) {
+        return SIGNED_OUT.equals(stopped) || NOTICES.equals(stopped);
+    }
+
+    /**
+     * {@link #comesBack}, and this phone was the one that turned them off at {@code offAt}: it says so
+     * ({@code offByAppAt}), or, for an earlier version, the seller was told at that moment. A seller's own Off is
+     * never told, and stays off through every later sign-out.
+     */
+    static boolean comesBack(String stopped, long offAt, long offByAppAt, long toldSignedOut, long toldNotices) {
+        if (!comesBack(stopped) || offAt <= 0) return false;
+        return offByAppAt == offAt || toldThen(toldSignedOut, offAt) || toldThen(toldNotices, offAt);
+    }
+
+    /** The notice for a switch-off came with it, or was up already (the same one is not repeated within RENOTIFY_MS). */
+    private static boolean toldThen(long toldAt, long offAt) {
+        return toldAt > 0 && toldAt >= offAt - RENOTIFY_MS;
+    }
+
+    /** Uploads came back on by themselves: {title, text, page}. */
+    static final String[] RESTORED = {
+        "Automatic call uploads are on again",
+        "New lead calls upload by themselves. For calls made in between, open Calls and tap Find my old calls. You can turn uploads off in Settings.",
+        "/settings/call-uploads",
+    };
+
+    /** Whether uploads turned off for {@code stopped} are {@code current}'s to have back: the same person, the same workspace. */
+    static boolean restores(String stopped, String saved, String current) {
+        return comesBack(stopped) && saved != null && !saved.isEmpty() && saved.equals(current);
+    }
+
+    /** The phone book is of someone else than the seller whose uploads these are ("workspace:person"). */
+    static boolean anotherPerson(String saved, JSONObject book) {
+        String person = book == null ? "" : book.optString("person_id");
+        if (saved == null || saved.isEmpty() || person.isEmpty()) return false;
+        return !person.equals(saved.substring(saved.lastIndexOf(':') + 1));
     }
 
     /** Held calls the watch tries again by itself. */
@@ -297,14 +415,30 @@ final class CaptureRules {
         return Math.max(offAt, now - KEEP_MS);
     }
 
+    /** What automatic uploads need on the phone and don't have: notices (for Undo), call history, a readable folder. */
+    static List<String> missing(boolean notices, boolean callHistory, boolean recordings) {
+        List<String> missing = new java.util.ArrayList<>();
+        if (!notices) missing.add(NOTICES);
+        if (!callHistory) missing.add(CALLS);
+        if (!recordings) missing.add(FOLDER);
+        return missing;
+    }
+
     /** The one state the capture-health card leads with. */
     static String health(boolean on, String stopped, String paused, Map<String, Integer> held,
+                         long networkBlockedAt, long now) {
+        return health(on, stopped, paused, held, java.util.Collections.emptyList(), networkBlockedAt, now);
+    }
+
+    /** "ok" only when nothing is {@code missing} on the phone now, nothing paused the look and no call is held. */
+    static String health(boolean on, String stopped, String paused, Map<String, Integer> held, List<String> missing,
                          long networkBlockedAt, long now) {
         // Off: why (consent, notices, signed out on this phone, or the seller's own switch).
         if (!on) return stopped == null || stopped.isEmpty() ? OFF : stopped;
         boolean network = networkBlockedAt > 0 && now - networkBlockedAt < NETWORK_FRESH_MS;
         for (String reason : PRIORITY) {
-            if (reason.equals(paused)) return reason;
+            if (missing.contains(reason)) return reason;
+            if (reason.equals(paused) && !LIVE.contains(reason)) return reason;
             Integer count = held.get(reason);
             if (count != null && count > 0 && !OFF.equals(reason)) return reason;
             if (NETWORK.equals(reason) && network) return reason;
@@ -317,9 +451,28 @@ final class CaptureRules {
         return lastAt <= 0 || now - lastAt >= RENOTIFY_MS || count > lastCount;
     }
 
+    /**
+     * {@link #notifyAgain}; a missing permission at most once a day, however many calls wait. Signed out: once, and
+     * again once a day only while calls wait on this phone.
+     */
+    static boolean notifyAgain(String reason, long lastAt, int lastCount, int count, long now) {
+        if (SIGNED_OUT.equals(reason)) return lastAt <= 0 || (count > 0 && now - lastAt >= RENOTIFY_ACCESS_MS);
+        if (LIVE.contains(reason)) return lastAt <= 0 || now - lastAt >= RENOTIFY_ACCESS_MS;
+        return notifyAgain(lastAt, lastCount, count, now);
+    }
+
+    /** A call that still goes by itself once its cause is gone: on its way or held for one, and young enough for a scan. */
+    static boolean stillWaits(JSONObject job, long now) {
+        if (now - job.optLong("stamp") > KEEP_MS) return false;
+        String state = job.optString("state");
+        if ("waiting".equals(state) || "uploading".equals(state)) return true;
+        String hold = job.optString("hold", "");
+        return "held".equals(state) && (hold.isEmpty() || recoverable(hold));
+    }
+
     /** The attention notice: title, text and the page it opens. off: uploads are turned off now. */
     static String[] attention(String reason, int calls, boolean off) {
-        if (off && SIGNED_OUT.equals(reason)) return new String[] {"Automatic call uploads are off", "You signed out on this phone. Sign in, then turn uploads on in Settings → Privacy → Calls.", "/settings/privacy#automatic-call-uploads"};
+        if (off && SIGNED_OUT.equals(reason)) return new String[] {"Automatic call uploads are off", "You signed out on this phone. Sign in again and they come back on.", "/settings/privacy#automatic-call-uploads"};
         String waiting = calls <= 0 ? "Your next lead calls wait on this phone." : calls == 1 ? "1 lead call waits on this phone." : calls + " lead calls wait on this phone.";
         switch (reason) {
             case PROFILE: return new String[] {"Add your name and phone to upload calls", waiting + " Complete your profile in Settings → Profile and they upload by themselves.", "/settings/profile"};
@@ -327,11 +480,12 @@ final class CaptureRules {
             case SIGNED_OUT: return new String[] {"Sign in to upload your calls", waiting + " Open Sales XRay and sign in; they upload by themselves after.", "/leads"};
             case CONSENT: return new String[] {"Automatic call uploads are off", "Automatic analysis is off for you. Turn uploads on again in Settings → Privacy → Calls.", "/settings/privacy#automatic-call-uploads"};
             case TERMS: return new String[] {"Agree to the new upload terms", waiting + " Sales XRay's upload terms changed. Open Sales XRay and tap Agree; your calls then upload by themselves.", "/settings/privacy#automatic-call-uploads"};
-            case NOTICES: return new String[] {"Automatic call uploads are off", "Upload notices are blocked, so Undo can't show. Allow them, then turn uploads on in Settings → Privacy → Calls.", "/settings/privacy#automatic-call-uploads"};
+            case NOTICES: return new String[] {"Allow notifications to upload calls", waiting + " Upload notices are blocked, so Undo can't show. Allow them and your calls upload by themselves.", "/settings/privacy#automatic-call-uploads"};
+            case CALLS: return new String[] {"Allow call history to upload calls", "Sales XRay can't tell which recordings are lead calls without it. Allow Call logs and your lead calls upload by themselves.", UPLOADS_PAGE};
             case WORKSPACE: return new String[] {"Calls wait for your organisation", waiting + " Switch to your organisation workspace in Sales XRay to upload them.", "/leads"};
             case FOLDER: return new String[] {"Pick your recordings folder again", waiting + " Sales XRay can no longer read the recordings folder.", "/settings/privacy#calls-setup"};
             case NETWORK: return new String[] {"Your phone is holding back call uploads", waiting + " Set Sales XRay's battery use to No restrictions so it can upload in the background.", "/settings/privacy#calls-setup"};
-            case EXPIRED: return new String[] {"Some calls were too old to upload", "Recordings older than 3 days are not uploaded by themselves. Open the lead to add one by hand.", "/leads"};
+            case EXPIRED: return new String[] {"Some calls were too old to upload", "Recordings older than " + KEEP_DAYS + " days are not uploaded by themselves. Open the lead to add one by hand.", "/leads"};
             default: return new String[] {"A call needs you", waiting + " Open the lead to upload its recording by hand.", "/leads"};
         }
     }

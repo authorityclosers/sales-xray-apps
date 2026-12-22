@@ -68,6 +68,8 @@ final class CallTracker {
     private Object watcher;
     private boolean inCall;
     private boolean finishing;
+    /** The call this running app follows and asks about by itself; null once it has, or when the app was closed (AfterCall). */
+    static volatile String following;
 
     CallTracker(AppCompatActivity activity, Listener listener) {
         this.activity = activity;
@@ -136,6 +138,8 @@ final class CallTracker {
         CallLogSync.rememberInApp(activity, number, System.currentTimeMillis());
         CallLogSync.afterDial(activity, call.optLong("startedMs"));
         TrackedCalls.arm(activity);
+        following = call.optString("appCallId");
+        AfterCallJob.arm(activity);
         boolean direct = granted(activity, Manifest.permission.CALL_PHONE);
         Uri uri = Uri.fromParts("tel", CaptureRules.dialable(number), null);
         try {
@@ -419,21 +423,25 @@ final class CallTracker {
      * can't, a notification asks the seller to log the call.
      */
     private void watchCovered(JSONObject call) {
-        String name = call.optString("name");
         long started = call.optLong("startedMs");
         main.postDelayed(() -> {
             if (covered(started)) bringBack();
         }, COVER_RETRY_MS);
         main.postDelayed(() -> {
-            if (covered(started)) AfterCallNotice.show(activity, name);
+            // Also with the app closed by now: its page can't ask any more.
+            if (latest(started) && !activity.hasWindowFocus()) AfterCall.ask(activity.getApplicationContext(), call);
+            if (call.optString("appCallId").equals(following)) following = null;
         }, COVER_NOTICE_MS);
     }
 
     /** This call is still the latest and the app isn't the one in front. */
     private boolean covered(long started) {
+        return latest(started) && !activity.hasWindowFocus() && !activity.isFinishing();
+    }
+
+    private boolean latest(long started) {
         JSONObject stored = load();
-        if (stored == null || stored.optLong("startedMs") != started) return false;
-        return !activity.hasWindowFocus() && !activity.isFinishing();
+        return stored != null && stored.optLong("startedMs") == started;
     }
 
     /** Most phones return to the app after the call; this covers the ones that don't. */

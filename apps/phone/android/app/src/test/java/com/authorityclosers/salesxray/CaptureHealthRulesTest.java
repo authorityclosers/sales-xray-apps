@@ -9,6 +9,20 @@ public class CaptureHealthRulesTest {
         i.on = true; i.callAccess = true; i.canRead = true; i.kind = "folder";
         return i;
     }
+    private org.json.JSONObject row(long start, String outcome, boolean incoming) throws Exception {
+        org.json.JSONObject row = new org.json.JSONObject().put("start", start).put("outcome", outcome);
+        return incoming ? row.put("incoming", true) : row;
+    }
+    @Test public void callsWithoutARecordingAreCountedMadeAndTaken() throws Exception {
+        long now = 1795597200000L, day = 86_400_000L;
+        org.json.JSONObject calls = new org.json.JSONObject()
+            .put("a", row(now - day, "missing", true)).put("b", row(now - 2 * day, "missing", true)).put("c", row(now - 3 * day, "missing", false))
+            // Found, not clear, and older than a week: not counted.
+            .put("d", row(now - day, "found", true)).put("e", row(now - day, "ambiguous", true)).put("f", row(now - 8 * day, "missing", true));
+        org.json.JSONObject count = CaptureHealthRules.unrecorded(calls, now);
+        assertEquals(3, count.getInt("calls")); assertEquals(2, count.getInt("incoming")); assertEquals(7, count.getInt("days"));
+        assertEquals(0, CaptureHealthRules.unrecorded(null, now).getInt("calls"));
+    }
     @Test public void waitingAndRecordedAreBothReadyWithoutClaimingAnUpload() {
         CaptureHealthRules.Input i = ready();
         assertEquals("waiting_first_call", CaptureHealthRules.state(i).cause);
