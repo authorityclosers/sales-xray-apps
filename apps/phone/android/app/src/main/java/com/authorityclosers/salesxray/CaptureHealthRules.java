@@ -1,6 +1,9 @@
 package com.authorityclosers.salesxray;
 
 import java.util.Arrays;
+import java.util.Iterator;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /** Setup health describes capture, independently of upload/analysis health. No Android dependencies. */
 final class CaptureHealthRules {
@@ -8,6 +11,8 @@ final class CaptureHealthRules {
     static final long GRACE_MS = 2 * 60_000L;
     static final long NUDGE_MS = 6 * 60 * 60_000L;
     static final long KEEP_MS = 30L * 24 * 60 * 60_000L;
+    /** The days Call uploads counts calls without a recording over. */
+    static final int COUNT_DAYS = 7;
     static final class Input {
         boolean on, callAccess, folderLost, canRead, needsFolder, alternative, noRecorder, wrongFolder, dialerChanged;
         String kind = "unknown", recording = "unknown", dialer = "";
@@ -42,6 +47,22 @@ final class CaptureHealthRules {
     }
     static boolean neverRecords(String dialer) {
         return Arrays.asList("com.truecaller", "com.callapp.contacts", "com.eyecon.global", "com.contapps.android", "com.hb.dialer.free", "com.simplemobiletools.dialer", "org.fossify.phone", "com.hb.apps.aio").contains(dialer);
+    }
+    /**
+     * How many connected lead calls of the last COUNT_DAYS days have no recording on this phone, and how many of them came
+     * in. A call whose recording is there but not clear ("ambiguous") is not one of them.
+     */
+    static JSONObject unrecorded(JSONObject calls, long now) throws JSONException {
+        int all = 0, incoming = 0;
+        for (Iterator<String> ids = calls == null ? java.util.Collections.emptyIterator() : calls.keys(); ids.hasNext(); ) {
+            JSONObject row = calls.optJSONObject(ids.next());
+            if (row == null || !"missing".equals(row.optString("outcome"))) continue;
+            long age = now - row.optLong("start");
+            if (age < 0 || age > COUNT_DAYS * 24L * 60 * 60_000L) continue;
+            all++;
+            if (row.optBoolean("incoming")) incoming++;
+        }
+        return new JSONObject().put("calls", all).put("incoming", incoming).put("days", COUNT_DAYS);
     }
     static boolean eligible(long start, long seconds, long since, long now) {
         return start > since && seconds > 0 && seconds <= 24 * 60 * 60 && start <= now && now - start >= seconds * 1000 + GRACE_MS;

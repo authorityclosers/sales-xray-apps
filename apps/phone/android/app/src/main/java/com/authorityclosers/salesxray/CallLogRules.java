@@ -37,6 +37,18 @@ final class CallLogRules {
     /** A call placed from the app is the call-history row dialled within this window of it. */
     static final long IN_APP_BEFORE_MS = 15_000;
     static final long IN_APP_AFTER_MS = 120_000;
+    /**
+     * What logging's state says when the server did not answer a request with its data: "signed_out" (no session),
+     * "refused" (the server does not take this app or this workspace: update the app, or open the company workspace),
+     * "offline", or "error" (tried again). Logging stays on through all of them and goes on by itself.
+     */
+    static String failure(int code) {
+        if (code == 401) return "signed_out";
+        if (code == 403 || code == 404 || code == 410 || code == 426) return "refused";
+        if (code <= 0) return "offline";
+        return "error";
+    }
+
     static final long IN_APP_KEEP_MS = 24L * 60 * 60 * 1000;
     /** An in-app call's row goes again until Sales Xray says it timed its dial, this long at most. */
     static final long IN_APP_RESEND_MS = 4L * 60 * 60 * 1000;
@@ -365,7 +377,7 @@ final class CallLogRules {
     /** A logged call looks for its recording this long after it ended, then shows none. */
     static final long LOOK_MS = 6L * 60 * 60 * 1000;
     /** Lead calls waiting to be analysed stay this long, newest {@link #QUEUE_MAX}. */
-    static final long QUEUE_KEEP_MS = 3L * 24 * 60 * 60 * 1000;
+    static final long QUEUE_KEEP_MS = CaptureRules.KEEP_MS;
     static final int QUEUE_MAX = 40;
 
     /** A call whose recording is worth finding: someone talked. */

@@ -110,6 +110,12 @@ public class CaptureRulesTest {
         assertNull(CaptureRules.leadNumber("+12025550124", numbers));
         assertNull(CaptureRules.leadNumber(null, numbers));
         assertNull(CaptureRules.leadNumber("+12025550123", null));
+        // By its last digits, every way of writing a number finds the same lead.
+        java.util.Map<String, JSONArray> book = CaptureRules.byLastDigits(numbers);
+        for (String raw : new String[] { "+1 202-555-0123", "0012025550123", "+12025550123" })
+            assertEquals("+12025550123", CaptureRules.leadNumber(raw, book.get(CallLogRules.key(raw))));
+        assertNull(CaptureRules.leadNumber("+12025550124", book.get(CallLogRules.key("+12025550124"))));
+        assertTrue(CaptureRules.byLastDigits(null).isEmpty());
         // Two leads with the same number: neither.
         assertNull(CaptureRules.leadNumber("+12025550123", new JSONArray().put("+12025550123").put("0012025550123")));
     }
@@ -175,7 +181,7 @@ public class CaptureRulesTest {
         assertFalse(CaptureRules.minutesLeft(new JSONObject().put("available_seconds", 0)));
         assertTrue(CaptureRules.minutesLeft(new JSONObject().put("available_seconds", 0).put("unlimited", true)));
     }
-    @Test public void onlyConsentAndNoticesTurnUploadsOff() {
+    @Test public void onlyTheSellersOwnNoTurnsUploadsOff() {
         assertEquals(CaptureRules.SIGNED_OUT, CaptureRules.refusal(401, "", null, null));
         // The server's standing-consent refusal holds the call (TERMS); the next scan reads the consent and only an
         // "off" there turns uploads off.
@@ -185,7 +191,7 @@ public class CaptureRulesTest {
         assertEquals(CaptureRules.REVIEW, CaptureRules.refusal(422, "Choose an audio or video file up to 100 MB.", null, null));
         assertEquals(CaptureRules.REVIEW, CaptureRules.refusal(409, "The file changed.", null, true));
         for (String reason : CaptureRules.PRIORITY)
-            assertEquals(reason, reason.equals(CaptureRules.CONSENT) || reason.equals(CaptureRules.NOTICES), CaptureRules.stops(reason));
+            assertEquals(reason, reason.equals(CaptureRules.CONSENT), CaptureRules.stops(reason));
         assertFalse(CaptureRules.recoverable(CaptureRules.REVIEW));
         assertFalse(CaptureRules.recoverable(CaptureRules.EXPIRED));
         // Never into another workspace; access refusals at most hourly.
@@ -199,7 +205,7 @@ public class CaptureRulesTest {
         long now = stamp;
         assertEquals(now, CaptureRules.resumeSince(now - 3_600_000, now, false));
         assertEquals(now - 3_600_000, CaptureRules.resumeSince(now - 3_600_000, now, true));
-        // Never more than the 3-day upload window, never without a recorded turn-off.
+        // Never more than the upload window, never without a recorded turn-off.
         assertEquals(now - CaptureRules.KEEP_MS, CaptureRules.resumeSince(now - 10 * CaptureRules.KEEP_MS, now, true));
         assertEquals(now, CaptureRules.resumeSince(0, now, true));
         assertEquals(now, CaptureRules.resumeSince(now + 5, now, true));
@@ -228,7 +234,7 @@ public class CaptureRulesTest {
         assertTrue(CaptureRules.attention(CaptureRules.ALLOWANCE, 3, false)[1].contains("3 lead calls wait"));
         assertTrue(CaptureRules.attention(CaptureRules.ALLOWANCE, 3, false)[1].contains("by themselves"));
         assertEquals("/settings/privacy#calls-setup", CaptureRules.attention(CaptureRules.NETWORK, 1, false)[2]);
-        assertTrue(CaptureRules.attention(CaptureRules.SIGNED_OUT, 0, true)[1].contains("turn uploads on"));
+        assertTrue(CaptureRules.attention(CaptureRules.SIGNED_OUT, 0, true)[1].contains("come back on"));
         assertTrue(CaptureRules.attention(CaptureRules.SIGNED_OUT, 2, false)[1].contains("by themselves"));
         for (String reason : CaptureRules.PRIORITY) {
             String[] words = CaptureRules.attention(reason, 1, false);
@@ -247,7 +253,10 @@ public class CaptureRulesTest {
     @Test public void refusedRecordingsSayTheServersOwnReason() {
         assertEquals(CaptureRules.REFUSED_HOURS, CaptureRules.refused(409, "This call is outside work hours."));
         assertEquals(CaptureRules.REFUSED_EARLY, CaptureRules.refused(409, "This call was made before this lead was added."));
-        assertEquals(CaptureRules.REFUSED_OTHER, CaptureRules.refused(409, "This number must match exactly one of your leads."));
+        assertEquals(CaptureRules.REFUSED_LEAD, CaptureRules.refused(409, "This number must match exactly one of your leads."));
+        assertEquals(CaptureRules.REFUSED_PRIVATE, CaptureRules.refused(409, "This call is private."));
+        assertEquals(CaptureRules.REFUSED_PICK, CaptureRules.refused(409, "This recording belongs to another call."));
+        assertEquals(CaptureRules.REFUSED_PICK, CaptureRules.refused(409, "Choose which call this recording belongs to."));
         assertEquals(CaptureRules.REFUSED_OTHER, CaptureRules.refused(422, "This recording's number or time cannot be matched."));
         assertEquals(CaptureRules.REFUSED_OTHER, CaptureRules.refused(404, ""));
         // A later scan may take these: never remembered.
@@ -266,8 +275,129 @@ public class CaptureRulesTest {
         assertEquals("/analysis/calls", CaptureRules.refusedNotice(CaptureRules.REFUSED_EARLY, "+12025550123")[3]);
         assertTrue(MainActivity.opensInApp(CaptureRules.refusedNotice(CaptureRules.REFUSED_EARLY, "+12025550123")[3]));
         assertTrue(MainActivity.opensInApp(hours[3]));
-        // One reason is never shown for another, and the rest stay silent.
-        assertNull(CaptureRules.refusedNotice(CaptureRules.REFUSED_OTHER, "+12025550123"));
+        // Every other refusal says so too, and opens the screen that lists the recording; only a private call is silent.
+        for (String reason : new String[] { CaptureRules.REFUSED_LEAD, CaptureRules.REFUSED_PICK, CaptureRules.REFUSED_OTHER }) {
+            String[] words = CaptureRules.refusedNotice(reason, "Rohan Test");
+            assertEquals("Call with Rohan Test not uploaded", words[0]);
+            assertFalse(reason, words[1].isEmpty());
+            assertEquals(CaptureRules.UPLOADS_PAGE, words[3]);
+            assertTrue(MainActivity.opensInApp(words[3]));
+            assertTrue(reason, CaptureRules.byHand(reason));
+        }
+        assertNull(CaptureRules.refusedNotice(CaptureRules.REFUSED_PRIVATE, "+12025550123"));
+        assertFalse(CaptureRules.byHand(CaptureRules.REFUSED_PRIVATE));
+    }
+    @Test public void aRefusedRecordingIsAskedAboutAgainWhenTheAnswerCanChange() {
+        long now = stamp;
+        String lead = CaptureRules.REFUSED_LEAD + ":" + (now - CaptureRules.ASK_LEAD_MS);
+        assertTrue(CaptureRules.askAgain(lead, now));
+        assertFalse(CaptureRules.askAgain(lead, now - 1));
+        assertEquals(CaptureRules.REFUSED_LEAD, CaptureRules.refusedReason(lead));
+        assertEquals(now - CaptureRules.ASK_LEAD_MS, CaptureRules.refusedAt(lead));
+        String other = CaptureRules.REFUSED_OTHER + ":" + (now - CaptureRules.ASK_OTHER_MS);
+        assertTrue(CaptureRules.askAgain(other, now));
+        assertFalse(CaptureRules.askAgain(other, now - 1));
+        // The seller decides about these, and a private call is never asked about again.
+        for (String reason : new String[] { CaptureRules.REFUSED_HOURS, CaptureRules.REFUSED_EARLY, CaptureRules.REFUSED_PICK, CaptureRules.REFUSED_PRIVATE })
+            assertFalse(reason, CaptureRules.askAgain(reason + ":0", now));
+        assertFalse(CaptureRules.askAgain(null, now));
+    }
+    @Test public void uploadsThePhoneTurnedOffComeBackForTheSameSellerOnly() throws Exception {
+        String mine = CaptureRules.identity(book());
+        for (String reason : new String[] { CaptureRules.SIGNED_OUT, CaptureRules.NOTICES }) {
+            assertTrue(CaptureRules.restores(reason, mine, mine));
+            assertFalse(CaptureRules.restores(reason, mine, "fictional-workspace:someone-else"));
+            assertFalse(CaptureRules.restores(reason, mine, "another-workspace:fictional-seller"));
+            assertFalse(CaptureRules.restores(reason, "", ""));
+        }
+        // The seller's own switch, and analysis they turned off, stay off.
+        assertFalse(CaptureRules.restores(CaptureRules.OFF, mine, mine));
+        assertFalse(CaptureRules.restores(CaptureRules.CONSENT, mine, mine));
+        assertFalse(CaptureRules.restores(null, mine, mine));
+        assertEquals(3, CaptureRules.RESTORED.length);
+        assertTrue(MainActivity.opensInApp(CaptureRules.RESTORED[2]));
+    }
+    @Test public void onlyASwitchOffByThePhoneItselfComesBack() {
+        long off = stamp, day = 24L * 60 * 60 * 1000;
+        // This version says so itself.
+        assertTrue(CaptureRules.comesBack(CaptureRules.SIGNED_OUT, off, off, 0, 0));
+        // An earlier version told the seller as it turned them off, or had told them within the hours before.
+        assertTrue(CaptureRules.comesBack(CaptureRules.SIGNED_OUT, off, 0, off + 40, 0));
+        assertTrue(CaptureRules.comesBack(CaptureRules.SIGNED_OUT, off, 0, off - 60_000, 0));
+        assertTrue(CaptureRules.comesBack(CaptureRules.NOTICES, off, 0, 0, off + 40));
+        // Blocked notices turned them off, and a sign-out came later.
+        assertTrue(CaptureRules.comesBack(CaptureRules.SIGNED_OUT, off, 0, 0, off + 40));
+        // The seller's own Off, then a sign-out: nobody was told, and it stays off.
+        assertFalse(CaptureRules.comesBack(CaptureRules.SIGNED_OUT, off, 0, 0, 0));
+        assertFalse(CaptureRules.comesBack(CaptureRules.SIGNED_OUT, off, 0, off - 2 * day, off - 3 * day));
+        assertFalse(CaptureRules.comesBack(CaptureRules.SIGNED_OUT, off, off - day, 0, 0));
+        assertFalse(CaptureRules.comesBack(CaptureRules.OFF, off, off, off, off));
+        assertFalse(CaptureRules.comesBack(CaptureRules.CONSENT, off, off, off, off));
+        // Never turned on here.
+        assertFalse(CaptureRules.comesBack(CaptureRules.SIGNED_OUT, 0, 0, off, 0));
+        assertFalse(CaptureRules.comesBack(null, off, off, off, off));
+    }
+    @Test public void theFirstLookOfThisVersionStaysWithTheCallsItKnows() {
+        long day = 24L * 60 * 60 * 1000, now = stamp;
+        long updated = now - CaptureRules.KEPT_BEFORE_MS;
+        assertEquals(3 * day, CaptureRules.KEPT_BEFORE_MS);
+        // On for months: uploads and Undos of the last three days are known, so the look starts there.
+        assertEquals(updated, CaptureRules.lookFrom(now - 90 * day, updated, now));
+        // The window then grows a day at a time, up to fourteen days.
+        assertEquals(updated, CaptureRules.lookFrom(now - 90 * day, updated, now + 5 * day));
+        assertEquals(now + 20 * day - CaptureRules.KEEP_MS, CaptureRules.lookFrom(now - 90 * day, updated, now + 20 * day));
+        // Never before uploads were turned on.
+        assertEquals(now - day, CaptureRules.lookFrom(now - day, updated, now));
+    }
+    @Test public void aSignedOutPhoneTellsItsSellerOnceAndDailyOnlyWhileCallsWait() throws Exception {
+        String out = CaptureRules.SIGNED_OUT;
+        long day = CaptureRules.RENOTIFY_ACCESS_MS;
+        assertTrue(CaptureRules.notifyAgain(out, 0, 0, 0, stamp));
+        for (int days = 1; days < 30; days++) assertFalse(CaptureRules.notifyAgain(out, stamp - days * day, 0, 0, stamp));
+        assertFalse(CaptureRules.notifyAgain(out, stamp - CaptureRules.RENOTIFY_MS, 2, 3, stamp));
+        assertTrue(CaptureRules.notifyAgain(out, stamp - day, 2, 2, stamp));
+        // What is missing on the phone is asked for once a day too.
+        for (String reason : CaptureRules.LIVE) {
+            assertFalse(reason, CaptureRules.notifyAgain(reason, stamp - CaptureRules.RENOTIFY_MS, 0, 4, stamp));
+            assertTrue(reason, CaptureRules.notifyAgain(reason, stamp - day, 0, 0, stamp));
+        }
+        // Calls that can no longer upload by themselves are not counted as waiting.
+        JSONObject call = new JSONObject().put("stamp", stamp - day).put("state", "waiting");
+        assertTrue(CaptureRules.stillWaits(call, stamp));
+        assertFalse(CaptureRules.stillWaits(call, stamp + CaptureRules.KEEP_MS));
+        assertTrue(CaptureRules.stillWaits(call.put("state", "held").put("hold", CaptureRules.SIGNED_OUT), stamp));
+        assertTrue(CaptureRules.stillWaits(call.put("hold", ""), stamp));
+        assertFalse(CaptureRules.stillWaits(call.put("hold", CaptureRules.REVIEW), stamp));
+        for (String done : new String[] { "cancelled", "analysing", "report_ready", "received" })
+            assertFalse(done, CaptureRules.stillWaits(call.put("state", done).put("hold", ""), stamp));
+    }
+    @Test public void someoneElseOnThisPhoneIsToldFromAnotherWorkspace() throws Exception {
+        String mine = CaptureRules.identity(book());
+        assertFalse(CaptureRules.anotherPerson(mine, book()));
+        assertFalse(CaptureRules.anotherPerson(mine, book().put("tenant_id", "another-workspace")));
+        assertTrue(CaptureRules.anotherPerson(mine, book().put("person_id", "someone-else")));
+        assertFalse(CaptureRules.anotherPerson(mine, new JSONObject()));
+        assertFalse(CaptureRules.anotherPerson("", book()));
+    }
+    @Test public void okNeedsNoticesCallHistoryAndAReadableFolder() {
+        Map<String, Integer> held = new HashMap<>();
+        assertEquals("ok", CaptureRules.health(true, null, null, held, CaptureRules.missing(true, true, true), 0, stamp));
+        assertEquals(CaptureRules.CALLS, CaptureRules.health(true, null, null, held, CaptureRules.missing(true, false, true), 0, stamp));
+        assertEquals(CaptureRules.FOLDER, CaptureRules.health(true, null, null, held, CaptureRules.missing(true, true, false), 0, stamp));
+        assertEquals(CaptureRules.NOTICES, CaptureRules.health(true, null, null, held, CaptureRules.missing(false, false, false), 0, stamp));
+        // Allowed again since the last look: the stored pause no longer says anything.
+        assertEquals("ok", CaptureRules.health(true, null, CaptureRules.NOTICES, held, CaptureRules.missing(true, true, true), 0, stamp));
+        assertEquals(CaptureRules.SIGNED_OUT, CaptureRules.health(true, null, CaptureRules.SIGNED_OUT, held, CaptureRules.missing(true, true, true), 0, stamp));
+        assertEquals(CaptureRules.OFF, CaptureRules.health(false, CaptureRules.OFF, null, held, CaptureRules.missing(false, false, false), 0, stamp));
+        assertTrue(CaptureRules.attention(CaptureRules.CALLS, 0, false)[1].contains("Call logs"));
+        // A missing permission is asked for once a day, not each time another call waits.
+        assertFalse(CaptureRules.notifyAgain(CaptureRules.CALLS, stamp - CaptureRules.RENOTIFY_MS, 1, 5, stamp));
+        assertTrue(CaptureRules.notifyAgain(CaptureRules.CALLS, stamp - CaptureRules.RENOTIFY_ACCESS_MS, 1, 1, stamp));
+        assertTrue(CaptureRules.notifyAgain(CaptureRules.NETWORK, stamp - CaptureRules.RENOTIFY_MS, 1, 1, stamp));
+    }
+    @Test public void aRecordingIsKeptInTheQueueForFourteenDays() {
+        assertEquals(14L * 24 * 60 * 60 * 1000, CaptureRules.KEEP_MS);
+        assertTrue(CaptureRules.attention(CaptureRules.EXPIRED, 1, false)[1].contains("14 days"));
     }
     @Test public void uploadNoticesOpenTheirLead() {
         String lead = "00000000-0000-4000-8000-000000000001";

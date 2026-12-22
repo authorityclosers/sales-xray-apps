@@ -389,6 +389,13 @@ final class PhoneBridge {
                     main.post(webView::reload);
                     break;
                 }
+                case "webFailed": {
+                    // The page's own error screen is up: a second one within minutes sends a web update back (LiveWeb).
+                    LiveWeb target = live;
+                    if (target != null) main.post(() -> target.broke(true));
+                    reply(reply, id, new JSONObject());
+                    break;
+                }
                 case "webReady": {
                     // The page is up (the web app's root layout says so once it has hydrated): a new web
                     // update has proved it starts (LiveWeb), so it isn't rolled back.
@@ -894,10 +901,15 @@ final class PhoneBridge {
         }
     }
 
-    /** Signed out on this phone: drop its alert address, so no alert reaches it. */
+    /**
+     * The page shows a sign-in screen: this phone drops its alert address, so no alert reaches a signed-out phone.
+     * Uploads and call logging ask the server who is signed in: without a session they wait, and they go on by
+     * themselves for the same person; for anyone else they turn off (AutoCapture.scan, CallLogSync.sync).
+     */
     private void pushReset() {
-        AutoCapture.stop(activity, CaptureRules.SIGNED_OUT);
-        CallLogSync.setOn(activity, false, "");
+        AutoCapture.signInShown(activity);
+        CallLogSync.signInShown(activity);
+        io.execute(() -> AfterCall.signedOut(activity.getApplicationContext()));
         if (LeadAlerts.token(activity) == null) return;
         LeadAlerts.forget(activity);
         if (!LeadAlerts.init(activity)) return;

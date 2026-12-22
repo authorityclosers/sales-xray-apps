@@ -65,6 +65,42 @@ final class TrackedCalls {
         }
     }
 
+    static JSONArray all(Context c) {
+        synchronized (LOCK) {
+            try { return read(c); }
+            catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
+        }
+    }
+
+    /** Marks this call as asked about by a notification (AfterCall): true once, and only while it has no answer. */
+    static boolean asked(Context c, String id) {
+        synchronized (LOCK) {
+            try {
+                JSONArray rows = read(c);
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.getJSONObject(i);
+                    if (!id.equals(row.optString("appCallId"))) continue;
+                    if (row.optBoolean("handled") || row.optBoolean("asked")) return false;
+                    row.put("asked", true);
+                    commit(c, rows);
+                    return true;
+                }
+                return false;
+            } catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
+        }
+    }
+
+    static void askedAll(Context c) {
+        synchronized (LOCK) {
+            try {
+                JSONArray rows = read(c);
+                if (rows.length() == 0) return;
+                for (int i = 0; i < rows.length(); i++) rows.getJSONObject(i).put("asked", true);
+                commit(c, rows);
+            } catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
+        }
+    }
+
     static void handled(Context c, String scope, String id) {
         synchronized (LOCK) {
             try {

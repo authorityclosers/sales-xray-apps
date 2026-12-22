@@ -98,7 +98,7 @@ public class CaptureUploadWorker extends Worker {
         if (CaptureRules.SOURCE_CHANGED.equals(change)) throw new CaptureApi.Hold(CaptureRules.REVIEW);
         if ("call_log".equals(job.optString("matched"))) {
             long duration = OldCalls.length(c, job.getString("source"));
-            if (!RecordingMatch.lengthFits(duration, job.optLong("seconds") * 1000L)) throw new CaptureApi.Hold(CaptureRules.REVIEW);
+            if (!RecordingMatch.lengthNear(duration, job.optLong("seconds") * 1000L)) throw new CaptureApi.Hold(CaptureRules.REVIEW);
             job.put("recordingMs", duration);
         }
         job.put("size", size).put("saved", saved).remove("sha");
@@ -186,9 +186,9 @@ public class CaptureUploadWorker extends Worker {
                         job.getString("number"), job.getLong("stamp"), job.getLong("seconds"));
                     job.put("leadId", call.getString("lead_id")).put("eventId", call.getString("event_id"));
                 } catch (CaptureApi.Failure refused) {
-                    // "Upload anyway" on a call refused for work hours (AutoCapture.uploadAnyway): the recording goes
-                    // on its lead as a new call, as the web's "Assign to a lead" puts it (no hours rule there).
-                    if (!job.optBoolean("anyway") || !CaptureRules.REFUSED_HOURS.equals(CaptureRules.refused(refused.code, refused.detail))) throw refused;
+                    // The seller tapped Upload on a refused recording (AutoCapture.uploadAnyway): it goes on its lead
+                    // as a new call, as the web's "Assign to a lead" puts it. Never one they marked private.
+                    if (!job.optBoolean("anyway") || !CaptureRules.byHand(CaptureRules.refused(refused.code, refused.detail))) throw refused;
                     JSONObject lead = api.leadMatch(job.getString("number"));
                     if (lead == null) throw new CaptureApi.Hold(CaptureRules.REVIEW);
                     job.put("leadId", lead.getString("lead_id")).put("leadName", lead.optString("name", job.optString("leadName", "lead")))
