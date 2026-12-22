@@ -10,6 +10,7 @@ public class CaptureHealthWorker extends Worker {
     public CaptureHealthWorker(@NonNull Context c, @NonNull WorkerParameters p) { super(c, p); }
     @NonNull @Override public Result doWork() {
         try {
+            AutoCapture.restoreSoon(getApplicationContext());
             CaptureHealth.report(getApplicationContext(), new CaptureApi(getApplicationContext()));
             return Result.success();
         } catch (Exception temporary) {

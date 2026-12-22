@@ -33,8 +33,8 @@ public class RecordingQueueRulesTest {
     @Test
     public void theServersAnswerNamesEachCallsEvent() throws Exception {
         Map<String, JSONObject> rows = new HashMap<>();
-        rows.put("101", new JSONObject().put("key", "9665278779").put("startedMs", NOW).put("seconds", 134).put("direction", "outgoing"));
-        rows.put("102", new JSONObject().put("key", "9665278779").put("startedMs", NOW + HOUR).put("seconds", 0).put("direction", "missed"));
+        rows.put("101", new JSONObject().put("key", "9000000556").put("startedMs", NOW).put("seconds", 134).put("direction", "outgoing"));
+        rows.put("102", new JSONObject().put("key", "9000000556").put("startedMs", NOW + HOUR).put("seconds", 0).put("direction", "missed"));
         JSONArray answer = new JSONArray()
             .put(new JSONObject().put("log_id", "101").put("lead_id", "lead-1").put("event_id", "event-1"))
             .put(new JSONObject().put("log_id", "102").put("lead_id", "lead-1").put("event_id", "event-2"))
@@ -42,22 +42,25 @@ public class RecordingQueueRulesTest {
         List<JSONObject> waiting = CallLogRules.waitingCalls(answer, rows);
         assertEquals(1, waiting.size());
         assertEquals("event-1", waiting.get(0).getString("eventId"));
-        assertEquals("9665278779", waiting.get(0).getString("key"));
+        assertEquals("9000000556", waiting.get(0).getString("key"));
         assertEquals(134, waiting.get(0).getLong("seconds"));
         // An older server sends no "calls": nothing waits.
         assertEquals(0, CallLogRules.waitingCalls(null, rows).size());
     }
 
     @Test
-    public void eachCallWaitsOnceNewestFirstForThreeDays() throws Exception {
+    public void eachCallWaitsOnceNewestFirstForFourteenDays() throws Exception {
         JSONArray queue = CallLogRules.enqueue(new JSONArray(), entry("a", NOW - HOUR), NOW);
         queue = CallLogRules.enqueue(queue, entry("b", NOW), NOW);
         queue = CallLogRules.enqueue(queue, entry("a", NOW - HOUR), NOW);
         assertEquals(2, queue.length());
         assertEquals("b", queue.getJSONObject(0).getString("eventId"));
-        queue = CallLogRules.enqueue(queue, entry("old", NOW - 4 * 24 * HOUR), NOW);
+        // Two weeks, as long as uploads keep trying.
+        queue = CallLogRules.enqueue(queue, entry("old", NOW - 15 * 24 * HOUR), NOW);
         assertEquals(2, queue.length());
-        assertEquals(1, CallLogRules.dropQueued(queue, "a").length());
+        queue = CallLogRules.enqueue(queue, entry("last week", NOW - 13 * 24 * HOUR), NOW);
+        assertEquals(3, queue.length());
+        assertEquals(2, CallLogRules.dropQueued(queue, "a").length());
     }
 
     @Test

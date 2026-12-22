@@ -26,6 +26,11 @@
             android:name=".CaptureTriggerJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- "How did the call go?" for a call placed from a lead when the app was closed during it (AfterCallJob.java). -->
+        <service
+            android:name=".AfterCallJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
