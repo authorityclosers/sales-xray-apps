@@ -30,6 +30,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -86,6 +87,9 @@ final class PhoneBridge {
     private BundledWeb bundled;
     /** Live web updates (LiveWeb): the page's ready signal goes there. */
     private LiveWeb live;
+    /** Changes to the web update that waits; false when there is none. Main thread. */
+    private Supplier<Boolean> restart;
+    private StoreUpdates store;
     private JavaScriptReplyProxy pushReply;
     private String pushId;
     private JavaScriptReplyProxy logReply;
@@ -113,11 +117,33 @@ final class PhoneBridge {
         this.live = live;
     }
 
+    /** {@code restart} changes to the web update that waits; {@code store} opens the store's own update. */
+    void setUpdates(Supplier<Boolean> restart, StoreUpdates store) {
+        this.restart = restart;
+        this.store = store;
+    }
+
     /** The app's own copy of the web app, and its live updates. */
     private JSONObject webShellStatus() throws JSONException {
         JSONObject status = bundled == null ? new JSONObject().put("available", false) : bundled.status();
         if (live != null) status.put("liveWeb", live.status());
+        // What the page may ask of this build: older ones say nothing here, and get no button that does nothing.
+        status.put("updates", new JSONArray(StoreUpdateRules.methods(live != null && live.enabled(), store != null && store.opens())));
         return status;
+    }
+
+    private void replyWebShell(JavaScriptReplyProxy proxy, String id) {
+        try {
+            reply(proxy, id, webShellStatus());
+        } catch (JSONException error) {
+            fail(proxy, id, "bad_message");
+        }
+    }
+
+    private void replyFlag(JavaScriptReplyProxy proxy, String id, String name, boolean value) {
+        try {
+            reply(proxy, id, new JSONObject().put(name, value));
+        } catch (JSONException ignored) {}
     }
 
     void onResume() {
@@ -387,6 +413,31 @@ final class PhoneBridge {
                     if (bundled != null) bundled.setLive(args.optBoolean("live"));
                     reply(reply, id, webShellStatus());
                     main.post(webView::reload);
+                    break;
+                }
+                case "checkUpdate": {
+                    // Settings, App updates, "Check now": answers once the look (and a download) is over.
+                    LiveWeb target = live;
+                    String asked = id;
+                    if (target == null) replyWebShell(reply, id);
+                    else target.checkNow(() -> main.post(() -> replyWebShell(reply, asked)));
+                    break;
+                }
+                case "restartIntoUpdate": {
+                    // The waiting web update, now: the page has kept its place and opens it again itself.
+                    Supplier<Boolean> target = restart;
+                    String asked = id;
+                    main.post(() -> replyFlag(reply, asked, "started", target != null && target.get()));
+                    break;
+                }
+                case "openStoreUpdate": {
+                    // Google Play's own update window, else the app's page there. The download-link build has neither.
+                    StoreUpdates target = store;
+                    String asked = id;
+                    main.post(() -> {
+                        if (target == null) replyFlag(reply, asked, "opened", false);
+                        else target.open(opened -> replyFlag(reply, asked, "opened", opened));
+                    });
                     break;
                 }
                 case "webFailed": {

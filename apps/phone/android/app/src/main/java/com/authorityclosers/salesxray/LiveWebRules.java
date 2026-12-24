@@ -409,6 +409,15 @@ final class LiveWebRules {
         return launch;
     }
 
+    /**
+     * May the app change to the downloaded bundle now, in place (the page's "Update now", or coming back after
+     * minutes away)? Only when a next start would take it, and never while this start's own bundle still has to
+     * show that it is up: that wait is what sends a broken one back.
+     */
+    static boolean mayRestart(State state, BuiltIn builtIn, Set<String> present) {
+        return state.boot == null && usable(state, state.pending, builtIn, present) != null;
+    }
+
     private static Held usable(State state, Held held, BuiltIn builtIn, Set<String> present) {
         if (held == null) return null;
         if (state.isBad(held.sha256) || !present.contains(held.id())) return null;

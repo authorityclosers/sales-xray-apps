@@ -2,7 +2,9 @@ package com.authorityclosers.salesxray;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -16,6 +18,7 @@ import com.google.android.play.core.install.InstallStateUpdatedListener;
 import com.google.android.play.core.install.model.AppUpdateType;
 import com.google.android.play.core.install.model.InstallStatus;
 import com.google.android.play.core.install.model.UpdateAvailability;
+import java.util.function.Consumer;
 
 /**
  * Google Play in-app updates for the Play build (owner 23 Oct 2026, so testers stay current; owner
@@ -112,6 +115,72 @@ final class StoreUpdates {
             manager.unregisterListener(downloads);
         } catch (RuntimeException ignored) {}
         if (dialog != null && dialog.isShowing()) dialog.dismiss();
+    }
+
+    /** The app from Google Play; a test build has another name, and no page there. */
+    boolean opens() {
+        return "com.authorityclosers.salesxray".equals(activity.getPackageName());
+    }
+
+    /** The page's "Update" was tapped: Play's own window for it, else the app's page on Play. Main thread. */
+    void open(Consumer<Boolean> done) {
+        if (!opens() || gone()) {
+            done.accept(false);
+            return;
+        }
+        try {
+            manager
+                .getAppUpdateInfo()
+                .addOnSuccessListener(info -> {
+                    if (gone()) {
+                        done.accept(false);
+                        return;
+                    }
+                    StoreUpdateRules.Open open = StoreUpdateRules.open(
+                        info.installStatus() == InstallStatus.DOWNLOADED,
+                        info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE,
+                        info.updatePriority(),
+                        info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE),
+                        info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE)
+                    );
+                    // One window at a time: this one is what the person asked for.
+                    if (open != StoreUpdateRules.Open.LISTING && dialog != null && dialog.isShowing()) dialog.dismiss();
+                    asked = true;
+                    offeredVersion = info.availableVersionCode();
+                    switch (open) {
+                        case RESTART:
+                            restartOffered = false;
+                            offerRestart();
+                            done.accept(true);
+                            break;
+                        case FLEXIBLE:
+                            startFlexible(info);
+                            done.accept(true);
+                            break;
+                        case IMMEDIATE:
+                            startImmediate(info);
+                            done.accept(true);
+                            break;
+                        default:
+                            done.accept(listing());
+                    }
+                })
+                .addOnFailureListener(error -> done.accept(listing()));
+        } catch (RuntimeException error) {
+            done.accept(listing());
+        }
+    }
+
+    /** The app's page on Google Play. False: this phone has no Play Store. */
+    private boolean listing() {
+        try {
+            activity.startActivity(
+                new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + activity.getPackageName())).setPackage("com.android.vending")
+            );
+            return true;
+        } catch (RuntimeException error) {
+            return false;
+        }
     }
 
     private boolean gone() {

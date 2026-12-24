@@ -266,6 +266,45 @@ final class LiveWeb {
         });
     }
 
+    /**
+     * The page's "Check now": looks at once, whatever the last look, and says when it is over. A look under way
+     * is waited for, not repeated. {@code done} runs in the background.
+     */
+    void checkNow(Runnable done) {
+        if (!enabled()) {
+            done.run();
+            return;
+        }
+        // One thread: this waits for the look under way.
+        boolean underWay = checking;
+        if (!underWay) {
+            checking = true;
+            lastCheckMs = System.currentTimeMillis();
+        }
+        io.execute(() -> {
+            try {
+                if (!underWay) runCheck();
+            } finally {
+                if (!underWay) checking = false;
+                done.run();
+            }
+        });
+    }
+
+    /**
+     * The downloaded bundle, to use from now on: the same choice, trial and way back as at a start ({@link #choose}),
+     * without closing the app. Null when there is none to change to. Main thread; the caller loads its first page
+     * and watches it.
+     */
+    BundledWeb restart() {
+        synchronized (lock) {
+            if (!enabled() || !LiveWebRules.mayRestart(state, builtIn.builtIn(), presentIds())) return null;
+        }
+        disarm();
+        waitingAfterPause = false;
+        return choose();
+    }
+
     private void runCheck() {
         LiveWebRules.Manifest manifest;
         try {

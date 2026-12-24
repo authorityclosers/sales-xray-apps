@@ -277,6 +277,29 @@ public class LiveWebRulesTest {
     }
 
     @Test
+    public void aWaitingBundleMayBeTakenInPlaceOnlyOnceThisStartsOwnIsUp() {
+        LiveWebRules.State state = new LiveWebRules.State();
+        assertFalse(LiveWebRules.mayRestart(state, builtIn(), present()));
+        state.active = held(SUM_A, SHA_A, 3, NOW - 5 * DAY);
+        LiveWebRules.launch(state, builtIn(), present(SUM_A), NOW);
+        state.pending = held(SUM_P, SHA_B, 4, NOW - DAY);
+        // This start still has to say it is up: a change now would read as its failure.
+        assertFalse(LiveWebRules.mayRestart(state, builtIn(), present(SUM_A, SUM_P)));
+        LiveWebRules.ready(state, SUM_A);
+        assertTrue(LiveWebRules.mayRestart(state, builtIn(), present(SUM_A, SUM_P)));
+        // Then it is a start like any other: on trial, with the way back.
+        assertTrue(LiveWebRules.launch(state, builtIn(), present(SUM_A, SUM_P), NOW).trial);
+        assertFalse(LiveWebRules.mayRestart(state, builtIn(), present(SUM_A, SUM_P)));
+        assertEquals(SUM_A, LiveWebRules.failed(state, SUM_P).bundle.sha256);
+        // Sent back once, it is never taken again; and one whose files are gone never is.
+        state.boot = null;
+        state.pending = held(SUM_P, SHA_B, 4, NOW - DAY);
+        assertFalse(LiveWebRules.mayRestart(state, builtIn(), present(SUM_A, SUM_P)));
+        state.pending = held(SUM_B, SHA_B, 5, NOW);
+        assertFalse(LiveWebRules.mayRestart(state, builtIn(), present(SUM_A)));
+    }
+
+    @Test
     public void aNewBundleThatDoesntSayReadyGoesBackToTheOneBeforeAndNeverReturns() throws Exception {
         LiveWebRules.State state = new LiveWebRules.State();
         state.active = held(SUM_A, SHA_A, 3, NOW - 5 * DAY);

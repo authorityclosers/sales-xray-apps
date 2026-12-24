@@ -148,6 +148,7 @@ public class MainActivity extends BridgeActivity {
         phone.setLiveWeb(live);
         google = new GoogleSignIn(this, webView);
         updates = new StoreUpdates(this);
+        phone.setUpdates(this::restartIntoUpdate, updates);
         // Asked once the first screen is up, so Play's sheet never covers the start.
         webView.postDelayed(updates::start, UPDATE_CHECK_DELAY_MS);
         phone.attach();
@@ -315,7 +316,7 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    /** A web update didn't start in time: the app went back (LiveWeb), and Home opens again from {@code next}. */
+    /** Home opens again from {@code next}: a web update didn't start in time and the app went back, or a new one is taken. */
     private void useWeb(BundledWeb next) {
         bundled = next;
         if (phone != null) phone.setBundledWeb(next);
@@ -327,6 +328,16 @@ public class MainActivity extends BridgeActivity {
         page.clearCache(true);
         page.loadUrl(site.replaceAll("/+$", "") + (next.on() ? "/dashboard/" : "/"));
         if (next.on()) live.watch(next, this::useWeb);
+    }
+
+    /** The page asked for the web update that waits (SXPhone "restartIntoUpdate"). Main thread. */
+    private boolean restartIntoUpdate() {
+        // Pages from the live website are the newest already: they only load again.
+        if (live == null || bundled == null || !bundled.on()) return false;
+        BundledWeb next = live.restart();
+        if (next == null) return false;
+        useWeb(next);
+        return true;
     }
 
     @Override
