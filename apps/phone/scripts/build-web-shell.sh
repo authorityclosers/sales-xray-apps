@@ -34,6 +34,11 @@ rm -rf "$out/review-fixture" "$out/auth" "$out/organisation/invites" "$out/provi
 # The web server's own health line: carried, the app's copy would answer for the website (sx-web-bundle drops it too).
 rm -f "$out/health"
 find "$out" -name '*.map' -delete
+# Downloads for a customer's own website (/developers) and the Python tools and caches beside them: the app asks the
+# server for them, as for any other file it doesn't have (sx-web-bundle leaves the same ones out).
+find "$out" -type d -name __pycache__ -prune -exec rm -rf {} +
+find "$out" -type f \( -name '*.py' -o -name '*.pyc' \) -delete
+rm -f "$out"/developers/*.tgz "$out"/developers/*.zip
 # The brand icon packs (public/brands/<letter>.json, about 1.7 MB) load on demand from the server, so the Play
 # bundle stays under the 10 MB the upload takes (orchestrator, 23 Oct 2026). Their index and colour logos stay in.
 find "$out/brands" -maxdepth 1 -name '?.json' -delete 2>/dev/null || true
