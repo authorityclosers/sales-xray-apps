@@ -70,23 +70,23 @@ public class OldCallsRulesTest {
     @Test
     public void callsComeOldestFirstEachOnceAndAtMostThreeHundred() throws Exception {
         JSONArray raw = new JSONArray()
-            .put(call("b", "+91 96652 78779", CALL + HOUR, 60))
-            .put(call("a", "9665278779", CALL, 20))
-            .put(call("a", "9665278779", CALL, 20))
-            .put(new JSONObject().put("number", "9665278779").put("startedMs", CALL))
+            .put(call("b", "+91 90000 00556", CALL + HOUR, 60))
+            .put(call("a", "9000000556", CALL, 20))
+            .put(call("a", "9000000556", CALL, 20))
+            .put(new JSONObject().put("number", "9000000556").put("startedMs", CALL))
             .put(new JSONObject().put("eventId", JSONObject.NULL).put("startedMs", CALL))
-            .put(call("no-start", "9665278779", 0, 20))
-            .put(call("long", "9665278779", CALL + 2 * HOUR, 99_999));
+            .put(call("no-start", "9000000556", 0, 20))
+            .put(call("long", "9000000556", CALL + 2 * HOUR, 99_999));
         List<OldCallsRules.Call> calls = OldCallsRules.calls(raw);
         assertEquals(3, calls.size());
         assertEquals("a", calls.get(0).eventId);
         assertEquals("b", calls.get(1).eventId);
-        assertEquals("9665278779", calls.get(1).key);
+        assertEquals("9000000556", calls.get(1).key);
         assertEquals(14400, calls.get(2).seconds);
         assertEquals(0, OldCallsRules.calls(null).size());
 
         JSONArray many = new JSONArray();
-        for (int i = 0; i < 350; i++) many.put(call("e" + i, "9665278779", CALL + i * HOUR, 30));
+        for (int i = 0; i < 350; i++) many.put(call("e" + i, "9000000556", CALL + i * HOUR, 30));
         List<OldCallsRules.Call> kept = OldCallsRules.calls(many);
         assertEquals(300, kept.size());
         // The newest 300 are kept, oldest of them first.
@@ -104,14 +104,14 @@ public class OldCallsRulesTest {
 
     @Test
     public void callsFindTheirRecordingsByNumberContactAndTime() throws Exception {
-        JSONObject numbered = media("QA Test(00919665278779)_20261022021815.mp3", CALL + 21_000);
+        JSONObject numbered = media("QA Test(00919000000556)_20261022021815.mp3", CALL + 21_000);
         // 04:18:15 IST: three seconds after the second call started.
         JSONObject contact = media("Call recording Ravi_261022_041815.m4a", CALL + 2 * HOUR + 80_000).put("durationMs", 60_000);
         JSONObject plain = media("Recording 7.m4a", CALL + 4 * HOUR + 40_000).put("durationMs", 30_000);
         // Another number, 09:18:15 IST: no call of the page's; the seller may put it on a lead.
-        JSONObject other = media("(00918999438781)_20261022091815.mp3", CALL + 7 * HOUR + 60_000).put("durationMs", 45_000);
+        JSONObject other = media("(00919000000557)_20261022091815.mp3", CALL + 7 * HOUR + 60_000).put("durationMs", 45_000);
         JSONArray calls = new JSONArray()
-            .put(call("e1", "+919665278779", CALL, 13))
+            .put(call("e1", "+919000000556", CALL, 13))
             .put(call("e2", "9876543210", CALL + 2 * HOUR, 60))
             .put(call("e3", "9123456789", CALL + 4 * HOUR, 30));
         OldCallsRules.Result result = match(calls, Arrays.asList(other, plain, contact, numbered));
@@ -181,15 +181,32 @@ public class OldCallsRulesTest {
 
     @Test
     public void theOldestCallChoosesFirstAndARecordingGoesToOneCall() throws Exception {
-        JSONObject numbered = media("+919665278779.amr", CALL + 30_000);
+        JSONObject numbered = media("+919000000556.amr", CALL + 30_000);
         // The page sends the newer call first; the older one still gets the recording.
         JSONArray calls = new JSONArray()
-            .put(call("newer", "9665278779", CALL + 20_000, 13))
-            .put(call("older", "9665278779", CALL, 13));
+            .put(call("newer", "9000000556", CALL + 20_000, 13))
+            .put(call("older", "9000000556", CALL, 13));
         OldCallsRules.Result result = match(calls, Collections.singletonList(numbered));
         assertEquals(1, result.items.size());
         assertEquals("older", result.items.get(0).getString("eventId"));
         assertEquals(0, result.left.size());
+    }
+
+    /** The same few seconds a new call may be off (RecordingMatch.SLACK_MS), for a file named after the lead's number. */
+    @Test
+    public void aShortCallTakesItsRecordingAFewSecondsLonger() throws Exception {
+        JSONObject numbered = media("+919000000556.amr", CALL + 17_000).put("durationMs", 14_000);
+        JSONArray calls = new JSONArray().put(call("short", "9000000556", CALL, 9));
+        OldCallsRules.Result result = match(calls, Collections.singletonList(numbered));
+        assertEquals(1, result.items.size());
+        assertEquals("number", result.items.get(0).getString("fit"));
+        assertSame(numbered, result.items.get(0).getJSONObject("recording"));
+        assertTrue(result.left.isEmpty());
+        // Named after nobody: left for the seller to put on a lead.
+        JSONObject plain = media("Recording 7.m4a", CALL + 17_000).put("durationMs", 14_000);
+        OldCallsRules.Result none = match(calls, Collections.singletonList(plain));
+        assertTrue(none.items.isEmpty());
+        assertEquals(Collections.singletonList(plain), none.left);
     }
 
     @Test

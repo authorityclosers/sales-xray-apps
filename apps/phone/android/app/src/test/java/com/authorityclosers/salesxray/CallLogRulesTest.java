@@ -294,4 +294,13 @@ public class CallLogRulesTest {
         // Never stuck: it always moves past where it started.
         assertEquals(last + 1, CallLogRules.deepNext(last, 600, 600, last, since));
     }
+
+    @Test
+    public void aRefusalIsToldFromASignOutAndAPoorConnection() {
+        assertEquals("signed_out", CallLogRules.failure(401));
+        for (int code : new int[] { 403, 404, 410, 426 }) assertEquals("refused", CallLogRules.failure(code));
+        for (int code : new int[] { 0, -1 }) assertEquals("offline", CallLogRules.failure(code));
+        for (int code : new int[] { 409, 422, 429, 500, 503 }) assertEquals("error", CallLogRules.failure(code));
+    }
+
 }

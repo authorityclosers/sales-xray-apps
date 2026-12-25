@@ -148,6 +148,7 @@ public class MainActivity extends BridgeActivity {
         phone.setLiveWeb(live);
         google = new GoogleSignIn(this, webView);
         updates = new StoreUpdates(this);
+        phone.setUpdates(this::restartIntoUpdate, updates);
         // Asked once the first screen is up, so Play's sheet never covers the start.
         webView.postDelayed(updates::start, UPDATE_CHECK_DELAY_MS);
         phone.attach();
@@ -281,6 +282,14 @@ public class MainActivity extends BridgeActivity {
             // A web update's first start must say it is up, or the app goes back (LiveWeb).
             live.watch(bundled, this::useWeb);
         }
+        getBridge().addWebViewListener(new com.getcapacitor.WebViewListener() {
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                // The page's process crashed (not stopped by Android for memory): counted against a web update.
+                if (view == webView && live != null && detail.didCrash()) live.broke(false);
+                return false;
+            }
+        });
         // Is there a newer web release? Downloaded in the background, used from the next start.
         live.check(true);
         AppShortcuts.publish(this);
@@ -307,7 +316,7 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    /** A web update didn't start in time: the app went back (LiveWeb), and Home opens again from {@code next}. */
+    /** Home opens again from {@code next}: a web update didn't start in time and the app went back, or a new one is taken. */
     private void useWeb(BundledWeb next) {
         bundled = next;
         if (phone != null) phone.setBundledWeb(next);
@@ -319,6 +328,16 @@ public class MainActivity extends BridgeActivity {
         page.clearCache(true);
         page.loadUrl(site.replaceAll("/+$", "") + (next.on() ? "/dashboard/" : "/"));
         if (next.on()) live.watch(next, this::useWeb);
+    }
+
+    /** The page asked for the web update that waits (SXPhone "restartIntoUpdate"). Main thread. */
+    private boolean restartIntoUpdate() {
+        // Pages from the live website are the newest already: they only load again.
+        if (live == null || bundled == null || !bundled.on()) return false;
+        BundledWeb next = live.restart();
+        if (next == null) return false;
+        useWeb(next);
+        return true;
     }
 
     @Override
@@ -402,6 +421,8 @@ public class MainActivity extends BridgeActivity {
         OutcomeBackfill.soon(app);
         // No scan runs with uploads off: the phone still says what it would scan (sx.capture_scan).
         if (!AutoCapture.prefs(app).getBoolean("on", false)) CaptureScanReport.sendOff(app);
+        // Uploads this phone turned off by itself come back on for the same seller.
+        AutoCapture.restoreSoon(app);
         if (!AutoCapture.prefs(app).getBoolean("on", false) && !CallLogSync.isOn(app) && !RecordingWatchWorker.watching(app)) return;
         WorkManager.getInstance(app);
         AutoCapture.soon(app);

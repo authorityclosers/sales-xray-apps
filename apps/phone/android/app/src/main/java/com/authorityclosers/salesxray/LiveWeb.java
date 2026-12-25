@@ -203,25 +203,51 @@ final class LiveWeb {
         synchronized (lock) {
             if (serving == null || state.boot == null) return;
             LiveWebRules.Held failed = serving;
-            LiveWebRules.Launch launch = LiveWebRules.failed(state, failed.sha256);
-            next = launch.builtIn() ? null : BundledWeb.fromFolder(context, folder(launch.bundle), site, launch.bundle);
-            if (next == null) {
-                launch = new LiveWebRules.Launch(null, false);
-                state.boot = null;
-                next = builtIn;
-            }
-            serving = launch.bundle;
-            state.lastResult = "rolled_back";
-            save();
-            cleanUpSoon();
-            Log.w(
-                TAG,
-                "web update " + failed.version + " (" + failed.id() + ") did not start in " + (LiveWebRules.READY_TIMEOUT_MS / 1000) +
-                " s: rolled back to " + (launch.builtIn() ? "the app's own web copy " + shortSha(builtIn.sha()) : "web update " + launch.bundle.version + " (" + launch.bundle.id() + ")")
-            );
+            next = rollBack(failed, LiveWebRules.failed(state, failed.sha256), "did not start in " + (LiveWebRules.READY_TIMEOUT_MS / 1000) + " s");
         }
         Fallback listener = fallback;
         if (listener != null) listener.use(next);
+    }
+
+    /**
+     * The page failed as a whole after it was up: its own error screen (SXPhone "webFailed"), or its process crashed
+     * ({@code reopen} false: this start ends with it, and the next one uses the other copy). Main thread.
+     */
+    void broke(boolean reopen) {
+        BundledWeb next;
+        synchronized (lock) {
+            // Not up yet: the wait for the ready signal decides (timedOut).
+            if (serving == null || state.boot != null) return;
+            LiveWebRules.Held failed = serving;
+            LiveWebRules.Launch launch = LiveWebRules.broke(state, failed.sha256, System.currentTimeMillis());
+            if (launch == null) {
+                save();
+                return;
+            }
+            next = rollBack(failed, launch, "failed again while in use");
+        }
+        Fallback listener = fallback;
+        if (reopen && listener != null) listener.use(next);
+    }
+
+    /** Uses {@code launch} from now on instead of {@code failed}. Holds the lock. */
+    private BundledWeb rollBack(LiveWebRules.Held failed, LiveWebRules.Launch launch, String why) {
+        BundledWeb next = launch.builtIn() ? null : BundledWeb.fromFolder(context, folder(launch.bundle), site, launch.bundle);
+        if (next == null) {
+            launch = new LiveWebRules.Launch(null, false);
+            state.boot = null;
+            next = builtIn;
+        }
+        serving = launch.bundle;
+        state.lastResult = "rolled_back";
+        save();
+        cleanUpSoon();
+        Log.w(
+            TAG,
+            "web update " + failed.version + " (" + failed.id() + ") " + why + ": rolled back to " +
+            (launch.builtIn() ? "the app's own web copy " + shortSha(builtIn.sha()) : "web update " + launch.bundle.version + " (" + launch.bundle.id() + ")")
+        );
+        return next;
     }
 
     /** Reads the manifest in the background, on start ({@code start}) or on coming back (at most every 5 minutes). */
@@ -238,6 +264,45 @@ final class LiveWeb {
                 checking = false;
             }
         });
+    }
+
+    /**
+     * The page's "Check now": looks at once, whatever the last look, and says when it is over. A look under way
+     * is waited for, not repeated. {@code done} runs in the background.
+     */
+    void checkNow(Runnable done) {
+        if (!enabled()) {
+            done.run();
+            return;
+        }
+        // One thread: this waits for the look under way.
+        boolean underWay = checking;
+        if (!underWay) {
+            checking = true;
+            lastCheckMs = System.currentTimeMillis();
+        }
+        io.execute(() -> {
+            try {
+                if (!underWay) runCheck();
+            } finally {
+                if (!underWay) checking = false;
+                done.run();
+            }
+        });
+    }
+
+    /**
+     * The downloaded bundle, to use from now on: the same choice, trial and way back as at a start ({@link #choose}),
+     * without closing the app. Null when there is none to change to. Main thread; the caller loads its first page
+     * and watches it.
+     */
+    BundledWeb restart() {
+        synchronized (lock) {
+            if (!enabled() || !LiveWebRules.mayRestart(state, builtIn.builtIn(), presentIds())) return null;
+        }
+        disarm();
+        waitingAfterPause = false;
+        return choose();
     }
 
     private void runCheck() {

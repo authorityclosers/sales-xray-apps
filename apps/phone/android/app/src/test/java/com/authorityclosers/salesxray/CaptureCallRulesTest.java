@@ -146,4 +146,72 @@ public class CaptureCallRulesTest {
         assertFalse(CaptureCallRules.covered(jobs, lead, start + 60_000));
     }
 
+    @Test public void aShortCallsContactNamedRecordingAFewSecondsLongerIsTaken() throws Exception {
+        CaptureCallRules.Call call = new CaptureCallRules.Call(lead, start, 10);
+        JSONObject file = item("Rohan Deshmukh_20261125_143002.m4a", start + 17_000, 15_000, "media:a");
+        assertSame(file, CaptureCallRules.match(List.of(call), List.of(), List.of(file), new HashSet<>(), zone).get(call));
+        assertFalse(CaptureCallRules.ambiguous(call, List.of(call), List.of(), List.of(file), new HashSet<>(), zone));
+        // No name and no time: only the seller can say whose it is.
+        JSONObject plain = item("Recording 7.m4a", start + 17_000, 15_000, "media:b");
+        assertTrue(CaptureCallRules.match(List.of(call), List.of(), List.of(plain), new HashSet<>(), zone).isEmpty());
+        assertTrue(CaptureCallRules.ambiguous(call, List.of(call), List.of(), List.of(plain), new HashSet<>(), zone));
+    }
+
+    @Test public void aRecordingThatCouldBeAPersonalCallsIsNeverTaken() throws Exception {
+        CaptureCallRules.Call call = new CaptureCallRules.Call(lead, start, 10);
+        // Fifteen seconds after the lead call, a call with someone who is no lead; only its recording was saved.
+        CaptureCallRules.Call personal = new CaptureCallRules.Call("+919800000077", start + 25_000, 14);
+        JSONObject theirs = item("Asha_20261125_143026.m4a", start + 40_000, 14_000, "media:p");
+        assertTrue(CaptureCallRules.match(List.of(call), List.of(personal), List.of(theirs), new HashSet<>(), zone).isEmpty());
+        assertFalse(CaptureCallRules.ambiguous(call, List.of(call), List.of(personal), List.of(theirs), new HashSet<>(), zone));
+        // One that fits both exactly is a manual pick, never a guess.
+        CaptureCallRules.Call twin = new CaptureCallRules.Call("+919800000077", start + 20_000, 60);
+        CaptureCallRules.Call minute = new CaptureCallRules.Call(lead, start, 60);
+        JSONObject either = item("Asha_20261125_143010.m4a", start + 75_000, 60_000, "media:q");
+        assertTrue(CaptureCallRules.match(List.of(minute), List.of(twin), List.of(either), new HashSet<>(), zone).isEmpty());
+        assertTrue(CaptureCallRules.ambiguous(minute, List.of(minute), List.of(twin), List.of(either), new HashSet<>(), zone));
+    }
+
+    @Test public void onlyFilesSavedAroundAWaitingCallAreOpened() {
+        CaptureCallRules.Call monday = new CaptureCallRules.Call(lead, start, 60);
+        CaptureCallRules.Call friday = new CaptureCallRules.Call(lead, start + 4 * 86_400_000L, 300);
+        List<CaptureCallRules.Call> waiting = List.of(friday, monday);
+        assertTrue(CaptureCallRules.savedNear(start + 62_000, waiting));
+        assertTrue(CaptureCallRules.savedNear(start + 4 * 86_400_000L + 300_000 + RecordingMatch.SAVED_AFTER_MS, waiting));
+        // Between the two, on a day with no waiting call.
+        assertFalse(CaptureCallRules.savedNear(start + 2 * 86_400_000L, waiting));
+        assertFalse(CaptureCallRules.savedNear(start - 60_000, waiting));
+        assertFalse(CaptureCallRules.savedNear(start + 62_000, List.of()));
+    }
+
+    @Test(timeout = 20_000) public void twoWeeksOfCallsAndFilesAreMatchedQuickly() throws Exception {
+        List<CaptureCallRules.Call> calls = new ArrayList<>(), others = new ArrayList<>();
+        List<JSONObject> items = new ArrayList<>();
+        java.text.SimpleDateFormat stamp = new java.text.SimpleDateFormat("yyyyMMddHHmmss", java.util.Locale.ROOT);
+        stamp.setTimeZone(zone);
+        for (int i = 0; i < 1400; i++) {
+            long at = start - i * 600_000L;
+            int seconds = 60 + i % 200;
+            String number = String.format(java.util.Locale.ROOT, "+9198%08d", i);
+            (i % 2 == 0 ? calls : others).add(new CaptureCallRules.Call(number, at, seconds));
+            items.add(item(number.substring(3) + "(" + number.substring(3) + ")_" + stamp.format(new java.util.Date(at + 1_000)) + ".mp3", at + seconds * 1000L + 2_000, seconds * 1000L, "media:" + i));
+        }
+        assertEquals(700, CaptureCallRules.match(calls, others, items, new HashSet<>(), zone).size());
+    }
+
+    @Test public void aRedialKeepsItsOwnRecording() throws Exception {
+        // Two short calls with one lead, seconds apart: each file fits its own call exactly and is close to the other's.
+        CaptureCallRules.Call first = new CaptureCallRules.Call(lead, start, 10);
+        CaptureCallRules.Call second = new CaptureCallRules.Call(lead, start + 20_000, 13);
+        JSONObject a = item("Rohan_20261125_143001.m4a", start + 12_000, 10_000, "media:a");
+        JSONObject b = item("Rohan_20261125_143021.m4a", start + 34_000, 13_000, "media:b");
+        Map<CaptureCallRules.Call, JSONObject> found = CaptureCallRules.match(List.of(first, second), List.of(), List.of(a, b), new HashSet<>(), zone);
+        assertSame(a, found.get(first));
+        assertSame(b, found.get(second));
+        // Without the first one's file, the second's is still the second's.
+        found = CaptureCallRules.match(List.of(first, second), List.of(), List.of(b), new HashSet<>(), zone);
+        assertNull(found.get(first));
+        assertSame(b, found.get(second));
+    }
+
 }

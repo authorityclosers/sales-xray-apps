@@ -17,7 +17,9 @@ import org.json.JSONObject;
  * number, a connected call) takes the one recording whose own clock fits it, by RecordingMatch's strict rules:
  * a file named after another number never matches; a contact-named one only when the time in its name and the time
  * it was saved both fit; a plain one only when its length is known, it was saved as the call ended, and no other
- * plain file fits. A recording goes to one call at most. Pure, so it is tested on the JVM.
+ * plain file fits. A short call's recording may be a few seconds longer or shorter than its talk time: it is taken
+ * when no file fits exactly, its name holds the lead's number or the call's time, and no other call in the phone's
+ * history could be its own. A recording goes to one call at most. Pure, so it is tested on the JVM.
  */
 final class CaptureCallRules {
 
@@ -81,16 +83,67 @@ final class CaptureCallRules {
         return false;
     }
 
+    /** What the phone's recordings say about one call. */
+    private static final class Pick {
+
+        /** The call's own recording, or null. */
+        final JSONObject item;
+        /** Several files could be this call's, or its one file could be another call's: the seller picks. */
+        final boolean unsure;
+
+        Pick(JSONObject item, boolean unsure) {
+            this.item = item;
+            this.unsure = unsure;
+        }
+    }
+
+    /**
+     * The files that fit this call exactly; when there are none, the ones a few seconds off that fit no other call
+     * exactly. One file, plausible for this call only, is its recording. {@code others} are the phone's calls with
+     * numbers that are not leads: they are only compared here, so a recording that could be one of theirs is left to
+     * the seller.
+     */
+    private static Pick pick(Call call, List<Call> calls, List<Call> others, List<JSONObject> items, Set<String> used, TimeZone zone) {
+        boolean near = false;
+        List<JSONObject> files = RecordingMatch.fitting(items, call.number, call.startedMs, call.seconds, used, zone, false);
+        if (files.isEmpty()) {
+            near = true;
+            files = RecordingMatch.fitting(items, call.number, call.startedMs, call.seconds, used, zone, true);
+            files.removeIf(item -> fits(item, calls, zone, false) + fits(item, others, zone, false) > 0);
+        }
+        if (files.isEmpty()) return new Pick(null, false);
+        if (files.size() > 1) return new Pick(null, true);
+        JSONObject only = files.get(0);
+        // A name with neither a number nor a time says nothing about whose call it is: a few seconds off, the seller picks.
+        if (near && RecordingMatch.nearFit(only, call.number, call.startedMs, call.seconds, zone) == RecordingMatch.PLAIN) return new Pick(null, true);
+        int compatible = fits(only, calls, zone, near) + fits(only, others, zone, near);
+        return compatible == 1 ? new Pick(only, false) : new Pick(null, compatible > 1);
+    }
+
+    /** A file saved then could be the recording of one of these calls; the others need not even be opened. */
+    static boolean savedNear(long savedMs, List<Call> calls) {
+        for (Call call : calls) if (RecordingMatch.savedNear(savedMs, call.startedMs, call.seconds)) return true;
+        return false;
+    }
+
+    /** How many of these calls the file could be. */
+    private static int fits(JSONObject item, List<Call> calls, TimeZone zone, boolean near) {
+        int fits = 0;
+        for (Call call : calls) {
+            int fit = near ? RecordingMatch.nearFit(item, call.number, call.startedMs, call.seconds, zone)
+                : RecordingMatch.fit(item, call.number, call.startedMs, call.seconds, zone);
+            if (fit != RecordingMatch.NONE) fits++;
+        }
+        return fits;
+    }
+
     /** Both multiple files for one call and one file for multiple calls require a manual pick. */
     static boolean ambiguous(Call call, List<Call> calls, List<JSONObject> items, Set<String> used, TimeZone zone) {
-        List<JSONObject> candidates = RecordingMatch.candidates(items, call.number, call.startedMs, call.seconds, used, zone);
-        if (candidates.size() > 1) return true;
-        if (candidates.isEmpty()) return false;
-        int compatible = 0;
-        for (Call other : calls) {
-            if (RecordingMatch.fit(candidates.get(0), other.number, other.startedMs, other.seconds, zone) != RecordingMatch.NONE) compatible++;
-        }
-        return compatible > 1;
+        return ambiguous(call, calls, Collections.emptyList(), items, used, zone);
+    }
+
+    static boolean ambiguous(Call call, List<Call> calls, List<Call> others, List<JSONObject> items, Set<String> used, TimeZone zone) {
+        return pick(call, calls, others, items, used, zone).unsure;
     }
 
     /**
@@ -99,19 +152,17 @@ final class CaptureCallRules {
      * (no number or time in the file's name) needs the file's length.
      */
     static Map<Call, JSONObject> match(List<Call> calls, List<JSONObject> items, Set<String> used, TimeZone zone) {
+        return match(calls, Collections.emptyList(), items, used, zone);
+    }
+
+    static Map<Call, JSONObject> match(List<Call> calls, List<Call> others, List<JSONObject> items, Set<String> used, TimeZone zone) {
         List<Call> newest = new ArrayList<>(calls);
         Collections.sort(newest, (a, b) -> Long.compare(b.startedMs, a.startedMs));
         Map<Call, JSONObject> found = new LinkedHashMap<>();
         for (Call call : newest) {
-            String key = key(call.number);
-            if (key.length() < 10) continue;
-            JSONObject best = RecordingMatch.best(items, call.number, call.startedMs, call.seconds, used, zone);
-            if (best == null) continue;
-            int compatibleCalls = 0;
-            for (Call other : newest) {
-                if (RecordingMatch.fit(best, other.number, other.startedMs, other.seconds, zone) != RecordingMatch.NONE) compatibleCalls++;
-            }
-            if (compatibleCalls == 1) found.put(call, best);
+            if (key(call.number).length() < 10) continue;
+            JSONObject own = pick(call, newest, others, items, used, zone).item;
+            if (own != null) found.put(call, own);
         }
         for (JSONObject item : found.values()) used.add(item.optString("source"));
         return found;

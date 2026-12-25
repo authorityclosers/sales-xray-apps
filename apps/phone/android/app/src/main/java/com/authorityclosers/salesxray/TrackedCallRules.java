@@ -11,6 +11,7 @@ final class TrackedCallRules {
         JSONObject copy = new JSONObject(next.toString());
         if (old == null) return copy;
         copy.put("handled", old.optBoolean("handled")).put("ack", old.optString("ack"));
+        if (old.optBoolean("asked")) copy.put("asked", true);
         boolean otherLog = !old.optString("logId").isEmpty() && !copy.optString("logId").isEmpty()
             && !old.optString("logId").equals(copy.optString("logId"));
         boolean lostTalk = old.optBoolean("connected") && old.optLong("durationSeconds") > 0

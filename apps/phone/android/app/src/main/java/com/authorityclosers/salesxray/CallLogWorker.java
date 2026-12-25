@@ -16,6 +16,7 @@ public class CallLogWorker extends Worker {
     @Override
     public Result doWork() {
         try {
+            AfterCall.look(getApplicationContext(), false);
             TrackedCalls.sync(getApplicationContext());
             String state = CallLogSync.run(getApplicationContext()).optString("state");
             return "offline".equals(state) || "error".equals(state) ? Result.retry() : Result.success();
