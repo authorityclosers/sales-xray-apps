@@ -13,17 +13,17 @@ on run argv
 	end tell
 end run
 
--- A button of a notice, or the notice with these words itself.
-on press(button_name, words)
+-- A button of a notice, or the notice with this text itself.
+on press(button_name, notice_text)
 	set seen to ""
 	tell application "System Events" to tell process "NotificationCenter"
 		if (count of windows) is 0 then error "no notice is on the screen"
 		repeat with thing in (entire contents of window 1)
 			try
-				set told to (role of thing) & "|" & my plain(name of thing) & "|" & my plain(description of thing)
+				set told to (role of thing) & "|" & my readable(name of thing) & "|" & my readable(description of thing)
 				set seen to seen & told & "; "
 				repeat with doing in (actions of thing)
-					set seen to seen & "(" & my plain(description of doing) & ") "
+					set seen to seen & "(" & my readable(description of doing) & ") "
 					if button_name is not "" and (description of doing) is button_name then
 						perform doing
 						return "done"
@@ -33,7 +33,7 @@ on press(button_name, words)
 					perform action "AXPress" of thing
 					return "done"
 				end if
-				if words is not "" and (role of thing) is "AXGroup" and told contains words then
+				if notice_text is not "" and (role of thing) is "AXGroup" and told contains notice_text then
 					perform action "AXPress" of thing
 					return "done"
 				end if
@@ -43,7 +43,7 @@ on press(button_name, words)
 	error "not found among: " & seen
 end press
 
-on plain(value)
-	if value is missing value then return ""
-	return value as text
-end plain
+on readable(raw)
+	if raw is missing value then return ""
+	return raw as text
+end readable

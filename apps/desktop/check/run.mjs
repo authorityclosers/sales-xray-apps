@@ -39,15 +39,16 @@ const site = createServer(async (request, answer) => {
     return say(204, {});
   }
   if (url.pathname === "/v1/auth/google/start") {
-    // Only the person's own browser comes here, with the fingerprint the app put on.
-    if (!challenge) heard("browser", { challenge: (challenge = url.searchParams.get("app_challenge")), action: url.searchParams.get("action") });
+    // The person's own browser comes here with the fingerprint the app put on. A page that goes here itself says "same-origin".
+    challenge = url.searchParams.get("app_challenge") ?? challenge;
+    heard("start", { challenge: url.searchParams.get("app_challenge"), action: url.searchParams.get("action"), from: request.headers["sec-fetch-site"] ?? null });
     return say(200, { "content-type": "text/html" }, "<!doctype html><title>Made-up sign-in</title><h1>Made-up sign-in page</h1>");
   }
   if (url.pathname === "/v1/auth/google/app-exchange") {
     const sent = new URLSearchParams(body);
     const good = request.method === "POST" && sent.get("code") === CODE && createHash("sha256").update(sent.get("verifier") ?? "").digest("base64url") === challenge;
     heard("swap", { good });
-    return say(303, { location: `/auth/complete?flow=${FLOW}&auth_result=${good ? "success" : "failed"}`, ...(good && { "set-cookie": "__Host-ac_session=made-up; Path=/; Secure; HttpOnly; SameSite=Lax" }) });
+    return say(303, { location: `/auth/complete?flow=${FLOW}&auth_result=${good ? "success" : "failed"}`, ...(good && { "set-cookie": "__Host-ac_session=made-up; Path=/; Max-Age=600; Secure; HttpOnly; SameSite=Lax" }) });
   }
   if (url.pathname === "/auth/complete") heard("complete", { result: url.searchParams.get("auth_result"), session: /__Host-ac_session=made-up/.test(request.headers.cookie ?? "") });
   return say(["/", "/leads", "/chats", "/auth/complete"].includes(url.pathname) ? 200 : 404, { "content-type": "text/html" }, page);
@@ -59,6 +60,29 @@ const run = (program, ...args) => execFileSync(program, args, { encoding: "utf8"
 const script = (...args) => (mac ? run("osascript", path.join(here, "mac.applescript"), ...args) : run("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(here, "windows.ps1"), ...args));
 const binary = mac ? path.join(app, "Contents/MacOS/sales-xray-desktop") : app;
 const start = (...args) => spawn(binary, args, { stdio: "ignore" });
+/** The first start as a person does it. */
+async function open() {
+  if (!mac) return start().pid;
+  run("open", "-n", "-a", app);
+  await wait(2000);
+  return Number(run("pgrep", "-f", binary).split("\n")[0]);
+}
+const runs = (pid) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+/** A cookie marked "Secure" is not sent to a plain http page on a Mac, so there the window's own store is looked at. */
+const stored = () => mac && ["WebKit", "HTTPStorages"].some((place) => {
+  try {
+    return run("grep", "-rl", "__Host-ac_session", path.join(process.env.HOME, "Library", place)).includes("salesxray.desktop.check");
+  } catch (reason) {
+    // "grep" ends with an error when a folder is closed to it, and still names what it found.
+    return String(reason.stdout ?? "").includes("salesxray.desktop.check");
+  }
+});
 const picture = (name) => {
   const file = path.join(folder, `${system}-${name}.png`);
   if (mac) run("screencapture", "-x", file);
@@ -96,7 +120,7 @@ async function step(words, must, does) {
     note("yes", words);
   } catch (reason) {
     if (must) failed = true;
-    note(must ? "NO ": "not shown here", `${words}: ${String(reason.message).split("\n").slice(0, 3).join(" ")}`);
+    note(must ? "NO" : "not shown here", `${words}: ${String(reason.message).split("\n").slice(0, 3).join(" ").slice(-700)}`);
   }
 }
 const same = (is, should) => {
@@ -115,8 +139,7 @@ const waits = {
 };
 
 await new Promise((ready) => site.listen(4173, "localhost", ready));
-let first = start();
-first.on("exit", (code) => heard("ended", code));
+const first = await open();
 
 await step("the page opens and the app answers it", true, async () => {
   await hears("at", (place) => place === "/", 0, 40);
@@ -125,10 +148,14 @@ await step("the page opens and the app answers it", true, async () => {
 await step("three chats wait: the number is given to the icon", true, async () => {
   await ask("state", waits);
   await wait(3000);
-  picture("number");
 });
-// A Mac asks the person once whether this app may show notices.
-if (mac) await step("the Mac's own question about notices is answered with Allow", false, async () => script("allow"));
+// A Mac asks the person once whether this app may show notices and a number on the Dock.
+if (mac) {
+  picture("question");
+  await step("the Mac's own question about notices is answered with Allow", false, async () => script("allow"));
+  await wait(2000);
+}
+picture("number");
 await step("back and forward", false, async () => {
   for (const place of ["/leads", "/chats"]) {
     const from = events.length;
@@ -138,20 +165,20 @@ await step("back and forward", false, async () => {
   }
   for (const [key, place] of [["back", "/leads"], ["forward", "/chats"]]) {
     const from = events.length;
-    script(key, String(first.pid));
+    script(key, String(first));
     await hears("at", (at) => at === place, from);
   }
 });
 await step("the search key", false, async () => {
   const from = events.length;
-  script("search", String(first.pid));
+  script("search", String(first));
   await hears("hears", (word) => word.search === true, from);
 });
 await step("the window is put away and the app goes on", false, async () => {
   const from = events.length;
-  script("close", String(first.pid));
+  script("close", String(first));
   await hears("hears", (word) => word.front === false, from);
-  same(first.exitCode, null);
+  same(runs(first), true);
 });
 await step("a notice is taken", true, async () => {
   same(await ask("notice", { key: "check-1", title: "Asha Rao", body: "Is the flat still free?", open: CHAT }), true);
@@ -171,8 +198,7 @@ await step("a click on the notice opens its chat", false, async () => {
 await step("a sign-in opens in the browser, and the window says so", true, async () => {
   const from = events.length;
   await ask("go", `/v1/auth/google/start?action=authenticate&return_path=${encodeURIComponent(`/auth/complete?flow=${FLOW}`)}`);
-  const { challenge } = await hears("browser", () => true, from, 60);
-  same(challenge?.length, 43);
+  same((await hears("start", (asked) => asked.challenge, from, 90)).challenge.length, 43);
   await wait(5000);
   start();
   await wait(2500);
@@ -186,17 +212,21 @@ await step("the way back signs in: the code is swapped with the app's own word",
   await wait(1500);
   picture("signed-in");
 });
-await step("the session is in the window", false, async () => same(events.findLast((event) => event.word === "complete")?.value.session, true));
+await step("only the browser asked for the sign-in, not the window", false, async () => same(events.filter((event) => event.word === "start" && !event.value.challenge).length, 0));
+await step("the session is in the window", !mac, async () => {
+  if (events.findLast((event) => event.word === "complete")?.value.session) return;
+  for (let left = 10; left > 0 && !stored(); left--) await wait(1000);
+  same(stored(), true);
+});
 await step("the panel shows who waits", true, async () => {
   await ask("state", waits);
   start("--panel");
   await wait(4000);
   picture("panel-waits");
 });
-await step("the app is still the first one", true, async () => same(first.exitCode, null));
+await step("the app is still the first one", true, async () => same(runs(first), true));
 
-first.removeAllListeners("exit");
-first.kill();
+if (runs(first)) process.kill(first);
 site.close();
 site.closeAllConnections();
 appendFileSync(report, `\n${events.map(({ word, value }) => `${word} ${JSON.stringify(value)}`).join("\n")}\n`);
