@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Made-up page</title>
+    <style>
+      body { margin: 0; font: 18px/1.5 system-ui, sans-serif; color: #17211f; background: #f2f3f7; }
+      main { max-width: 640px; margin: 12vh auto; padding: 0 24px; }
+      h1 { font-size: 40px; margin: 0 0 8px; }
+      li { color: #44524f; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p>Made-up page for the check. No real account, no real people.</p>
+      <h1 id="place"></h1>
+      <ul id="heard"></ul>
+    </main>
+    <script>
+      // The page the app is tried with (check/run.mjs): it does what it is asked and says what it hears.
+      const said = (word, value) => fetch("/said", { method: "POST", body: JSON.stringify({ word, value }) });
+      const names = { "/": "Home", "/leads": "Leads", "/chats": "Chats", "/auth/complete": "Signed in" };
+      const at = () => {
+        document.getElementById("place").textContent = location.hash.startsWith("#chat=") ? "The chat with Asha Rao" : names[location.pathname];
+        said("at", location.pathname + location.hash);
+      };
+      const does = {
+        about: () => SXComputer.about(),
+        state: (value) => SXComputer.state(value),
+        notice: (value) => SXComputer.notice(value),
+        ask: (words) => confirm(words),
+        print: () => window.print(),
+        pay: () => void document.body.append(Object.assign(document.createElement("iframe"), { src: "http://localhost:4174/pay", width: 300, height: 60, onload() { this.focus(); } })),
+        go: (place) => void setTimeout(() => location.assign(place), 50),
+      };
+      addEventListener("sx-computer", (event) => {
+        event.preventDefault();
+        const { open } = event.detail;
+        if (open) history.pushState({}, "", open), at();
+        said("hears", event.detail);
+      });
+      addEventListener("message", (event) => event.origin === "http://localhost:4174" && said("pay", event.data));
+      addEventListener("pageshow", at);
+      addEventListener("popstate", at);
+      (async () => {
+        for (;;) {
+          const ask = await fetch("/next").then((answer) => answer.json()).catch(() => null);
+          if (ask) {
+            document.getElementById("heard").append(Object.assign(document.createElement("li"), { textContent: ask.word }));
+            try { said("answer", { word: ask.word, value: (await does[ask.word](ask.value)) ?? null }); } catch (reason) { said("refused", { word: ask.word, value: String(reason) }); }
+          }
+          await new Promise((next) => setTimeout(next, 250));
+        }
+      })();
+    </script>
+  </body>
+</html>

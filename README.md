@@ -15,7 +15,7 @@ This repo holds app code and build workflows only. The web app, the server and e
 - **Android** places a lead's call from the app, fills in "How did it go?" from the phone's call history, and offers the phone's own recording for analysis. See [apps/phone/README.md](apps/phone/README.md).
 - **iPhone** is the same shell. It builds for the Simulator and as an App Store archive; TestFlight and the App Store need the Apple Developer Program. See [apps/phone/APP-STORE.md](apps/phone/APP-STORE.md).
 - **Chrome** adds leads to Sales XRay from any page with a right-click. It makes no network requests and keeps no sign-in. See [apps/chrome/README.md](apps/chrome/README.md).
-- **Mac and Windows** open Sales XRay in its own window. Tray, alerts and call recording come later. The Microsoft Store package and listing are in [apps/desktop/MICROSOFT-STORE.md](apps/desktop/MICROSOFT-STORE.md).
+- **Mac and Windows** open Sales XRay in its own window, with the number of waiting chats, notices, a menu bar panel and a search key ([apps/desktop/README.md](apps/desktop/README.md)). Call recording comes later. The Microsoft Store package and listing are in [apps/desktop/MICROSOFT-STORE.md](apps/desktop/MICROSOFT-STORE.md).
 
 ## Builds
 

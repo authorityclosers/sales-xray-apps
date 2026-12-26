@@ -9,10 +9,22 @@
         "url": "https://salesxray-dev.authorityclosers.com/",
         "width": 1280,
         "height": 820,
-        "minWidth": 900,
-        "minHeight": 600,
-        "center": true
+        "minWidth": 420,
+        "minHeight": 560,
+        "center": true,
+        "create": false,
+        "visible": false,
+        "dragDropEnabled": false,
+        "backgroundThrottling": "disabled",
+        "titleBarStyle": "Transparent",
+        "hiddenTitle": true
       }
-    ]
+    ],
+    "security": {
+      "capabilities": [
+        "page-dev",
+        "own"
+      ]
+    }
   }
 }

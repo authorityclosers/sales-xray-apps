@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "own",
+  "description": "The app's own bundled pages: the start and no-internet page, the page during a sign-in in the browser, and the menu bar panel.",
+  "windows": ["main", "panel"],
+  "local": true,
+  "permissions": ["allow-again", "allow-leave", "allow-reopen", "allow-panel", "allow-size", "allow-close", "allow-place", "allow-find", "allow-login", "allow-hotkey", "allow-update"]
+}
