@@ -144,7 +144,7 @@ async function step(words, must, does) {
     note("yes", words);
   } catch (reason) {
     if (must) failed = true;
-    note(must ? "NO" : "not shown here", `${words}: ${String(reason.message).split("\n").slice(0, 3).join(" ").slice(-1800)}`);
+    note(must ? "NO" : "not shown here", `${words}: ${String(reason.message).split("\n").join(" ").slice(-1800)}`);
   }
 }
 const same = (is, should) => {
@@ -171,6 +171,13 @@ if (mac) {
     heard("notices", String(reason.stderr).trim());
   }
   await wait(5000);
+  // The Mac's own notices would lie over the pictures.
+  try {
+    for (let n = 0; n < 4; n++) {
+      script("clear");
+      await wait(1000);
+    }
+  } catch {}
 }
 // Some faults show in one start out of many.
 await step("ten starts one after the other, and the app stays", true, async () => {
@@ -200,9 +207,6 @@ await step("three chats wait: the number is given to the icon", true, async () =
 if (mac) {
   picture("question");
   await step("the Mac's own question about notices is answered with Allow", false, async () => script("allow"));
-  try {
-    heard("system", run("/bin/sh", "-c", "pgrep -lf NotificationCenter; log show --last 1m --style compact --predicate 'process == \"usernoted\" OR process == \"NotificationCenter\"' | grep -i salesxray | tail -12 | cut -c1-260"));
-  } catch {}
   await wait(2000);
 }
 picture("number");
@@ -232,7 +236,8 @@ await step("the window is put away and the app goes on", false, async () => {
 });
 await step("a notice is taken", true, async () => {
   same(await ask("notice", { key: "check-1", title: "Asha Rao", body: "Is the flat still free?", open: CHAT }), true);
-  await wait(2500);
+  // A Mac takes it away again after five seconds.
+  await wait(mac ? 1000 : 2500);
   picture("notice");
 });
 await step("a click on the notice opens its chat", !mac, async () => {

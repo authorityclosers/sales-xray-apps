@@ -1,6 +1,7 @@
 -- The hand on the screen for check/run.mjs on a Mac: keys, and the notices at the top right.
 on run argv
 	set what to item 1 of argv
+	if what is "clear" then return press("Close", "")
 	if what is "allow" then return press("Allow", "")
 	if what is "notice" then return press("", item 2 of argv)
 	tell application "System Events"
@@ -19,12 +20,14 @@ on press(button_name, notice_text)
 	tell application "System Events"
 		if (count of windows of process "NotificationCenter") is 0 then error "no notice is on the screen"
 		set things to my all_of(window 1 of process "NotificationCenter", 1)
+		set holder to missing value
 		repeat with one in things
 			set thing to contents of one
 			set told to my told_by(thing)
 			set seen to seen & told
 			try
 				repeat with doing in (actions of thing)
+					if (name of doing) is "AXPress" then set holder to thing
 					set act to my readable(name of doing) & "/" & my readable(description of doing)
 					set seen to seen & " (" & act & ")"
 					if button_name is not "" and act contains button_name and act does not contain "Don" then
@@ -38,8 +41,9 @@ on press(button_name, notice_text)
 				perform action "AXPress" of thing
 				return "done"
 			end if
-			if notice_text is not "" and told contains notice_text and told does not start with "AXStaticText" then
-				perform action "AXPress" of thing
+			-- The text is a part of the notice; the notice around it takes the click.
+			if notice_text is not "" and told contains notice_text and holder is not missing value then
+				perform action "AXPress" of holder
 				return "done"
 			end if
 		end repeat

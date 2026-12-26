@@ -30,6 +30,8 @@ pub struct Window {
     /// A payment or a file picker is open in the page (`links::holds_others`).
     others: AtomicBool,
     zoom: Mutex<Option<f64>>,
+    /// The address of the last page. The window itself must not be asked before it has one: on a Mac that ends the app.
+    at: Mutex<Option<Url>>,
 }
 
 pub fn window(handle: &AppHandle) -> Option<WebviewWindow> { handle.get_webview_window(MAIN) }
@@ -37,7 +39,7 @@ pub fn window(handle: &AppHandle) -> Option<WebviewWindow> { handle.get_webview_
 pub fn site(handle: &AppHandle) -> Url {
     match &handle.config().app.windows[0].url { WebviewUrl::External(url) => url.clone(), _ => unreachable!("the window's address is a site") }
 }
-fn on_site(handle: &AppHandle, win: &WebviewWindow) -> bool { win.url().is_ok_and(|url| links::same_site(&url, &site(handle))) }
+fn on_site(handle: &AppHandle) -> bool { app(handle).window.at.lock().unwrap().as_ref().is_some_and(|url| links::same_site(url, &site(handle))) }
 fn own(page: &str) -> Url {
     let home = if cfg!(windows) { "http://tauri.localhost/" } else { "tauri://localhost/" };
     Url::parse(&format!("{home}{page}")).expect("the app's own page")
@@ -113,6 +115,7 @@ fn allowed(handle: &AppHandle, url: &Url, new_window: bool) -> bool {
 fn arrived(win: &WebviewWindow, event: PageLoadEvent, url: &Url) {
     let handle = win.app_handle();
     let site = site(handle);
+    *app(handle).window.at.lock().unwrap() = Some(url.clone());
     if links::own_page(url) || links::same_site(url, &site) {
         if matches!(event, PageLoadEvent::Started) { app(handle).window.others.store(false, Ordering::Relaxed); }
         if matches!(event, PageLoadEvent::Finished) {
@@ -190,22 +193,22 @@ fn reachable(site: &Url) -> bool {
 pub fn go(handle: &AppHandle, place: &str) {
     front(handle);
     let Some(win) = window(handle) else { return };
-    if !on_site(handle, &win) { return enter(handle, place.to_string()); }
+    if !on_site(handle) { return enter(handle, place.to_string()); }
     tell(&win, "open", &serde_json::json!(place));
 }
 /// Opens a page anew, for the end of a Connect: the page reads what came back while it loads.
 pub fn load(handle: &AppHandle, place: &str) {
     front(handle);
     let Some(win) = window(handle) else { return };
-    if !on_site(handle, &win) { return enter(handle, place.to_string()); }
+    if !on_site(handle) { return enter(handle, place.to_string()); }
     tell(&win, "load", &serde_json::json!(place));
 }
 pub fn search(handle: &AppHandle) {
     front(handle);
     let Some(win) = window(handle) else { return };
-    if on_site(handle, &win) { tell(&win, "search", &serde_json::Value::Null); }
+    if on_site(handle) { tell(&win, "search", &serde_json::Value::Null); }
 }
-fn say_front(win: &WebviewWindow, front: bool) { if on_site(win.app_handle(), win) { tell(win, "front", &serde_json::json!(front)); } }
+fn say_front(win: &WebviewWindow, front: bool) { if on_site(win.app_handle()) { tell(win, "front", &serde_json::json!(front)); } }
 /// A word to bridge.js, which knows what to do with it. The value is JSON, so it can't become a command.
 fn tell(win: &WebviewWindow, word: &str, value: &serde_json::Value) { let _ = win.eval(format!("window.__sxComputerHears?.({word:?},{value})")); }
 
@@ -224,11 +227,11 @@ fn appear(win: &WebviewWindow) { if app(win.app_handle()).window.coming.swap(fal
 pub fn step(handle: &AppHandle, what: &str) {
     let Some(win) = window(handle) else { return };
     match what {
-        "back" if on_site(handle, &win) => { let _ = win.eval("history.back()"); }
-        "forward" if on_site(handle, &win) => { let _ = win.eval("history.forward()"); }
+        "back" if on_site(handle) => { let _ = win.eval("history.back()"); }
+        "forward" if on_site(handle) => { let _ = win.eval("history.forward()"); }
         "reload" => {
             // Through the start, so that a reload without internet doesn't end on an empty page.
-            let place = win.url().ok().filter(|url| links::same_site(url, &site(handle))).map(|url| url.as_str()[url.origin().ascii_serialization().len()..].to_string());
+            let place = on_site(handle).then(|| win.url().ok()).flatten().filter(|url| links::same_site(url, &site(handle))).map(|url| url.as_str()[url.origin().ascii_serialization().len()..].to_string());
             let handle = handle.clone();
             // Looking for the site can take seconds without internet; the window must not stand still for it.
             std::thread::spawn(move || match place {
