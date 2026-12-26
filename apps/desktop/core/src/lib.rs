@@ -4,6 +4,7 @@ pub mod mark;
 pub mod page;
 pub mod place;
 pub mod sign_in;
+pub mod toast;
 
 #[cfg(test)]
 fn site() -> url::Url {

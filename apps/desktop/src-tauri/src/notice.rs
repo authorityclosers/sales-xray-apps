@@ -6,6 +6,12 @@ use tauri::AppHandle;
 pub fn plain(handle: &AppHandle, title: &str, body: &str) { send(handle, title.to_string(), body.to_string(), None); }
 pub fn show(handle: &AppHandle, notice: Notice) { send(handle, notice.title, notice.body, Some(notice.open)); }
 fn clicked(handle: &AppHandle, place: Option<&str>) { match place { Some(place) => window::go(handle, place), None => window::front(handle) } }
+/// A click that comes back as a link (Windows). False: the link is not of a notice.
+pub fn opened(handle: &AppHandle, link: &str) -> bool {
+    let known = crate::app(handle).notices.lock().unwrap().opened(link);
+    if let Some(place) = &known { clicked(handle, place.as_deref()); }
+    known.is_some()
+}
 
 #[cfg(target_os = "macos")]
 mod system {
@@ -35,8 +41,9 @@ mod system {
 mod system {
     use super::*;
     use crate::outside::set_registry;
+    use sales_xray_desktop_core::toast;
     use tauri::Manager;
-    use tauri_winrt_notification::{Sound, Toast};
+    use windows::{core::{Result, HSTRING}, Data::Xml::Dom::XmlDocument, UI::Notifications::{ToastNotification, ToastNotificationManager}};
     #[link(name = "kernel32")]
     extern "system" { fn GetCurrentApplicationUserModelId(length: *mut u32, id: *mut u16) -> i32; }
     /// The copy from the Microsoft Store has a name of its own; under another one Windows shows nothing of it.
@@ -46,23 +53,34 @@ mod system {
         let answer = unsafe { GetCurrentApplicationUserModelId(&mut length, id.as_mut_ptr()) };
         (answer == 0 && (2..=256).contains(&length)).then(|| String::from_utf16_lossy(&id[..length as usize - 1]))
     }
-    /// The name and the icon of this app for its notices: without them Windows forgets who to tell about a click. The Store's copy brings its own.
+    /// The installers put the app into the Start menu, under its own identifier.
+    fn in_start_menu(name: &str) -> bool {
+        ["APPDATA", "ProgramData"].iter().filter_map(std::env::var_os).any(|root| {
+            let programs = std::path::PathBuf::from(root).join(r"Microsoft\Windows\Start Menu\Programs");
+            [format!("{name}.lnk"), format!(r"{name}\{name}.lnk")].iter().any(|link| programs.join(link).exists())
+        })
+    }
+    /// Windows takes the name and the icon of a notice from the Start menu, or from the Store's copy. Only without both are
+    /// they written down here: Windows shows such an icon in turned colours when the screen is light.
     pub fn prepare(handle: &AppHandle) {
-        if store_id().is_some() { return; }
+        let name = handle.config().product_name.as_deref().unwrap_or("Sales XRay");
+        if store_id().is_some() || in_start_menu(name) { return; }
         let key = format!(r"HKCU\Software\Classes\AppUserModelId\{}", handle.config().identifier);
-        set_registry(&key, "DisplayName", handle.config().product_name.as_deref().unwrap_or("Sales XRay"));
-        // On a ground that is dark, or not named, Windows turns the colours of the icon round when the screen is light.
-        set_registry(&key, "IconBackgroundColor", "FFDDDDDD");
+        set_registry(&key, "DisplayName", name);
         let Ok(folder) = handle.path().app_local_data_dir() else { return };
         let icon = folder.join("notice.png");
         if std::fs::create_dir_all(&folder).is_ok() && std::fs::write(&icon, include_bytes!("../icons/128x128.png")).is_ok() { set_registry(&key, "IconUri", &icon.to_string_lossy()); }
     }
+    fn put_up(id: &str, text: &str) -> Result<()> {
+        let written = XmlDocument::new()?;
+        written.LoadXml(&HSTRING::from(text))?;
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(id))?.Show(&ToastNotification::CreateToastNotification(&written)?)
+    }
     pub fn ask() {}
     pub fn send(handle: &AppHandle, title: String, body: String, place: Option<String>) {
-        let clicks = handle.clone();
+        let link = crate::app(handle).notices.lock().unwrap().keep(place);
         let id = store_id().unwrap_or_else(|| handle.config().identifier.clone());
-        let _ = Toast::new(&id).title(&title).text1(&body).sound(Some(Sound::Default))
-            .on_activated(move |_| { clicked(&clicks, place.as_deref()); Ok(()) }).show();
+        let _ = put_up(&id, &toast::write(&title, &body, &link));
     }
 }
 

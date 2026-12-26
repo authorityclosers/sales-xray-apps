@@ -12,7 +12,7 @@ mod sign_in;
 mod update;
 mod window;
 
-use sales_xray_desktop_core::{page, sign_in::Started};
+use sales_xray_desktop_core::{page, sign_in::Started, toast};
 use std::sync::{atomic::AtomicBool, Mutex};
 use tauri::{AppHandle, Manager};
 
@@ -21,6 +21,7 @@ use tauri::{AppHandle, Manager};
 pub struct App {
     pub state: Mutex<page::State>,
     pub told: Mutex<page::Told>,
+    pub notices: Mutex<toast::Kept>,
     pub sign_in: Mutex<Option<Started>>,
     pub window: window::Window,
     pub panel: panel::Panel,
@@ -34,7 +35,7 @@ fn launched(handle: &AppHandle, args: &[String]) {
     // For the picture a build takes of its own panel.
     if args.iter().any(|arg| arg == "--panel") { return panel::show(handle, true); }
     match args.iter().skip(1).find(|arg| arg.starts_with(&format!("{}:", sales_xray_desktop_core::sign_in::SCHEME))) {
-        Some(link) => sign_in::returned(handle, link),
+        Some(link) => if !notice::opened(handle, link) { sign_in::returned(handle, link) },
         None => if !args.iter().any(|arg| arg == keep::QUIET) { window::front(handle) },
     }
 }
