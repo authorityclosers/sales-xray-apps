@@ -86,10 +86,11 @@ pub fn build(handle: &AppHandle, show: bool) -> tauri::Result<()> {
 /// The ground of the web app (app/window-colour.ts), so nothing white shows before the first page. The Mac's title bar has it too.
 fn ground(dark: bool) -> tauri::window::Color { if dark { tauri::window::Color(0, 0, 0, 255) } else { tauri::window::Color(242, 243, 247, 255) } }
 fn is_dark(win: &WebviewWindow) -> bool { matches!(win.theme(), Ok(tauri::Theme::Dark)) }
-/// Light or dark, chosen by the person in the app: the title bar follows. `None`: as the computer has it.
+/// Light or dark, chosen by the person in the app: the title bar and the panel follow. `None`: as the computer has it.
 pub fn look(handle: &AppHandle, dark: Option<bool>) {
     let Some(win) = window(handle) else { return };
-    let _ = win.set_theme(dark.map(|dark| if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
+    // Windows keeps it for each window by itself, a Mac for the whole app.
+    for win in handle.webview_windows().values() { let _ = win.set_theme(dark.map(|dark| if dark { tauri::Theme::Dark } else { tauri::Theme::Light })); }
     let _ = win.set_background_color(Some(ground(dark.unwrap_or_else(|| is_dark(&win)))));
 }
 
@@ -119,7 +120,7 @@ fn arrived(win: &WebviewWindow, event: PageLoadEvent, url: &Url) {
             // The number and the names of the person before are not for the one who signs in next.
             if url.path().starts_with("/login") {
                 let dark = app(handle).state.lock().unwrap().dark;
-                crate::bridge::take(handle, page::State { dark, ..page::State::default() });
+                crate::bridge::take(handle, page::State { signed_in: Some(false), dark, ..page::State::default() });
             }
             say_front(win, win.is_focused().unwrap_or(false));
         }

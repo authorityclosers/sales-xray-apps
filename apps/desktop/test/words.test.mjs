@@ -12,6 +12,14 @@ test("the first line answers who waits", () => {
   assert.equal(heading(state({ waiting: 12 })), "12 chats wait");
 });
 
+test("before the app knows, it says nothing about who waits", () => {
+  for (const unknown of [{ signedIn: null, waiting: null }, { waiting: null }]) {
+    assert.equal(heading(state(unknown)), "Sales XRay");
+    assert.equal(more(state(unknown)), 0);
+    assert.deepEqual(start(state(unknown)), { words: "Open Sales XRay", open: "/" });
+  }
+});
+
 test("the green button starts the follow-up first, then the chat that waits longest", () => {
   const next = { name: "Sunil Jadhav", open: "/leads#lead=1" };
   assert.deepEqual(start(state({ next, chats: [chat("Asha Rao")] })), { words: "Start with Sunil", open: "/leads#lead=1" });

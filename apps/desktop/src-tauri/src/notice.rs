@@ -30,8 +30,18 @@ mod system {
     use crate::outside::set_registry;
     use tauri::Manager;
     use tauri_winrt_notification::{Sound, Toast};
-    /// The name and the icon Windows puts on the notices of this app.
+    #[link(name = "kernel32")]
+    extern "system" { fn GetCurrentApplicationUserModelId(length: *mut u32, id: *mut u16) -> i32; }
+    /// The copy from the Microsoft Store has a name of its own; under another one Windows shows nothing of it.
+    fn store_id() -> Option<String> {
+        let (mut length, mut id) = (256_u32, [0_u16; 256]);
+        // Windows writes at most `length` letters and says how many, with the zero at the end; not from the Store: an error.
+        let answer = unsafe { GetCurrentApplicationUserModelId(&mut length, id.as_mut_ptr()) };
+        (answer == 0 && (2..=256).contains(&length)).then(|| String::from_utf16_lossy(&id[..length as usize - 1]))
+    }
+    /// The name and the icon Windows puts on the notices of this app. The Store's copy brings its own.
     pub fn prepare(handle: &AppHandle) {
+        if store_id().is_some() { return; }
         let key = format!(r"HKCU\Software\Classes\AppUserModelId\{}", handle.config().identifier);
         set_registry(&key, "DisplayName", handle.config().product_name.as_deref().unwrap_or("Sales XRay"));
         let Ok(folder) = handle.path().app_local_data_dir() else { return };
@@ -41,7 +51,8 @@ mod system {
     pub fn ask() {}
     pub fn send(handle: &AppHandle, title: String, body: String, place: Option<String>) {
         let clicks = handle.clone();
-        let _ = Toast::new(&handle.config().identifier).title(&title).text1(&body).sound(Some(Sound::Default))
+        let id = store_id().unwrap_or_else(|| handle.config().identifier.clone());
+        let _ = Toast::new(&id).title(&title).text1(&body).sound(Some(Sound::Default))
             .on_activated(move |_| { clicked(&clicks, place.as_deref()); Ok(()) }).show();
     }
 }

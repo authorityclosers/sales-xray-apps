@@ -89,7 +89,7 @@ pub fn bar(handle: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &item(handle, "search", "Search", Some("Cmd+K"))?, &line(handle)?,
         &item(handle, "go:/", "Home", Some("Cmd+1"))?, &item(handle, "go:/leads", "Leads", Some("Cmd+2"))?, &item(handle, "go:/chats", "Chats", Some("Cmd+3"))?,
     ])?;
-    let window = Submenu::with_items(handle, "Window", true, &[&PredefinedMenuItem::minimize(handle, None)?, &PredefinedMenuItem::maximize(handle, Some("Zoom"))?, &line(handle)?, &item(handle, "front", "Sales XRay", None)?])?;
+    let window = Submenu::with_items(handle, "Window", true, &[&PredefinedMenuItem::minimize(handle, None)?, &PredefinedMenuItem::maximize(handle, Some("Zoom"))?, &line(handle)?, &item(handle, "front", "Sales XRay", None)?, &line(handle)?, &PredefinedMenuItem::close_window(handle, None)?])?;
     Menu::with_items(handle, &[&app, &edit, &view, &go, &window])
 }
 

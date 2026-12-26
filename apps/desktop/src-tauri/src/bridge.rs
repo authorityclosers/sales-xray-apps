@@ -8,9 +8,9 @@ use tauri::{AppHandle, WebviewWindow};
 #[tauri::command]
 pub fn state(app: AppHandle, now: page::State) {
     let now = now.checked(&window::site(&app));
-    let signed_in = now.signed_in;
+    let signed_in = now.is_signed_in();
     // Until the person said yes or no the system asks once, when there is somebody to tell something.
-    if signed_in && !self::app(&app).state.lock().unwrap().signed_in { notice::ask(); }
+    if signed_in && !self::app(&app).state.lock().unwrap().is_signed_in() { notice::ask(); }
     take(&app, now);
 }
 
@@ -23,7 +23,7 @@ pub fn take(handle: &AppHandle, now: page::State) {
         (changed, look)
     };
     if look { window::look(handle, now.dark); }
-    if changed { menu::number(handle, now.waiting); panel::refresh(handle); }
+    if changed { menu::number(handle, now.waiting.unwrap_or(0)); panel::refresh(handle); }
 }
 
 /// A chat needs this person. True when it is on the screen now; not while they look at the window, which says it itself.
@@ -32,7 +32,7 @@ pub fn notice(app: AppHandle, window: WebviewWindow, notice: page::Notice) -> bo
     let Some(notice) = notice.checked(&window::site(&app)) else { return false };
     if window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false) { return false; }
     let state = self::app(&app);
-    let signed_in = state.state.lock().unwrap().signed_in;
+    let signed_in = state.state.lock().unwrap().is_signed_in();
     if !signed_in || !state.told.lock().unwrap().may(&notice.key, std::time::Instant::now()) { return false; }
     notice::show(&app, notice);
     true

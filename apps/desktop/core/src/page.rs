@@ -13,10 +13,10 @@ const NOTICES_A_MINUTE: usize = 6;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct State {
-    /// Whether somebody is signed in; without it everything else is dropped.
-    pub signed_in: bool,
-    /// Chats that wait for this person: the number on the icon.
-    pub waiting: u32,
+    /// Whether somebody is signed in; without it everything else is dropped. `None`: no page has said it yet (the start, no internet).
+    pub signed_in: Option<bool>,
+    /// Chats that wait for this person: the number on the icon. `None`: not read yet, which is not the same as nobody.
+    pub waiting: Option<u32>,
     pub chats: Vec<Chat>,
     pub next: Option<Next>,
     /// Light or dark, as the person has the app; the title bar takes the same.
@@ -43,8 +43,9 @@ pub fn words(raw: &str, most: usize) -> String {
 }
 
 impl State {
+    pub fn is_signed_in(&self) -> bool { self.signed_in == Some(true) }
     pub fn checked(self, site: &Url) -> State {
-        if !self.signed_in { return State { dark: self.dark, ..State::default() }; }
+        if !self.is_signed_in() { return State { signed_in: Some(false), dark: self.dark, ..State::default() }; }
         let chats: Vec<Chat> = self.chats.into_iter().filter_map(|chat| {
             let (name, open) = (words(&chat.name, 40), place(&chat.open, site)?);
             (!name.is_empty()).then(|| Chat { name, said: words(&chat.said, 90), since: words(&chat.since, 12), open })
@@ -53,7 +54,7 @@ impl State {
             let (name, open) = (words(&next.name, 40), place(&next.open, site)?);
             (!name.is_empty()).then(|| Next { name, what: words(&next.what, 60), due: words(&next.due, 24), late: next.late, open })
         });
-        State { signed_in: true, waiting: self.waiting.clamp(chats.len() as u32, MOST), chats, next, dark: self.dark }
+        State { signed_in: Some(true), waiting: self.waiting.map(|waiting| waiting.clamp(chats.len() as u32, MOST)), chats, next, dark: self.dark }
     }
 }
 impl Notice {
@@ -88,20 +89,27 @@ mod tests {
     fn chat(name: &str, open: &str) -> Chat { Chat { name: name.into(), said: "Is the flat free?".into(), since: "4 min".into(), open: open.into() } }
     #[test]
     fn signed_out_shows_nothing_of_the_person_before() {
-        let state = State { signed_in: false, waiting: 3, chats: vec![chat("Asha", "/chats")], next: None, dark: None };
-        assert_eq!(state.checked(&site()), State::default());
+        let state = State { signed_in: Some(false), waiting: Some(3), chats: vec![chat("Asha", "/chats")], next: None, dark: None };
+        assert_eq!(state.checked(&site()), State { signed_in: Some(false), ..State::default() });
     }
     #[test]
     fn only_whole_rows_with_a_place_on_the_site_are_shown() {
-        let state = State { signed_in: true, waiting: 1, chats: vec![chat("", "/chats"), chat("Asha", "https://example.com"), chat("Ravi", "/chats#chat=whatsapp:1"), chat("Meera", "/chats")], next: Some(Next { name: "Sunil".into(), open: "javascript:1".into(), ..Next::default() }), dark: None }.checked(&site());
+        let state = State { signed_in: Some(true), waiting: Some(1), chats: vec![chat("", "/chats"), chat("Asha", "https://example.com"), chat("Ravi", "/chats#chat=whatsapp:1"), chat("Meera", "/chats")], next: Some(Next { name: "Sunil".into(), open: "javascript:1".into(), ..Next::default() }), dark: None }.checked(&site());
         assert_eq!(state.chats.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Ravi", "Meera"]);
-        assert_eq!(state.waiting, 2, "never fewer than the rows on show");
+        assert_eq!(state.waiting, Some(2), "never fewer than the rows on show");
         assert_eq!(state.next, None);
     }
     #[test]
     fn four_rows_at_most_and_the_number_stays_true() {
-        let state = State { signed_in: true, waiting: 12, chats: (0..9).map(|n| chat(&format!("Lead {n}"), "/chats")).collect(), next: None, dark: None }.checked(&site());
-        assert_eq!((state.chats.len(), state.waiting), (4, 12));
+        let state = State { signed_in: Some(true), waiting: Some(12), chats: (0..9).map(|n| chat(&format!("Lead {n}"), "/chats")).collect(), next: None, dark: None }.checked(&site());
+        assert_eq!((state.chats.len(), state.waiting), (4, Some(12)));
+    }
+    #[test]
+    fn not_read_yet_is_not_nobody() {
+        assert_eq!((State::default().signed_in, State::default().waiting), (None, None));
+        let state = serde_json::from_str::<State>(r#"{"signedIn":true,"waiting":null,"chats":[],"next":null,"dark":true}"#).unwrap().checked(&site());
+        assert_eq!((state.signed_in, state.waiting), (Some(true), None));
+        assert_eq!(serde_json::to_value(State::default()).unwrap()["signedIn"], serde_json::Value::Null);
     }
     #[test]
     fn words_are_one_clean_line_cut_at_a_word() {
