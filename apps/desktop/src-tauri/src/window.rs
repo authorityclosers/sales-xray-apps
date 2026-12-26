@@ -76,6 +76,7 @@ pub fn build(handle: &AppHandle, show: bool) -> tauri::Result<()> {
         })
         .on_navigation(move |url| allowed(&going, url, false))
         .on_new_window(move |url, _| {
+            eprintln!("window: {:?}", links::goes(&url, &self::site(&opening), true));
             // Only a window that stays tied to its payment can tell it how things went.
             if links::goes(&url, &self::site(&opening), true) == Goes::Payment {
                 #[cfg(target_os = "macos")]

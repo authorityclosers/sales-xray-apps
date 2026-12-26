@@ -63,7 +63,11 @@ addEventListener("focus", () => tell({ ready: true }), { once: true });
 addEventListener("keydown", () => {
   const bank = window.open("", "popup_1", "width=700,height=480,left=160,top=120");
   tell({ window: Boolean(bank), named: !String(window.open).includes("native") });
-  if (!bank) return;
+  if (!bank) {
+    const tries = [["http://localhost:4174/bank", "p2", "width=300"], ["about:blank#payment", "p3"], ["about:blank#payment"], ["http://localhost:4174/pay"]].map((all) => Boolean(window.open(...all)));
+    setTimeout(() => tell({ tries: tries.join() }), 2000);
+    return;
+  }
   bank.document.write("<p>One moment</p>");
   addEventListener("message", ({ data, source }) => {
     if (source !== bank || !data.paid) return;
@@ -93,7 +97,7 @@ const start = (...args) => spawn(binary, args, { stdio: "ignore" });
 /** The first start as a person does it. */
 async function open() {
   if (!mac) return start().pid;
-  run("open", "-n", "-a", app);
+  run("open", "-n", "--stderr", "/tmp/sx-check.log", "-a", app);
   for (let left = 150; left > 0; left--) {
     await wait(200);
     try {
@@ -310,7 +314,16 @@ await step("a payment opens its bank in a second window, gets its answer and clo
   await ask("pay");
   await hears("pay", (word) => word.ready, from);
   script("yes", String(first));
-  same(await hears("pay", (word) => "window" in word, from), { window: true, named: true });
+  const word = await hears("pay", (word) => "window" in word, from);
+  if (!word.window) {
+    await wait(5000);
+    picture("payment-no");
+    if (mac) {
+      heard("log", { said: readFileSync("/tmp/sx-check.log", "utf8") });
+      heard("system", { said: run("bash", "-c", `log show --last 1m --info --predicate 'process CONTAINS "sales-xray" OR process CONTAINS "WebContent"' | grep -iE 'createNewPage|new page|window|popup|exception' | tail -40 | cut -c1-300`) });
+    }
+  }
+  same(word, { window: true, named: true });
   same(await hears("bank", () => true, from), { method: "POST", amount: "499" });
   await wait(2500);
   picture("payment");
