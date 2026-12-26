@@ -55,6 +55,12 @@ test("the bundled pages ask only for words the app knows", () => {
   for (const word of said) assert.ok(words("own").includes(word), word);
 });
 
+test("the panel's page and its window know the same greatest height", () => {
+  const most = /height\.clamp\(80\.0, (\d+)\.0\)/.exec(read("src-tauri/src/panel.rs"))[1];
+  assert.ok(read("www/app.css").includes(`max-height: ${most}px`));
+  assert.ok(read("www/panel.js").includes(`Math.min(${most}, screen.availHeight - 16)`));
+});
+
 test("updates come only from this repository, signed and for the very version", () => {
   const { updater } = live.plugins;
   assert.deepEqual(updater.endpoints, ["https://github.com/authorityclosers/sales-xray-apps/releases/download/sales-xray-desktop-latest/latest-{{target}}.json"]);

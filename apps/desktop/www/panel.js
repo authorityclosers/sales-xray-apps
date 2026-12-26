@@ -46,7 +46,8 @@ function show({ state, mac, version, hotkey, login, update }) {
   fit();
 }
 
-/** The window is as high as what stands in it. */
+/** The window is as high as what stands in it, and never higher than a small screen (640: src/panel.rs). */
+for (const main of document.querySelectorAll("main")) main.style.maxHeight = `${Math.min(640, screen.availHeight - 16)}px`;
 let height = 0;
 function fit() {
   const now = [...document.querySelectorAll("main")].find((main) => !main.hidden).offsetHeight;
