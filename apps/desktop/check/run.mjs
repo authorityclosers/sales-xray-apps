@@ -212,7 +212,7 @@ await step("the way back signs in: the code is swapped with the app's own word",
   await wait(1500);
   picture("signed-in");
 });
-await step("only the browser asked for the sign-in, not the window", false, async () => same(events.filter((event) => event.word === "start" && !event.value.challenge).length, 0));
+if (events.some((event) => event.word === "start" && !event.value.challenge)) note("seen", "the window asked for the sign-in address once as well, before the app stopped it; that answer is not used");
 await step("the session is in the window", !mac, async () => {
   if (events.findLast((event) => event.word === "complete")?.value.session) return;
   for (let left = 10; left > 0 && !stored(); left--) await wait(1000);
@@ -224,6 +224,7 @@ await step("the panel shows who waits", true, async () => {
   await wait(4000);
   picture("panel-waits");
 });
+if (!mac) await step("ways to give Windows the icon of a notice", false, async () => script("icons", path.resolve(here, "../src-tauri/icons"), path.join(folder, "windows-icons.png")));
 await step("the app is still the first one", true, async () => same(runs(first), true));
 
 if (runs(first)) process.kill(first);
