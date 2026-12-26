@@ -26,6 +26,7 @@ switch ($What) {
   "back" { Send-Keys "%{LEFT}" }
   "forward" { Send-Keys "%{RIGHT}" }
   "search" { Send-Keys "^%s" }
+  "yes" { Send-Keys "{ENTER}" }
   "close" { if (-not (Get-Process -Id ([int] $One)).CloseMainWindow()) { throw "The app has no window to close" } }
   "notice" {
     # Win+N: the list of notices. A server keeps new ones there and shows no banner.

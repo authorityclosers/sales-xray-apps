@@ -20,13 +20,14 @@ What it adds:
 | --- | --- |
 | `core` | Every decision (which link goes where, what comes back from a sign-in, what a page may say, where the window stands), without a window. Its tests: `cargo test --manifest-path core/Cargo.toml` |
 | `src-tauri` | The app around it: windows, menus, notices, updates |
+| `src-tauri/payment.js` | Names the second window of a payment, so that the app lets it open |
 | `src-tauri/bridge.js` | The only words between the site and the app: `state`, `notice`, `signIn`, `about` |
-| `src-tauri/capabilities` | Who may say which word. The site has those four; no other address has any |
+| `src-tauri/capabilities` | Who may say which word. The site has those four and may print itself; no other address has any |
 | `www` | The app's own pages: start and no internet, "Finish in your browser", the panel |
 | `test` | `node --test test/*.test.mjs` |
-| `check` | A made-up local page and the steps that try the built app with it: number, notice, back and forward, search key, sign-in through the browser. `desktop.yml` runs them; the results are `macos-check.txt` and `windows-check.txt` |
+| `check` | A made-up local page and the steps that try the built app with it: no network, number, notice, back and forward, search key, a payment's second window, sign-in through the browser. `desktop.yml` runs them; the results are `macos-check.txt` and `windows-check.txt` |
 
-The window shows one address and nothing else. A link to another address opens in the browser; a program's own address opens nothing. The page can't read files, start programs or see the computer.
+The window shows one address and nothing else. A link to another address opens in the browser; a program's own address opens nothing. The page can't read files, start programs or see the computer. One exception: a payment (Razorpay's frame) may open its bank in a second window. That window has none of the site's words, shows the bank's address in its title and closes with the payment.
 
 What the page says (`SXComputer.state(…)`, `SXComputer.notice(…)`) is checked and cut in `core/src/page.rs`, stays in memory only, and goes when the person signs out. The page hears the app as a `sx-computer` event on `window`: `{open: "/place"}`, `{search: true}`, `{front: true}`. It answers with `preventDefault()`; a page that doesn't is moved the plain way.
 

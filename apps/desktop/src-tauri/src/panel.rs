@@ -63,16 +63,25 @@ fn hide(handle: &AppHandle) {
     app(handle).panel.0.lock().unwrap().hidden = Some(Instant::now());
 }
 fn stand(handle: &AppHandle, win: &WebviewWindow) {
-    let icon = handle.tray_by_id(menu::TRAY).and_then(|tray| tray.rect().ok().flatten()).map(|rect| { let (at, size) = (rect.position.to_physical::<f64>(1.0), rect.size.to_physical::<f64>(1.0)); Screen { x: at.x, y: at.y, width: size.width, height: size.height } });
-    let monitor = icon.and_then(|icon| handle.monitor_from_point(icon.x, icon.y).ok().flatten()).or_else(|| handle.primary_monitor().ok().flatten());
+    // Twice: a window that comes to a screen with other pixels changes its size on the way.
+    for _ in 0..2 { stand_once(handle, win); }
+}
+/// Everything as window.rs counts it: a Mac in points on every screen, Windows in the pixels of one large desk.
+fn stand_once(handle: &AppHandle, win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    let by = crate::mac::icon_scale(handle);
+    #[cfg(not(target_os = "macos"))]
+    let by = 1.0;
+    let icon = handle.tray_by_id(menu::TRAY).and_then(|tray| tray.rect().ok().flatten()).map(|rect| { let (at, size) = (rect.position.to_physical::<f64>(1.0), rect.size.to_physical::<f64>(1.0)); Screen { x: at.x / by, y: at.y / by, width: size.width / by, height: size.height / by } });
+    let monitor = icon.and_then(|icon| handle.monitor_from_point(icon.x + icon.width / 2.0, icon.y + icon.height / 2.0).ok().flatten()).or_else(|| handle.primary_monitor().ok().flatten());
     let (Some(monitor), Ok(size)) = (monitor, win.outer_size()) else { return };
-    let area = monitor.work_area();
-    let screen = Screen { x: f64::from(area.position.x), y: f64::from(area.position.y), width: f64::from(area.size.width), height: f64::from(area.size.height) };
+    let screen = window::screen(&monitor);
+    let own = window::unit(win.scale_factor().unwrap_or(1.0));
     // An icon Windows keeps behind the little arrow has no place of its own: then the corner.
     let corner = Screen { x: screen.x + screen.width, y: if cfg!(windows) { screen.y + screen.height } else { screen.y }, width: 0.0, height: 0.0 };
     let icon = icon.filter(|icon| icon.width > 0.0).unwrap_or(corner);
-    let (x, y) = place::panel(icon, (f64::from(size.width), f64::from(size.height)), screen, !cfg!(windows));
-    let _ = win.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+    let (x, y) = place::panel(icon, (f64::from(size.width) / own, f64::from(size.height) / own), screen, !cfg!(windows));
+    let _ = if cfg!(target_os = "macos") { win.set_position(tauri::LogicalPosition::new(x, y)) } else { win.set_position(tauri::PhysicalPosition::new(x as i32, y as i32)) };
 }
 
 /// On a Mac the panel is a usual window with its bar laid over the page, so the system gives it its round corners and its

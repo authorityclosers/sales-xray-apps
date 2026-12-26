@@ -1,11 +1,12 @@
-// Tries the app with a made-up page on this computer: the number, a notice and what a click on it opens, back and
-// forward, the search key, and a sign-in through the browser and back. No live site, no account, no real people.
+// Tries the app with a made-up page on this computer: no network, the number, a notice and what a click on it opens, back
+// and forward, the search key, a payment with a second window, and a sign-in through the browser and back. No live site, no account, no real people.
 // desktop.yml runs it on GitHub's machines with the build from check/tauri.check.conf.json.
 // Run: node check/run.mjs <the app> <folder for the pictures>
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createLine } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,6 +27,8 @@ const heard = (word, value) => {
   console.log(`   ${word} ${JSON.stringify(value)}`);
 };
 const page = readFileSync(path.join(here, "page.html"));
+/** The live site has such rules too. They shut the app's quick way to the page, so its other way is what gets tried. */
+const RULES = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self' http://localhost:4174; object-src 'none'; frame-ancestors 'none'; form-action 'self'";
 let challenge;
 const site = createServer(async (request, answer) => {
   const url = new URL(request.url, "http://localhost:4173");
@@ -51,7 +54,32 @@ const site = createServer(async (request, answer) => {
     return say(303, { location: `/auth/complete?flow=${FLOW}&auth_result=${good ? "success" : "failed"}`, ...(good && { "set-cookie": "__Host-ac_session=made-up; Path=/; Max-Age=600; Secure; HttpOnly; SameSite=Lax" }) });
   }
   if (url.pathname === "/auth/complete") heard("complete", { result: url.searchParams.get("auth_result"), session: /__Host-ac_session=made-up/.test(request.headers.cookie ?? "") });
-  return say(["/", "/leads", "/chats", "/auth/complete"].includes(url.pathname) ? 200 : 404, { "content-type": "text/html" }, page);
+  return say(["/", "/leads", "/chats", "/auth/complete"].includes(url.pathname) ? 200 : 404, { "content-type": "text/html", "content-security-policy": RULES }, page);
+});
+/** A made-up payment, in a frame from another address, that shows its bank in a second window as the real one does. */
+const PAY = `<!doctype html><script>
+const tell = (word) => parent.postMessage(word, "*");
+const bank = window.open("", "popup_1", "width=700,height=480,left=160,top=120");
+tell({ window: Boolean(bank) });
+if (bank) {
+  bank.document.write("<p>One moment</p>");
+  addEventListener("message", ({ data, source }) => {
+    if (source !== bank || !data.paid) return;
+    bank.close();
+    setTimeout(() => tell({ paid: data.paid, closed: bank.closed }), 1000);
+  });
+  const form = Object.assign(document.createElement("form"), { method: "POST", action: "/bank", target: "popup_1" });
+  form.append(Object.assign(document.createElement("input"), { name: "amount", value: "499" }));
+  document.documentElement.append(form);
+  form.submit();
+}
+</script>`;
+const BANK = `<!doctype html><title>Made-up bank</title><h1>Made-up bank</h1><p>No real money.</p><script>setTimeout(() => opener.postMessage({ paid: "499" }, "*"), 6000)</script>`;
+const till = createServer(async (request, answer) => {
+  let body = "";
+  for await (const part of request) body += part;
+  if (request.url === "/bank") heard("bank", { method: request.method, amount: new URLSearchParams(body).get("amount") });
+  answer.writeHead(200, { "content-type": "text/html" }).end(request.url === "/bank" ? BANK : PAY);
 });
 
 // ------------------------------------------------------------------------------------------------ this computer
@@ -162,7 +190,12 @@ const waits = {
   next: { name: "Sunil Jadhav", what: "Send the price list", due: "11:00 am", late: false, open: "/leads" },
 };
 
-await new Promise((ready) => site.listen(4173, "localhost", ready));
+/** Ends a try and waits until it is gone. */
+async function end(one) {
+  if (runs(one)) process.kill(one);
+  for (let left = 50; left > 0 && runs(one); left--) await wait(100);
+}
+await new Promise((ready) => till.listen(4174, "localhost", ready));
 if (mac) {
   // GitHub's Macs come with the notices switched off. This one is thrown away afterwards.
   try {
@@ -179,6 +212,26 @@ if (mac) {
     }
   } catch {}
 }
+await step("without a network, and with one that gives nothing, the app waits quietly and then opens by itself", true, async () => {
+  const one = await open();
+  try {
+    await wait(9000);
+    picture("no-internet");
+    // A line that is taken and then dropped: the Wi-Fi of a hotel before its own sign-in.
+    const line = createLine((socket) => socket.on("error", () => {}).destroy());
+    await new Promise((ready) => line.listen(4173, "localhost", ready));
+    await wait(mac ? 42_000 : 15_000);
+    picture("no-page");
+    same(runs(one), true);
+    await new Promise((done) => line.close(done));
+    const from = events.length;
+    await new Promise((ready) => site.listen(4173, "localhost", ready));
+    await hears("at", (place) => place === "/", from, 60);
+  } finally {
+    await end(one);
+  }
+});
+if (!site.listening) await new Promise((ready) => site.listen(4173, "localhost", ready));
 // Some faults show in one start out of many.
 await step("ten starts one after the other, and the app stays", true, async () => {
   let gone = 0;
@@ -250,6 +303,26 @@ await step("a click on the notice opens its chat", !mac, async () => {
     picture("notice-opened");
   }
 });
+await step("a payment opens its bank in a second window, gets its answer and closes it", true, async () => {
+  const from = events.length;
+  await ask("pay");
+  same(await hears("pay", (word) => "window" in word, from), { window: true });
+  same(await hears("bank", () => true, from), { method: "POST", amount: "499" });
+  await wait(2500);
+  picture("payment");
+  same(await hears("pay", (word) => "paid" in word, from), { paid: "499", closed: true });
+  await wait(1500);
+  picture("payment-done");
+  if (mac) same(script("windows", String(first)), "1");
+});
+await step("a question of the page is asked and answered", true, async () => {
+  const from = events.length;
+  asks.push({ word: "ask", value: "Some calls are not sent yet. Sign out anyway?" });
+  await wait(3000);
+  picture("asks");
+  script("yes", String(first));
+  same((await hears("answer", (answer) => answer.word === "ask", from)).value, true);
+});
 // The notices lie over the pictures that follow.
 if (mac) try { run("launchctl", "unload", NOTICES); } catch {}
 await step("a sign-in opens in the browser, and the window says so", true, async () => {
@@ -281,10 +354,23 @@ await step("the panel shows who waits", true, async () => {
   await wait(4000);
   picture("panel-waits");
 });
+await step("signed out: the number, the names and the notices are gone", true, async () => {
+  await ask("state", { signedIn: false, dark: false });
+  await wait(1500);
+  picture("signed-out");
+});
+if (mac)
+  await step("the page may print", true, async () => {
+    await ask("print");
+    await wait(4000);
+    picture("print");
+  });
 await step("the app is still the first one", true, async () => same(runs(first), true));
 
 if (runs(first)) process.kill(first);
-site.close();
-site.closeAllConnections();
+for (const one of [site, till]) {
+  one.close();
+  one.closeAllConnections();
+}
 appendFileSync(report, `\n${events.map(({ word, value }) => `${word} ${JSON.stringify(value)}`).join("\n")}\n`);
 process.exit(failed ? 1 : 0);

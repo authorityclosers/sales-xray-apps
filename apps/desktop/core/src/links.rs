@@ -3,7 +3,11 @@ use url::Url;
 
 /// What the site's own pages may show in a frame (the site's content policy names the same four). On a Mac the window
 /// is also asked about frames, so they have to be known here; as a whole page they never open in the window.
-const FRAMES: [&str; 5] = ["challenges.cloudflare.com", "api.razorpay.com", "checkout.razorpay.com", "docs.google.com", "content.googleapis.com"];
+const FRAMES: [&str; 3] = ["challenges.cloudflare.com", "docs.google.com", "content.googleapis.com"];
+/// The two more that a payment runs in. A payment shows the bank's page in a window of its own.
+const PAYS: [&str; 2] = ["https://api.razorpay.com", "https://checkout.razorpay.com"];
+/// What a payment's frame calls its second window (src-tauri/payment.js), so that it is known when it comes.
+pub const PAYMENT: &str = "about:blank#payment";
 /// The only places the page may open for a sign-in of its own (connecting ads, forms, WhatsApp, Instagram).
 const CONNECTS: [&str; 5] = ["accounts.google.com", "www.facebook.com", "web.facebook.com", "m.facebook.com", "facebook.com"];
 const LONGEST: usize = 8192;
@@ -14,6 +18,8 @@ pub enum Goes {
     Here,
     /// Allowed as a part of a page, never as the page.
     Frame,
+    /// The second window of a payment: the bank's own page, tied to the payment that opened it.
+    Payment,
     /// Google, Facebook or Apple refuse to sign in inside an app: the person's own browser does it.
     SignIn,
     Browser(String),
@@ -28,7 +34,8 @@ pub fn same_site(url: &Url, site: &Url) -> bool { url.origin() == site.origin() 
 
 /// The app's own bundled pages: tauri://localhost on a Mac, http://tauri.localhost on Windows.
 pub fn own_page(url: &Url) -> bool {
-    (url.scheme() == "tauri" && url.host_str() == Some("localhost")) || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
+    // With a port it is some other program on this computer.
+    url.port().is_none() && ((url.scheme() == "tauri" && url.host_str() == Some("localhost")) || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost")))
 }
 
 /// `new_window`: the page asked for a window of its own.
@@ -37,7 +44,8 @@ pub fn goes(url: &Url, site: &Url, new_window: bool) -> Goes {
     if own_page(url) { return if new_window { Goes::Nowhere } else { Goes::Here }; }
     match url.scheme() {
         // The empty start of a frame. A new empty window has nothing to show; the site then signs in on its own page.
-        "about" => if new_window { Goes::Nowhere } else { Goes::Here },
+        "about" if new_window => if url.as_str() == PAYMENT { Goes::Payment } else { Goes::Nowhere },
+        "about" => Goes::Here,
         "blob" => if same_site(url, site) { Goes::Here } else { Goes::Nowhere },
         "tel" => phone(url),
         "mailto" => Goes::Mail(url.to_string()),
@@ -52,6 +60,7 @@ fn web(url: &Url, site: &Url) -> Goes {
     if same_site(url, site) { return if starts_sign_in(url) { Goes::SignIn } else { Goes::Here }; }
     // "https://bank.example@other.example" shows one name and opens another.
     if !url.username().is_empty() || url.password().is_some() { return Goes::Nowhere; }
+    if pays(url, site) { return if new_window { Goes::Payment } else { Goes::Frame }; }
     match url.host_str() {
         Some("wa.me" | "api.whatsapp.com" | "web.whatsapp.com") => whatsapp(url),
         Some(host) if url.scheme() == "https" && FRAMES.contains(&host) => Goes::Frame,
@@ -63,7 +72,14 @@ fn web(url: &Url, site: &Url) -> Goes {
 /// These two show the pages of others inside themselves (a bank's, a Google sign-in), under addresses nobody can list.
 /// On a Mac a frame can't be told from the page, so while one of them is on screen a strange address may be theirs; the
 /// window looks again once the page has changed.
-pub fn holds_others(url: &Url) -> bool { matches!(url.host_str(), Some("api.razorpay.com" | "checkout.razorpay.com" | "docs.google.com" | "content.googleapis.com")) }
+pub fn holds_others(url: &Url, site: &Url) -> bool { pays(url, site) || matches!(url.host_str(), Some("docs.google.com" | "content.googleapis.com")) }
+
+/// Where a payment's frame comes from. The made-up site of check/ has a made-up payment beside it.
+pub fn payment_sites(site: &Url) -> Vec<String> {
+    let made_up = (site.host_str() == Some("localhost")).then(|| "http://localhost:4174".to_string());
+    PAYS.iter().map(|one| one.to_string()).chain(made_up).collect()
+}
+pub fn pays(url: &Url, site: &Url) -> bool { payment_sites(site).contains(&url.origin().ascii_serialization()) }
 
 /// "/v1/auth/google/start": the site's own start of a sign-in, before the app's challenge is on it.
 fn starts_sign_in(url: &Url) -> bool {
@@ -156,7 +172,7 @@ mod tests {
     }
     #[test]
     fn a_new_empty_window_is_not_made() {
-        assert_eq!(new("about:blank"), Goes::Nowhere);
+        for raw in ["about:blank", "about:blank#", "about:blank#payments", "about:srcdoc"] { assert_eq!(new(raw), Goes::Nowhere, "{raw}"); }
         assert_eq!(new("tauri://localhost/panel.html"), Goes::Nowhere);
     }
     #[test]
@@ -173,9 +189,27 @@ mod tests {
     }
     #[test]
     fn only_a_payment_and_a_file_picker_hold_others() {
-        assert!(holds_others(&Url::parse("https://api.razorpay.com/v1/checkout").unwrap()));
-        assert!(!holds_others(&Url::parse("https://challenges.cloudflare.com/x").unwrap()));
-        assert!(!holds_others(&Url::parse("https://example.com/").unwrap()));
+        let holds = |raw: &str| holds_others(&Url::parse(raw).unwrap(), &site());
+        assert!(holds("https://api.razorpay.com/v1/checkout") && holds("https://docs.google.com/picker"));
+        for raw in ["https://challenges.cloudflare.com/x", "https://example.com/", "http://localhost:4174/pay"] { assert!(!holds(raw), "{raw}"); }
+    }
+    #[test]
+    fn a_payment_gets_its_second_window_and_nobody_else_does() {
+        assert_eq!(new(PAYMENT), Goes::Payment);
+        assert_eq!(new("https://api.razorpay.com/v1/payments/create/checkout"), Goes::Payment);
+        assert_eq!(new("https://docs.google.com/document/d/1"), Goes::Frame);
+        for raw in ["https://razorpay.com/", "https://api.razorpay.com.example.com/", "http://api.razorpay.com/", "https://api.razorpay.com:8443/"] { assert_eq!(new(raw), Goes::Browser(raw.to_string()), "{raw}"); }
+        // The made-up payment belongs to the made-up site only.
+        let tried = Url::parse("http://localhost:4173/").unwrap();
+        let made_up = Url::parse("http://localhost:4174/pay").unwrap();
+        assert_eq!((goes(&made_up, &tried, false), goes(&made_up, &tried, true)), (Goes::Frame, Goes::Payment));
+        assert_eq!(goes(&made_up, &site(), true), Goes::Browser(made_up.to_string()));
+        assert_eq!(payment_sites(&site()).len(), 2);
+    }
+    #[test]
+    fn another_program_on_this_computer_is_not_the_app() {
+        for raw in ["http://tauri.localhost:8080/", "https://tauri.localhost:8443/"] { assert_eq!(go(raw), Goes::Browser(raw.to_string()), "{raw}"); }
+        assert!(!own_page(&Url::parse("tauri://localhost:1/x").unwrap()));
     }
     #[test]
     fn phone_links_are_numbers_only() {

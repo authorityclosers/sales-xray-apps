@@ -15,14 +15,15 @@ pub fn state(app: AppHandle, now: page::State) {
 }
 
 pub fn take(handle: &AppHandle, now: page::State) {
-    let (changed, look) = {
+    let (changed, look, left) = {
         let state = app(handle);
         let mut kept = state.state.lock().unwrap();
-        let (changed, look) = (*kept != now, kept.dark != now.dark);
+        let (changed, look, left) = (*kept != now, kept.dark != now.dark, kept.is_signed_in() && !now.is_signed_in());
         *kept = now.clone();
-        (changed, look)
+        (changed, look, left)
     };
     if look { window::look(handle, now.dark); }
+    if left { notice::forget(handle); }
     if changed { menu::number(handle, now.waiting.unwrap_or(0)); panel::refresh(handle); }
 }
 

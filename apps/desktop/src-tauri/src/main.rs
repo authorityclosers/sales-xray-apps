@@ -4,6 +4,8 @@
 
 mod bridge;
 mod keep;
+#[cfg(target_os = "macos")]
+mod mac;
 mod menu;
 mod notice;
 mod outside;

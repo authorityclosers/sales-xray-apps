@@ -28,6 +28,9 @@
         about: () => SXComputer.about(),
         state: (value) => SXComputer.state(value),
         notice: (value) => SXComputer.notice(value),
+        ask: (words) => confirm(words),
+        print: () => window.print(),
+        pay: () => void document.body.append(Object.assign(document.createElement("iframe"), { src: "http://localhost:4174/pay", width: 1, height: 1 })),
         go: (place) => void setTimeout(() => location.assign(place), 50),
       };
       addEventListener("sx-computer", (event) => {
@@ -36,6 +39,7 @@
         if (open) history.pushState({}, "", open), at();
         said("hears", event.detail);
       });
+      addEventListener("message", (event) => event.origin === "http://localhost:4174" && said("pay", event.data));
       addEventListener("pageshow", at);
       addEventListener("popstate", at);
       (async () => {

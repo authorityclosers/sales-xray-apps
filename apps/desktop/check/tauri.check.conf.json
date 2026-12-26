@@ -29,7 +29,7 @@
           "windows": ["main"],
           "local": false,
           "remote": { "urls": ["http://localhost:4173/*"] },
-          "permissions": ["allow-state", "allow-notice", "allow-browser", "allow-about"]
+          "permissions": ["allow-state", "allow-notice", "allow-browser", "allow-about", "core:webview:allow-print"]
         }
       ]
     }

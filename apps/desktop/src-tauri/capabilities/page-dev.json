@@ -1,9 +1,9 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "page-dev",
-  "description": "The Dev app only. What the dev site may do from the main window: say who waits, show a notice, open Google's or Facebook's sign-in in the browser, and ask which app this is. Nothing else, and no other address.",
+  "description": "The Dev app only. What the dev site may do from the main window: say who waits, show a notice, open Google's or Facebook's sign-in in the browser, ask which app this is, and print itself (on a Mac the page can't without). Nothing else, and no other address.",
   "windows": ["main"],
   "local": false,
   "remote": { "urls": ["https://salesxray-dev.authorityclosers.com/*"] },
-  "permissions": ["allow-state", "allow-notice", "allow-browser", "allow-about"]
+  "permissions": ["allow-state", "allow-notice", "allow-browser", "allow-about", "core:webview:allow-print"]
 }

@@ -4,12 +4,16 @@ on run argv
 	if what is "clear" then return press("Close", "")
 	if what is "allow" then return press("Allow", "")
 	if what is "notice" then return press("", item 2 of argv)
+	if what is "windows" then
+		tell application "System Events" to return count of windows of (first process whose unix id is ((item 2 of argv) as integer))
+	end if
 	tell application "System Events"
 		set frontmost of (first process whose unix id is ((item 2 of argv) as integer)) to true
 		delay 1
 		if what is "back" then keystroke "[" using command down
 		if what is "forward" then keystroke "]" using command down
 		if what is "close" then keystroke "w" using command down
+		if what is "yes" then key code 36
 		if what is "search" then keystroke "s" using {control down, option down}
 	end tell
 end run

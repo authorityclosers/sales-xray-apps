@@ -8,13 +8,15 @@ const read = (file) => readFileSync(at(file), "utf8");
 const json = (file) => JSON.parse(read(file));
 const live = json("src-tauri/tauri.conf.json");
 const dev = json("src-tauri/tauri.dev.conf.json");
-const words = (file) => json(`src-tauri/capabilities/${file}.json`).permissions.map((name) => name.replace(/^allow-/, ""));
+/** Not a word of this app: a page on a Mac needs it for its own "Print". */
+const PRINT = "core:webview:allow-print";
+const words = (file) => json(`src-tauri/capabilities/${file}.json`).permissions.filter((name) => name !== PRINT).map((name) => name.replace(/^allow-/, ""));
 const source = readdirSync(at("src-tauri/src")).map((file) => read(`src-tauri/src/${file}`)).join("\n");
 
 test("the site may say four words, and no other address may say one", () => {
   for (const [file, address] of [["page", live.app.windows[0].url], ["page-dev", dev.app.windows[0].url]]) {
     const page = json(`src-tauri/capabilities/${file}.json`);
-    assert.deepEqual(words(file), ["state", "notice", "browser", "about"]);
+    assert.deepEqual(page.permissions, ["allow-state", "allow-notice", "allow-browser", "allow-about", PRINT]);
     assert.deepEqual(page.remote.urls, [`${address}*`]);
     assert.deepEqual(page.windows, ["main"]);
     assert.equal(page.local, false);

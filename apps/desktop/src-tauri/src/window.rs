@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    webview::{DownloadEvent, NewWindowResponse, PageLoadEvent},
+    webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse},
     AppHandle, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use url::Url;
@@ -16,7 +16,10 @@ pub const MAIN: &str = "main";
 /// A first page that hangs must not keep the window away.
 const LONGEST_WAIT: Duration = Duration::from_millis(1500);
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
+/// A line to the site is not yet a page: the sign-in page of a hotel's Wi-Fi takes the line and gives nothing.
+const PAGE_COMES: Duration = Duration::from_secs(30);
 const BRIDGE: &str = include_str!("../bridge.js");
+const PAYMENT: &str = include_str!("../payment.js");
 
 #[derive(Default)]
 pub struct Window {
@@ -27,11 +30,16 @@ pub struct Window {
     hurry: AtomicBool,
     /// The place to open once the site is there.
     next: Mutex<String>,
+    /// Whether the page that was asked for came. `None`: not known yet.
+    came: Mutex<Option<bool>>,
     /// A payment or a file picker is open in the page (`links::holds_others`).
     others: AtomicBool,
     zoom: Mutex<Option<f64>>,
     /// The address of the last page. The window itself must not be asked before it has one: on a Mac that ends the app.
     at: Mutex<Option<Url>>,
+    /// The one who answers the page's questions (mac.rs), as an address.
+    #[cfg(target_os = "macos")]
+    pub helper: Mutex<usize>,
 }
 
 pub fn window(handle: &AppHandle) -> Option<WebviewWindow> { handle.get_webview_window(MAIN) }
@@ -53,14 +61,28 @@ pub fn build(handle: &AppHandle, show: bool) -> tauri::Result<()> {
     let kept = place::fits(read(handle), &screens(handle));
     let (width, height) = kept.map_or_else(|| place::first(handle.primary_monitor().ok().flatten().map(|m| screen(&m))), |p| (p.width, p.height));
     let script = BRIDGE.replace("__SITE__", site.origin().ascii_serialization().as_str());
+    let payment = PAYMENT.replace("__PAYS__", &serde_json::json!(links::payment_sites(&site)).to_string());
     let (going, opening, saving) = (handle.clone(), handle.clone(), handle.clone());
     let win = WebviewWindowBuilder::from_config(handle, &config)?
         .inner_size(width, height)
         .background_color(ground(true))
         .initialization_script(script)
+        .initialization_script_for_all_frames(payment)
+        .on_permission_request(|_, kind| match kind {
+            // For a spoken question or a voice note. The computer asks the person itself, on Windows in the page's name.
+            PermissionKind::Microphone if cfg!(target_os = "macos") => PermissionResponse::Allow,
+            PermissionKind::Camera | PermissionKind::Geolocation | PermissionKind::DisplayCapture => PermissionResponse::Deny,
+            _ => PermissionResponse::Default,
+        })
         .on_navigation(move |url| allowed(&going, url, false))
         .on_new_window(move |url, _| {
-            // The app has one window. A page of the site opens in it, everything else where it belongs.
+            // Only a window that stays tied to its payment can tell it how things went.
+            if links::goes(&url, &self::site(&opening), true) == Goes::Payment {
+                #[cfg(target_os = "macos")]
+                crate::mac::look_after_payments(&opening);
+                return NewWindowResponse::Allow;
+            }
+            // Else the app has one window. A page of the site opens in it, everything else where it belongs.
             if allowed(&opening, &url, true) { if let Some(win) = window(&opening) { let _ = win.navigate(url); } }
             NewWindowResponse::Deny
         })
@@ -68,6 +90,8 @@ pub fn build(handle: &AppHandle, show: bool) -> tauri::Result<()> {
         .on_page_load(|win, page| arrived(&win, page.event(), page.url()))
         .build()?;
     let _ = win.set_background_color(Some(ground(is_dark(&win))));
+    #[cfg(target_os = "macos")]
+    crate::mac::teach(&win);
     if let Some(place) = &kept { stand(&win, place); }
     app(handle).window.coming.store(show, Ordering::Relaxed);
     if show {
@@ -77,12 +101,20 @@ pub fn build(handle: &AppHandle, show: bool) -> tauri::Result<()> {
     let events = win.clone();
     win.on_window_event(move |event| match event {
         // Closed is put away: the page goes on hearing about chats.
-        WindowEvent::CloseRequested { api, .. } => { api.prevent_close(); remember(events.app_handle()); let _ = events.hide(); say_front(&events, false); }
+        WindowEvent::CloseRequested { api, .. } => { api.prevent_close(); remember(events.app_handle()); put_away(&events); say_front(&events, false); }
         WindowEvent::Focused(front) => { say_front(&events, *front); if !*front { remember(events.app_handle()); } }
         WindowEvent::ThemeChanged(theme) => { if app(events.app_handle()).state.lock().unwrap().dark.is_none() { let _ = events.set_background_color(Some(ground(*theme == tauri::Theme::Dark))); } }
         _ => {}
     });
     Ok(())
+}
+
+/// On a Mac a window that fills the screen has to come down first, or a black screen stays behind.
+fn put_away(win: &WebviewWindow) {
+    if !cfg!(target_os = "macos") || !win.is_fullscreen().unwrap_or(false) { let _ = win.hide(); return; }
+    let _ = win.set_fullscreen(false);
+    let win = win.clone();
+    std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(1200)); let _ = win.hide(); });
 }
 
 /// The ground of the web app (app/window-colour.ts), so nothing white shows before the first page. The Mac's title bar has it too.
@@ -100,15 +132,16 @@ pub fn look(handle: &AppHandle, dark: Option<bool>) {
 fn allowed(handle: &AppHandle, url: &Url, new_window: bool) -> bool {
     match links::goes(url, &site(handle), new_window) {
         Goes::Here => true,
-        Goes::Frame if new_window => { outside::browser(url.as_str()); false }
-        Goes::Frame => { if links::holds_others(url) { app(handle).window.others.store(true, Ordering::Relaxed); } true }
+        // Windows asks only about the page itself, never about a frame.
+        Goes::Frame if new_window || (cfg!(windows) && !links::pays(url, &site(handle))) => { outside::browser(url.as_str()); false }
+        Goes::Frame => { if links::holds_others(url, &site(handle)) { app(handle).window.others.store(true, Ordering::Relaxed); } true }
         Goes::SignIn => { sign_in::begin(handle, url); false }
         // Only a Mac asks about frames; `arrived` looks again in case it was the page after all.
         Goes::Browser(_) if cfg!(target_os = "macos") && !new_window && url.scheme() == "https" && app(handle).window.others.load(Ordering::Relaxed) => true,
         Goes::Browser(address) | Goes::Mail(address) => { outside::browser(&address); false }
         Goes::Phone(number) => { outside::phone(handle, number); false }
         Goes::WhatsApp { app, web } => { outside::whatsapp(app, web); false }
-        Goes::Nowhere => false,
+        Goes::Payment | Goes::Nowhere => false,
     }
 }
 
@@ -118,6 +151,7 @@ fn arrived(win: &WebviewWindow, event: PageLoadEvent, url: &Url) {
     *app(handle).window.at.lock().unwrap() = Some(url.clone());
     if links::own_page(url) || links::same_site(url, &site) {
         if matches!(event, PageLoadEvent::Started) { app(handle).window.others.store(false, Ordering::Relaxed); }
+        if links::same_site(url, &site) { came(win, url); }
         if matches!(event, PageLoadEvent::Finished) {
             appear(win);
             // The number and the names of the person before are not for the one who signs in next.
@@ -134,6 +168,23 @@ fn arrived(win: &WebviewWindow, event: PageLoadEvent, url: &Url) {
     outside::browser(url.as_str());
     let _ = win.navigate(site);
 }
+
+/// A Mac never gets here with a page that didn't come. Windows does, with a page of its own under the site's address.
+fn came(win: &WebviewWindow, url: &Url) {
+    if !cfg!(windows) { *app(win.app_handle()).window.came.lock().unwrap() = Some(true); return; }
+    let (handle, url) = (win.app_handle().clone(), url.clone());
+    let _ = win.eval_with_callback("location.href", move |said| {
+        let state = app(&handle);
+        let said = said.trim_matches('"');
+        if said.starts_with(&url.origin().ascii_serialization()) { *state.window.came.lock().unwrap() = Some(true); return; }
+        if !said.starts_with("chrome-error:") { return; }
+        *state.window.came.lock().unwrap() = Some(false);
+        *state.window.at.lock().unwrap() = None;
+        if !state.window.entering.load(Ordering::SeqCst) { enter(&handle, inside(&url)); }
+    });
+}
+/// The address without the site in front.
+fn inside(url: &Url) -> String { url.as_str()[url.origin().ascii_serialization().len()..].to_string() }
 
 /// Files of the site go to Downloads, under their own name, never over another file.
 fn download(handle: &AppHandle, event: DownloadEvent<'_>) -> bool {
@@ -163,25 +214,45 @@ fn download(handle: &AppHandle, event: DownloadEvent<'_>) -> bool {
 pub fn enter(handle: &AppHandle, place: String) {
     let state = app(handle);
     *state.window.next.lock().unwrap() = place;
-    state.window.hurry.store(true, Ordering::Relaxed);
-    if state.window.entering.swap(true, Ordering::Relaxed) { return; }
+    state.window.hurry.store(true, Ordering::SeqCst);
+    if state.window.entering.swap(true, Ordering::SeqCst) { return; }
     let handle = handle.clone();
     std::thread::spawn(move || {
         let (state, site) = (app(&handle), site(&handle));
         loop {
-            state.window.hurry.store(false, Ordering::Relaxed);
-            if reachable(&site) { break; }
+            state.window.hurry.store(false, Ordering::SeqCst);
+            if reachable(&site) && opens(&handle, &site) {
+                state.window.entering.store(false, Ordering::SeqCst);
+                // Another place was asked for in this very moment: once more.
+                if state.window.hurry.load(Ordering::SeqCst) && !state.window.entering.swap(true, Ordering::SeqCst) { continue; }
+                return;
+            }
+            if state.window.hurry.load(Ordering::SeqCst) { continue; }
             // The same page again only hides its "Looking…": nothing jumps.
             show_own(&handle, "index.html#offline");
             for _ in 0..LOOK_AGAIN.as_millis() / 100 {
-                if state.window.hurry.load(Ordering::Relaxed) { break; }
+                if state.window.hurry.load(Ordering::SeqCst) { break; }
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
-        state.window.entering.store(false, Ordering::Relaxed);
-        let next = state.window.next.lock().unwrap().clone();
-        if let (Some(win), Ok(target)) = (window(&handle), site.join(&next)) { let _ = win.navigate(target); }
     });
+}
+/// Goes there and waits until the page has come. False: it didn't, or another place is wanted by now.
+fn opens(handle: &AppHandle, site: &Url) -> bool {
+    let state = app(handle);
+    // From the site to a place on the same page nothing would come, so it starts from the app's own page.
+    if on_site(handle) { show_own(handle, "index.html"); std::thread::sleep(Duration::from_millis(300)); }
+    let next = state.window.next.lock().unwrap().clone();
+    let (Some(win), Ok(target)) = (window(handle), site.join(&next)) else { return true };
+    *state.window.came.lock().unwrap() = None;
+    let _ = win.navigate(target);
+    for _ in 0..PAGE_COMES.as_millis() / 100 {
+        std::thread::sleep(Duration::from_millis(100));
+        let came = *state.window.came.lock().unwrap();
+        if let Some(came) = came { return came; }
+        if state.window.hurry.load(Ordering::SeqCst) { return false; }
+    }
+    false
 }
 /// A line to the site's own address says more than "Wi-Fi is on" and asks nobody else.
 fn reachable(site: &Url) -> bool {
@@ -231,7 +302,7 @@ pub fn step(handle: &AppHandle, what: &str) {
         "forward" if on_site(handle) => { let _ = win.eval("history.forward()"); }
         "reload" => {
             // Through the start, so that a reload without internet doesn't end on an empty page.
-            let place = on_site(handle).then(|| win.url().ok()).flatten().filter(|url| links::same_site(url, &site(handle))).map(|url| url.as_str()[url.origin().ascii_serialization().len()..].to_string());
+            let place = on_site(handle).then(|| win.url().ok()).flatten().filter(|url| links::same_site(url, &site(handle))).map(|url| inside(&url));
             let handle = handle.clone();
             // Looking for the site can take seconds without internet; the window must not stand still for it.
             std::thread::spawn(move || match place {
@@ -260,8 +331,8 @@ pub fn leave(app: AppHandle) { *self::app(&app).sign_in.lock().unwrap() = None; 
 
 // ----------------------------------------------------------------------------------------- where it stands
 // A Mac counts in points on every screen; Windows in the pixels of one large desk.
-fn unit(scale: f64) -> f64 { if cfg!(target_os = "macos") { scale } else { 1.0 } }
-fn screen(monitor: &Monitor) -> Screen {
+pub fn unit(scale: f64) -> f64 { if cfg!(target_os = "macos") { scale } else { 1.0 } }
+pub fn screen(monitor: &Monitor) -> Screen {
     let (area, by) = (monitor.work_area(), unit(monitor.scale_factor()));
     Screen { x: f64::from(area.position.x) / by, y: f64::from(area.position.y) / by, width: f64::from(area.size.width) / by, height: f64::from(area.size.height) / by }
 }

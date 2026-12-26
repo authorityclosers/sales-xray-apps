@@ -6,6 +6,12 @@ use tauri::AppHandle;
 pub fn plain(handle: &AppHandle, title: &str, body: &str) { send(handle, title.to_string(), body.to_string(), None); }
 pub fn show(handle: &AppHandle, notice: Notice) { send(handle, notice.title, notice.body, Some(notice.open)); }
 fn clicked(handle: &AppHandle, place: Option<&str>) { match place { Some(place) => window::go(handle, place), None => window::front(handle) } }
+/// Signed out: what the notices said is not for the next one at this computer.
+pub fn forget(handle: &AppHandle) {
+    *crate::app(handle).notices.lock().unwrap() = Default::default();
+    *crate::app(handle).told.lock().unwrap() = Default::default();
+    system::clear(handle);
+}
 /// A click that comes back as a link (Windows). False: the link is not of a notice.
 pub fn opened(handle: &AppHandle, link: &str) -> bool {
     let known = crate::app(handle).notices.lock().unwrap().opened(link);
@@ -25,6 +31,10 @@ mod system {
         let wanted = UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge;
         let answered = block2::RcBlock::new(|_: objc2::runtime::Bool, _: *mut objc2_foundation::NSError| {});
         UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(wanted, &answered);
+    }
+    pub fn clear(_: &AppHandle) {
+        if mac_usernotifications::check_bundle().is_err() { return; }
+        objc2_user_notifications::UNUserNotificationCenter::currentNotificationCenter().removeAllDeliveredNotifications();
     }
     pub fn send(handle: &AppHandle, title: String, body: String, place: Option<String>) {
         let handle = handle.clone();
@@ -77,10 +87,11 @@ mod system {
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(id))?.Show(&ToastNotification::CreateToastNotification(&written)?)
     }
     pub fn ask() {}
+    fn id(handle: &AppHandle) -> String { store_id().unwrap_or_else(|| handle.config().identifier.clone()) }
+    pub fn clear(handle: &AppHandle) { let _ = ToastNotificationManager::History().and_then(|list| list.ClearWithId(&HSTRING::from(id(handle)))); }
     pub fn send(handle: &AppHandle, title: String, body: String, place: Option<String>) {
         let link = crate::app(handle).notices.lock().unwrap().keep(place);
-        let id = store_id().unwrap_or_else(|| handle.config().identifier.clone());
-        let _ = put_up(&id, &toast::write(&title, &body, &link));
+        let _ = put_up(&id(handle), &toast::write(&title, &body, &link));
     }
 }
 
@@ -89,6 +100,7 @@ mod system {
     use super::*;
     pub fn prepare(_: &AppHandle) {}
     pub fn ask() {}
+    pub fn clear(_: &AppHandle) {}
     pub fn send(handle: &AppHandle, _: String, _: String, place: Option<String>) { let _ = (handle, place, clicked as fn(&AppHandle, Option<&str>)); }
 }
 
