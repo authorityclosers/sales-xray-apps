@@ -68,6 +68,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 .more.wide { padding: 0; text-align: center; }
 .next { display: grid; gap: 2px; padding: 14px; border-radius: 18px; background: var(--next); border: 1px solid var(--rim); box-shadow: var(--lift); }
 .next b { font-size: 17px; line-height: 23px; font-weight: 800; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.next p { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 12px; }
 .next span { color: var(--soft); overflow-wrap: anywhere; }
 .next .late { color: var(--late); font-weight: 600; }
 .next .go { margin-top: 12px; }

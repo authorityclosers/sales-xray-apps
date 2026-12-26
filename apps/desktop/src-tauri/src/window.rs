@@ -117,7 +117,10 @@ fn arrived(win: &WebviewWindow, event: PageLoadEvent, url: &Url) {
         if matches!(event, PageLoadEvent::Finished) {
             appear(win);
             // The number and the names of the person before are not for the one who signs in next.
-            if url.path().starts_with("/login") { crate::bridge::take(handle, page::State::default()); }
+            if url.path().starts_with("/login") {
+                let dark = app(handle).state.lock().unwrap().dark;
+                crate::bridge::take(handle, page::State { dark, ..page::State::default() });
+            }
             say_front(win, win.is_focused().unwrap_or(false));
         }
         return;
@@ -222,8 +225,13 @@ pub fn step(handle: &AppHandle, what: &str) {
         "forward" if on_site(handle, &win) => { let _ = win.eval("history.forward()"); }
         "reload" => {
             // Through the start, so that a reload without internet doesn't end on an empty page.
-            let place = win.url().ok().filter(|url| links::same_site(url, &site(handle))).map(|url| url.as_str()[url.origin().ascii_serialization().len()..].to_string()).unwrap_or_else(|| "/".into());
-            if on_site(handle, &win) && reachable(&site(handle)) { let _ = win.eval("location.reload()"); } else { enter(handle, place); }
+            let place = win.url().ok().filter(|url| links::same_site(url, &site(handle))).map(|url| url.as_str()[url.origin().ascii_serialization().len()..].to_string());
+            let handle = handle.clone();
+            // Looking for the site can take seconds without internet; the window must not stand still for it.
+            std::thread::spawn(move || match place {
+                Some(_) if reachable(&site(&handle)) => { let _ = win.eval("location.reload()"); }
+                place => enter(&handle, place.unwrap_or_else(|| "/".into())),
+            });
         }
         "bigger" | "smaller" | "usual" => {
             let state = app(handle);

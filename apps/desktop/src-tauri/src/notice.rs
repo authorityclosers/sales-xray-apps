@@ -16,7 +16,7 @@ mod system {
     pub fn send(handle: &AppHandle, title: String, body: String, place: Option<String>) {
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {
-            let notice = mac_usernotifications::Notification::new().title(&title).message(&body).sound(mac_usernotifications::sound::DEFAULT)
+            let notice = mac_usernotifications::Notification::new().title(&title).message(&body).default_sound()
                 .timeout(std::time::Duration::from_secs(12 * 60 * 60)).send().await;
             let Ok(notice) = notice else { return };
             if notice.response().await.is_ok_and(|response| response.is_default_action()) { clicked(&handle, place.as_deref()); }

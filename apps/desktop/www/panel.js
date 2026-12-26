@@ -33,7 +33,7 @@ function show({ state, mac, version, hotkey, login, update }) {
   button.textContent = first.words;
   button.onclick = open(first.open);
   at("next").hidden = !next;
-  if (next) at("next").replaceChildren(make("b", { textContent: next.name }), next.what ? make("span", { textContent: next.what }) : "", next.due ? make("span", { className: next.late ? "late" : "", textContent: next.due }) : "", button);
+  if (next) at("next").replaceChildren(make("b", { textContent: next.name }), make("p", {}, next.what ? make("span", { textContent: next.what }) : "", next.due ? make("span", { className: next.late ? "late" : "", textContent: next.due }) : ""), button);
   else at("next").after(button);
 
   at("update").hidden = !update;
