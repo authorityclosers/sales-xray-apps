@@ -4,7 +4,7 @@
 // Run: node check/run.mjs <the app> <folder for the pictures>
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,7 +71,24 @@ async function open() {
     } catch {}
   }
   picture("not-started");
+  crashes();
   throw new Error("the app did not start within 30 s");
+}
+/** Where the Mac says a program broke off: the reason and the last calls, nothing about the computer. */
+function crashes() {
+  const folder = path.join(process.env.HOME, "Library/Logs/DiagnosticReports");
+  let names = [];
+  try {
+    names = readdirSync(folder).filter((name) => name.startsWith("sales-xray-desktop") && name.endsWith(".ips"));
+  } catch {}
+  if (!names.length) heard("crash", "no report");
+  for (const name of names.slice(-2)) {
+    const text = readFileSync(path.join(folder, name), "utf8");
+    const report = JSON.parse(text.slice(text.indexOf("\n")));
+    const calls = (frames = []) => frames.slice(0, 24).map((frame) => `${report.usedImages[frame.imageIndex]?.name} ${frame.symbol ?? frame.imageOffset}`);
+    const thread = report.threads[report.faultingThread];
+    heard("crash", { exception: report.exception, termination: report.termination, said: report.asi, queue: thread?.queue, thread: thread?.name, calls: calls(thread?.frames), thrown: calls(report.lastExceptionBacktrace) });
+  }
 }
 const runs = (pid) => {
   try {
@@ -147,7 +164,7 @@ const waits = {
 await new Promise((ready) => site.listen(4173, "localhost", ready));
 if (mac) {
   // GitHub's Macs come with the notices switched off. This one is thrown away afterwards.
-  for (const way of [["launchctl", "load", "-w", "/System/Library/LaunchAgents/com.apple.notificationcenterui.plist"], ["open", "-g", "/System/Library/CoreServices/NotificationCenter.app"]]) {
+  for (const way of [["launchctl", "load", "-w", "/System/Library/LaunchAgents/com.apple.notificationcenterui.plist"]]) {
     try {
       run(...way);
     } catch (reason) {
