@@ -64,8 +64,14 @@ const start = (...args) => spawn(binary, args, { stdio: "ignore" });
 async function open() {
   if (!mac) return start().pid;
   run("open", "-n", "-a", app);
-  await wait(2000);
-  return Number(run("pgrep", "-f", binary).split("\n")[0]);
+  for (let left = 30; left > 0; left--) {
+    await wait(1000);
+    try {
+      return Number(run("pgrep", "-f", binary).split("\n")[0]);
+    } catch {}
+  }
+  picture("not-started");
+  throw new Error("the app did not start within 30 s");
 }
 const runs = (pid) => {
   try {
@@ -141,12 +147,11 @@ const waits = {
 await new Promise((ready) => site.listen(4173, "localhost", ready));
 if (mac) {
   // GitHub's Macs come with the notices switched off. This one is thrown away afterwards.
-  const [who, what] = [`gui/${process.getuid()}`, "com.apple.notificationcenterui"];
-  for (const way of [["enable", `${who}/${what}`], ["bootstrap", who, `/System/Library/LaunchAgents/${what}.plist`], ["kickstart", `${who}/${what}`]]) {
+  for (const way of [["launchctl", "load", "-w", "/System/Library/LaunchAgents/com.apple.notificationcenterui.plist"], ["open", "-g", "/System/Library/CoreServices/NotificationCenter.app"]]) {
     try {
-      run("launchctl", ...way);
+      run(...way);
     } catch (reason) {
-      heard("launchctl", `${way[0]}: ${String(reason.stderr).trim()}`);
+      heard("notices", `${way.slice(0, 2).join(" ")}: ${String(reason.stderr).trim()}`);
     }
   }
   await wait(5000);
@@ -239,6 +244,7 @@ await step("the panel shows who waits", true, async () => {
   await wait(4000);
   picture("panel-waits");
 });
+if (!mac) await step("ways to give Windows the icon of a notice", false, async () => script("icons", path.resolve(here, "../src-tauri/icons"), path.join(folder, "windows-icons.png")));
 await step("the app is still the first one", true, async () => same(runs(first), true));
 
 if (runs(first)) process.kill(first);
