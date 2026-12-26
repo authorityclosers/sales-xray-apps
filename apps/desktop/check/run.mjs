@@ -64,8 +64,8 @@ const start = (...args) => spawn(binary, args, { stdio: "ignore" });
 async function open() {
   if (!mac) return start().pid;
   run("open", "-n", "-a", app);
-  for (let left = 30; left > 0; left--) {
-    await wait(1000);
+  for (let left = 150; left > 0; left--) {
+    await wait(200);
     try {
       return Number(run("pgrep", "-f", binary).split("\n")[0]);
     } catch {}
@@ -115,6 +115,7 @@ const picture = (name) => {
 const link = (address) => (mac ? run("open", "-a", app, address) : script("open", address));
 
 // ------------------------------------------------------------------------------------------------ the steps
+const NOTICES = "/System/Library/LaunchAgents/com.apple.notificationcenterui.plist";
 const lines = [];
 let failed = false;
 const note = (mark, words) => {
@@ -143,7 +144,7 @@ async function step(words, must, does) {
     note("yes", words);
   } catch (reason) {
     if (must) failed = true;
-    note(must ? "NO" : "not shown here", `${words}: ${String(reason.message).split("\n").slice(0, 3).join(" ").slice(-700)}`);
+    note(must ? "NO" : "not shown here", `${words}: ${String(reason.message).split("\n").slice(0, 3).join(" ").slice(-1800)}`);
   }
 }
 const same = (is, should) => {
@@ -164,15 +165,27 @@ const waits = {
 await new Promise((ready) => site.listen(4173, "localhost", ready));
 if (mac) {
   // GitHub's Macs come with the notices switched off. This one is thrown away afterwards.
-  for (const way of [["launchctl", "load", "-w", "/System/Library/LaunchAgents/com.apple.notificationcenterui.plist"]]) {
-    try {
-      run(...way);
-    } catch (reason) {
-      heard("notices", `${way.slice(0, 2).join(" ")}: ${String(reason.stderr).trim()}`);
-    }
+  try {
+    run("launchctl", "load", "-w", NOTICES);
+  } catch (reason) {
+    heard("notices", String(reason.stderr).trim());
   }
   await wait(5000);
 }
+// Some faults show in one start out of many.
+await step("ten starts one after the other, and the app stays", true, async () => {
+  let gone = 0;
+  for (let n = 0; n < 10; n++) {
+    const one = await open().catch(() => 0);
+    await wait(3000);
+    if (one && runs(one)) process.kill(one);
+    else gone++;
+    for (let left = 50; left > 0 && one && runs(one); left--) await wait(100);
+  }
+  if (gone && mac) crashes();
+  same(gone, 0);
+});
+events.length = 0;
 const first = await open();
 
 await step("the page opens and the app answers it", true, async () => {
@@ -232,6 +245,8 @@ await step("a click on the notice opens its chat", !mac, async () => {
     picture("notice-opened");
   }
 });
+// The notices lie over the pictures that follow.
+if (mac) try { run("launchctl", "unload", NOTICES); } catch {}
 await step("a sign-in opens in the browser, and the window says so", true, async () => {
   const from = events.length;
   await ask("go", `/v1/auth/google/start?action=authenticate&return_path=${encodeURIComponent(`/auth/complete?flow=${FLOW}`)}`);

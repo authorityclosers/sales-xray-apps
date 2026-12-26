@@ -16,32 +16,69 @@ end run
 -- A button of a notice, or the notice with this text itself.
 on press(button_name, notice_text)
 	set seen to ""
-	tell application "System Events" to tell process "NotificationCenter"
-		if (count of windows) is 0 then error "no notice is on the screen"
-		repeat with thing in (entire contents of window 1)
+	tell application "System Events"
+		if (count of windows of process "NotificationCenter") is 0 then error "no notice is on the screen"
+		set things to my all_of(window 1 of process "NotificationCenter", 1)
+		repeat with one in things
+			set thing to contents of one
+			set told to my told_by(thing)
+			set seen to seen & told
 			try
-				set told to (role of thing) & "|" & my readable(name of thing) & "|" & my readable(description of thing)
-				set seen to seen & told & "; "
 				repeat with doing in (actions of thing)
-					set seen to seen & "(" & my readable(description of doing) & ") "
-					if button_name is not "" and (description of doing) is button_name then
+					set act to my readable(name of doing) & "/" & my readable(description of doing)
+					set seen to seen & " (" & act & ")"
+					if button_name is not "" and act contains button_name and act does not contain "Don" then
 						perform doing
 						return "done"
 					end if
 				end repeat
-				if button_name is not "" and (role of thing) is "AXButton" and told contains button_name and told does not contain "Don" then
-					perform action "AXPress" of thing
-					return "done"
-				end if
-				if notice_text is not "" and (role of thing) is "AXGroup" and told contains notice_text then
-					perform action "AXPress" of thing
-					return "done"
-				end if
 			end try
+			set seen to seen & "; "
+			if button_name is not "" and told starts with "AXButton" and told contains button_name and told does not contain "Don" then
+				perform action "AXPress" of thing
+				return "done"
+			end if
+			if notice_text is not "" and told contains notice_text and told does not start with "AXStaticText" then
+				perform action "AXPress" of thing
+				return "done"
+			end if
 		end repeat
 	end tell
-	error "not found among: " & seen
+	error "not found among " & (count of things) & ": " & seen
 end press
+
+on all_of(thing, depth)
+	set found to {}
+	if depth > 12 then return found
+	tell application "System Events"
+		try
+			repeat with part in (UI elements of thing)
+				set end of found to contents of part
+				set found to found & my all_of(contents of part, depth + 1)
+			end repeat
+		end try
+	end tell
+	return found
+end all_of
+
+on told_by(thing)
+	set told to ""
+	tell application "System Events"
+		try
+			set told to role of thing
+		end try
+		try
+			set told to told & "|" & my readable(name of thing)
+		end try
+		try
+			set told to told & "|" & my readable(description of thing)
+		end try
+		try
+			set told to told & "|" & my readable(value of thing)
+		end try
+	end tell
+	return told
+end told_by
 
 on readable(raw)
 	if raw is missing value then return ""
