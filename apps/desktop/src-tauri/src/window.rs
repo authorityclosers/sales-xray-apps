@@ -76,13 +76,14 @@ pub fn build(handle: &AppHandle, show: bool) -> tauri::Result<()> {
         })
         .on_navigation(move |url| allowed(&going, url, false))
         .on_new_window(move |url, _| {
-            eprintln!("window: {:?}", links::goes(&url, &self::site(&opening), true));
             // Only a window that stays tied to its payment can tell it how things went.
-            if links::goes(&url, &self::site(&opening), true) == Goes::Payment {
-                #[cfg(target_os = "macos")]
+            #[cfg(target_os = "macos")]
+            if crate::mac::pays(&url) || links::goes(&url, &self::site(&opening), true) == Goes::Payment {
                 crate::mac::look_after_payments(&opening);
                 return NewWindowResponse::Allow;
             }
+            #[cfg(not(target_os = "macos"))]
+            if links::goes(&url, &self::site(&opening), true) == Goes::Payment { return NewWindowResponse::Allow; }
             // Else the app has one window. A page of the site opens in it, everything else where it belongs.
             if allowed(&opening, &url, true) { if let Some(win) = window(&opening) { let _ = win.navigate(url); } }
             NewWindowResponse::Deny

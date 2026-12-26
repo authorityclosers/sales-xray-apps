@@ -1,11 +1,12 @@
 //! What the window library leaves out on a Mac: the page's own questions ("Sign out anyway?"), a page that closes its
 //! window, and the second window of a payment.
-use crate::{app, menu};
+use crate::{app, menu, window};
 use block2::Block;
 use objc2::{class, ffi, msg_send, rc::Retained, runtime::{AnyClass, AnyObject, Bool, Imp, Sel}, sel};
 use objc2_foundation::{NSArray, NSString};
-use std::{ptr::null, sync::mpsc, time::Duration};
-use tauri::{AppHandle, WebviewWindow};
+use sales_xray_desktop_core::links;
+use std::{ptr::{null, null_mut}, sync::{OnceLock, atomic::{AtomicBool, Ordering}, mpsc}, time::Duration};
+use tauri::{AppHandle, Url, WebviewWindow};
 
 type Thing = *mut AnyObject;
 
@@ -25,6 +26,34 @@ unsafe extern "C-unwind" fn closed(_: Thing, _: Sel, page: Thing) {
     if !window.is_null() { let _: () = msg_send![window, performSelector: sel!(performClose:), withObject: null::<AnyObject>(), afterDelay: 0.0_f64]; }
 }
 
+/// How the window library answers a page that wants a window; the site, to know a payment; whether a payment asks now.
+static ANSWER: OnceLock<Imp> = OnceLock::new();
+static SITE: OnceLock<Url> = OnceLock::new();
+static PAYS: AtomicBool = AtomicBool::new(false);
+/// A Mac leaves out what stands behind "about:blank", so payment.js can't say who asks. The Mac itself can.
+unsafe extern "C-unwind" fn opens(this: Thing, name: Sel, page: Thing, setup: Thing, action: Thing, how: Thing) -> Thing {
+    PAYS.store(asks_from(action).is_some_and(|from| SITE.get().is_some_and(|site| links::pays(&from, site))), Ordering::SeqCst);
+    let Some(answer) = ANSWER.get() else { return null_mut() };
+    let answer = std::mem::transmute::<Imp, unsafe extern "C-unwind" fn(Thing, Sel, Thing, Thing, Thing, Thing) -> Thing>(*answer);
+    let window = answer(this, name, page, setup, action, how);
+    PAYS.store(false, Ordering::SeqCst);
+    window
+}
+/// The address of the frame that asks.
+unsafe fn asks_from(action: Thing) -> Option<Url> {
+    let frame: Thing = msg_send![action, sourceFrame];
+    if frame.is_null() { return None; }
+    let origin: Thing = msg_send![frame, securityOrigin];
+    if origin.is_null() { return None; }
+    let kind: *mut NSString = msg_send![origin, protocol];
+    let host: *mut NSString = msg_send![origin, host];
+    let port: isize = msg_send![origin, port];
+    let port = if port > 0 { format!(":{port}") } else { String::new() };
+    Url::parse(&format!("{}://{}{port}/", kind.as_ref()?, host.as_ref()?)).ok()
+}
+/// An empty window that a payment's own frame asks for.
+pub fn pays(url: &Url) -> bool { url.as_str().starts_with("about:blank") && PAYS.load(Ordering::SeqCst) }
+
 /// Without these a page's question is answered "no" and nobody sees it.
 pub fn teach(win: &WebviewWindow) {
     let handle = tauri::Manager::app_handle(win).clone();
@@ -37,6 +66,13 @@ pub fn teach(win: &WebviewWindow) {
         add(sel!(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:), alert as *const (), c"v@:@@@@?");
         add(sel!(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:), confirm as *const (), c"v@:@@@@?");
         add(sel!(webViewDidClose:), closed as *const (), c"v@:@");
+        let _ = SITE.set(window::site(&handle));
+        if let Some(method) = known.class().instance_method(sel!(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:)) {
+            if ANSWER.get().is_none() {
+                let _ = ANSWER.set(method.implementation());
+                method.set_implementation(std::mem::transmute::<*const (), Imp>(opens as *const ()));
+            }
+        }
         // The page looks only once what its helper can do.
         let _: () = msg_send![page, setUIDelegate: null::<AnyObject>()];
         let _: () = msg_send![page, setUIDelegate: helper];
@@ -75,7 +111,7 @@ unsafe fn payments(handle: &AppHandle) -> bool {
         let has: Thing = msg_send![page, UIDelegate];
         if has.is_null() && !helper.is_null() { let _: () = msg_send![page, setUIDelegate: helper]; }
         let address: Thing = msg_send![page, URL];
-        let host: *mut NSString = if address.is_null() { std::ptr::null_mut() } else { msg_send![address, host] };
+        let host: *mut NSString = if address.is_null() { null_mut() } else { msg_send![address, host] };
         let name = host.as_ref().map(|host| host.to_string()).filter(|host| !host.is_empty()).unwrap_or_else(|| "Payment".into());
         let _: () = msg_send![&*window, setTitle: &*NSString::from_str(&name)];
     }
