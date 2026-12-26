@@ -212,11 +212,13 @@ fn tell(win: &WebviewWindow, word: &str, value: &serde_json::Value) { let _ = wi
 pub fn front(handle: &AppHandle) {
     let Some(win) = window(handle) else { return };
     app(handle).window.coming.store(false, Ordering::Relaxed);
+    let was_away = !win.is_visible().unwrap_or(false);
     let _ = win.show();
     let _ = win.unminimize();
     let _ = win.set_focus();
+    if was_away { crate::menu::number_again(handle); }
 }
-fn appear(win: &WebviewWindow) { if app(win.app_handle()).window.coming.swap(false, Ordering::Relaxed) { let _ = win.show(); let _ = win.set_focus(); } }
+fn appear(win: &WebviewWindow) { if app(win.app_handle()).window.coming.swap(false, Ordering::Relaxed) { let _ = win.show(); let _ = win.set_focus(); crate::menu::number_again(win.app_handle()); } }
 
 /// Back, forward, reload and size of the letters, for the menu.
 pub fn step(handle: &AppHandle, what: &str) {

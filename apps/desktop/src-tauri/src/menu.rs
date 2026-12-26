@@ -65,6 +65,18 @@ pub fn number(handle: &AppHandle, waiting: u32) {
     }
 }
 
+/// Windows gives a window that comes back a new place on the task bar, without the number it had.
+pub fn number_again(handle: &AppHandle) {
+    if !cfg!(windows) { return; }
+    let handle = handle.clone();
+    std::thread::spawn(move || {
+        // The new place is there a moment after the window.
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let waiting = crate::app(&handle).state.lock().unwrap().waiting.unwrap_or(0);
+        if waiting > 0 { number(&handle, waiting); }
+    });
+}
+
 /// The Mac's menu bar. Without "Edit" there, copy and paste have no keys.
 #[cfg(target_os = "macos")]
 pub fn bar(handle: &AppHandle) -> tauri::Result<Menu<Wry>> {
