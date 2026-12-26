@@ -11,8 +11,15 @@ fn clicked(handle: &AppHandle, place: Option<&str>) { match place { Some(place) 
 mod system {
     use super::*;
     pub fn prepare(_: &AppHandle) {}
-    /// macOS shows its question once and remembers the answer.
-    pub fn ask() { tauri::async_runtime::spawn(async { let _ = mac_usernotifications::request_auth().await; }); }
+    /// macOS shows its question once and remembers the answer. The number on the Dock needs the same yes ("Badge").
+    pub fn ask() {
+        use objc2_user_notifications::{UNAuthorizationOptions, UNUserNotificationCenter};
+        // Outside an .app there is nobody to ask, and macOS ends a program that tries.
+        if mac_usernotifications::check_bundle().is_err() { return; }
+        let wanted = UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge;
+        let answered = block2::RcBlock::new(|_: objc2::runtime::Bool, _: *mut objc2_foundation::NSError| {});
+        UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(wanted, &answered);
+    }
     pub fn send(handle: &AppHandle, title: String, body: String, place: Option<String>) {
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {
@@ -46,6 +53,8 @@ mod system {
         set_registry(&key, "DisplayName", handle.config().product_name.as_deref().unwrap_or("Sales XRay"));
         let Ok(folder) = handle.path().app_local_data_dir() else { return };
         let icon = folder.join("notice.png");
+        // Without a ground of its own Windows takes the icon for a white sign and turns its colours round on a light screen.
+        set_registry(&key, "IconBackgroundColor", "FF10514B");
         if std::fs::create_dir_all(&folder).is_ok() && std::fs::write(&icon, include_bytes!("../icons/128x128.png")).is_ok() { set_registry(&key, "IconUri", &icon.to_string_lossy()); }
     }
     pub fn ask() {}

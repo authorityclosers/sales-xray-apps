@@ -23,7 +23,8 @@ pub fn draw(rgba: &mut [u8], width: u32, height: u32, at: (f32, f32), size: f32,
     let letters: Vec<usize> = text.chars().filter_map(|c| if c == '+' { Some(10) } else { c.to_digit(10).map(|d| d as usize) }).collect();
     if letters.is_empty() { return; }
     let wide = letters.len() as f32 * 4.0 - 1.0;
-    let scale = (size * 0.62 / 5.0).min(size * 0.74 / wide).floor().max(1.0);
+    // One digit is four pixels a dot in 32, so it stays sharp when Windows shows it in 16.
+    let scale = (size * 0.64 / 5.0).min(size * 0.74 / wide).floor().max(1.0);
     let (left, top) = ((at.0 - wide * scale / 2.0).round() as i64, (at.1 - 5.0 * scale / 2.0).round() as i64);
     let scale = scale as i64;
     for (n, letter) in letters.iter().enumerate() { for row in 0..5_i64 { for column in 0..3_i64 {
