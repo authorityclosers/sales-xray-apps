@@ -50,13 +50,13 @@ pub fn goes(url: &Url, site: &Url, new_window: bool) -> Goes {
         "tel" => phone(url),
         "mailto" => Goes::Mail(url.to_string()),
         "whatsapp" => whatsapp(url),
-        "https" | "http" => web(url, site),
+        "https" | "http" => web(url, site, new_window),
         // file:, javascript:, data:, smb: and every program's own scheme.
         _ => Goes::Nowhere,
     }
 }
 
-fn web(url: &Url, site: &Url) -> Goes {
+fn web(url: &Url, site: &Url, new_window: bool) -> Goes {
     if same_site(url, site) { return if starts_sign_in(url) { Goes::SignIn } else { Goes::Here }; }
     // "https://bank.example@other.example" shows one name and opens another.
     if !url.username().is_empty() || url.password().is_some() { return Goes::Nowhere; }
