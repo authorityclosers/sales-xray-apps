@@ -84,3 +84,13 @@ test("the window is made by the app, at a size a small screen has", () => {
     assert.ok(window.minWidth <= 480 && window.minHeight <= 600);
   }
 });
+
+test("the build that is only tried has a made-up page on the same computer, and the site's four words", () => {
+  const check = json("check/tauri.check.conf.json");
+  assert.equal(new URL(check.app.windows[0].url).hostname, "localhost");
+  assert.equal(check.app.security.capabilities[0], "own");
+  const page = check.app.security.capabilities[1];
+  assert.deepEqual(page.permissions, json("src-tauri/capabilities/page.json").permissions);
+  assert.deepEqual(page.remote.urls, [`${check.app.windows[0].url}*`]);
+  assert.notEqual(check.identifier, live.identifier);
+});

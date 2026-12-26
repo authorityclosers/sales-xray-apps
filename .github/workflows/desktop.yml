@@ -3,7 +3,8 @@ name: Mac and Windows
 # Builds Sales X-Ray for Windows and Mac with Tauri 2 (apps/desktop) on GitHub-hosted runners.
 # Manual only: Mac minutes are the dear ones. Each run builds "Sales Xray" (live site) and
 # "Sales Xray Dev" (dev site, installs beside it), starts the live app on the runner as a smoke
-# check, and keeps the installers and screenshots as a 14-day artifact.
+# check, tries what needs a signed-in page with a made-up local one (apps/desktop/check), and keeps
+# the installers and screenshots as a 14-day artifact.
 #  - Windows: NSIS .exe and .msi, plus an MSIX for the Microsoft Store (apps/desktop/msix). The
 #    Store upload copy carries the Partner Center identity (variables SX_MSSTORE_IDENTITY_NAME,
 #    SX_MSSTORE_PUBLISHER, SX_MSSTORE_PUBLISHER_DISPLAY_NAME) and is left unsigned: the Store signs
@@ -270,6 +271,23 @@ jobs:
           installers=(*.exe *.msi *.msix *.dmg)
           if command -v sha256sum > /dev/null; then sha256sum "${installers[@]}"; else shasum -a 256 "${installers[@]}"; fi > "SHA256SUMS-${{ matrix.platform }}.txt"
           cat "SHA256SUMS-${{ matrix.platform }}.txt"
+      - name: Try the number, a notice, back and forward and a sign-in (made-up local page)
+        run: |
+          # The same code once more, with a made-up page on this machine as its site (apps/desktop/check). No live site,
+          # no account. Its installer stays here: it is never kept or published.
+          args=(--ci --config check/tauri.check.conf.json --config "{\"version\":\"$VERSION\"}")
+          if [ "${{ matrix.platform }}" = macos ]; then
+            npx tauri build "${args[@]}" --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}' --bundles app --target aarch64-apple-darwin
+            app="$PWD/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Sales XRay Check.app"
+          else
+            npx tauri build "${args[@]}" --bundles nsis
+            setup=$(find src-tauri/target/release/bundle/nsis -name 'Sales XRay Check_*-setup.exe' -print -quit)
+            pwsh -NoProfile -Command "Start-Process -FilePath '$setup' -ArgumentList '/S' -Wait"
+            app="$(cygpath -u "$LOCALAPPDATA")/Sales XRay Check/sales-xray-desktop.exe"
+          fi
+          test -e "$app"
+          if [ "${{ matrix.platform }}" = windows ]; then app=$(cygpath -w "$app"); fi
+          node check/run.mjs "$app" "$PWD/dist"
       - name: Forget the Apple key
         if: always() && steps.signing.outputs.mode == 'notarised'
         run: rm -f "$RUNNER_TEMP/asc-key.p8"

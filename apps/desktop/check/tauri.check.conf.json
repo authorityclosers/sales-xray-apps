@@ -1,0 +1,37 @@
+{
+  "productName": "Sales XRay Check",
+  "identifier": "com.authorityclosers.salesxray.desktop.check",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Sales XRay",
+        "url": "http://localhost:4173/",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 420,
+        "minHeight": 560,
+        "center": true,
+        "create": false,
+        "visible": false,
+        "dragDropEnabled": false,
+        "backgroundThrottling": "disabled",
+        "titleBarStyle": "Transparent",
+        "hiddenTitle": true
+      }
+    ],
+    "security": {
+      "capabilities": [
+        "own",
+        {
+          "identifier": "page-check",
+          "description": "Only in the build that desktop.yml makes to try the app with a made-up page on the same computer. Never in an installer.",
+          "windows": ["main"],
+          "local": false,
+          "remote": { "urls": ["http://localhost:4173/*"] },
+          "permissions": ["allow-state", "allow-notice", "allow-browser", "allow-about"]
+        }
+      ]
+    }
+  }
+}

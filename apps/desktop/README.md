@@ -24,6 +24,7 @@ What it adds:
 | `src-tauri/capabilities` | Who may say which word. The site has those four; no other address has any |
 | `www` | The app's own pages: start and no internet, "Finish in your browser", the panel |
 | `test` | `node --test test/*.test.mjs` |
+| `check` | A made-up local page and the steps that try the built app with it: number, notice, back and forward, search key, sign-in through the browser. `desktop.yml` runs them; the results are `macos-check.txt` and `windows-check.txt` |
 
 The window shows one address and nothing else. A link to another address opens in the browser; a program's own address opens nothing. The page can't read files, start programs or see the computer.
 
