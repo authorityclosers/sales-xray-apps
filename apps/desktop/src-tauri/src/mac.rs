@@ -40,6 +40,10 @@ pub fn teach(win: &WebviewWindow) {
         // The page looks only once what its helper can do.
         let _: () = msg_send![page, setUIDelegate: null::<AnyObject>()];
         let _: () = msg_send![page, setUIDelegate: helper];
+        // A payment asks its server first and opens the window a moment after the click. window.rs decides about every window.
+        let settings: Retained<AnyObject> = msg_send![page, configuration];
+        let settings: Retained<AnyObject> = msg_send![&*settings, preferences];
+        let _: () = msg_send![&*settings, setJavaScriptCanOpenWindowsAutomatically: true];
         // It lives as long as the window, and the window as long as the app.
         *app(&handle).window.helper.lock().unwrap() = helper as usize;
     });

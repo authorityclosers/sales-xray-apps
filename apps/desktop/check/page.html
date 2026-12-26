@@ -30,7 +30,7 @@
         notice: (value) => SXComputer.notice(value),
         ask: (words) => confirm(words),
         print: () => window.print(),
-        pay: () => void document.body.append(Object.assign(document.createElement("iframe"), { src: "http://localhost:4174/pay", width: 1, height: 1 })),
+        pay: () => void document.body.append(Object.assign(document.createElement("iframe"), { src: "http://localhost:4174/pay", width: 300, height: 60, onload() { this.focus(); } })),
         go: (place) => void setTimeout(() => location.assign(place), 50),
       };
       addEventListener("sx-computer", (event) => {

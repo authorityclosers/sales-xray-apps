@@ -57,11 +57,13 @@ const site = createServer(async (request, answer) => {
   return say(["/", "/leads", "/chats", "/auth/complete"].includes(url.pathname) ? 200 : 404, { "content-type": "text/html", "content-security-policy": RULES }, page);
 });
 /** A made-up payment, in a frame from another address, that shows its bank in a second window as the real one does. */
-const PAY = `<!doctype html><script>
+const PAY = `<!doctype html><p>Made-up payment</p><script>
 const tell = (word) => parent.postMessage(word, "*");
-const bank = window.open("", "popup_1", "width=700,height=480,left=160,top=120");
-tell({ window: Boolean(bank) });
-if (bank) {
+addEventListener("focus", () => tell({ ready: true }), { once: true });
+addEventListener("keydown", () => {
+  const bank = window.open("", "popup_1", "width=700,height=480,left=160,top=120");
+  tell({ window: Boolean(bank), named: !String(window.open).includes("native") });
+  if (!bank) return;
   bank.document.write("<p>One moment</p>");
   addEventListener("message", ({ data, source }) => {
     if (source !== bank || !data.paid) return;
@@ -72,7 +74,7 @@ if (bank) {
   form.append(Object.assign(document.createElement("input"), { name: "amount", value: "499" }));
   document.documentElement.append(form);
   form.submit();
-}
+}, { once: true });
 </script>`;
 const BANK = `<!doctype html><title>Made-up bank</title><h1>Made-up bank</h1><p>No real money.</p><script>setTimeout(() => opener.postMessage({ paid: "499" }, "*"), 6000)</script>`;
 const till = createServer(async (request, answer) => {
@@ -306,7 +308,9 @@ await step("a click on the notice opens its chat", !mac, async () => {
 await step("a payment opens its bank in a second window, gets its answer and closes it", true, async () => {
   const from = events.length;
   await ask("pay");
-  same(await hears("pay", (word) => "window" in word, from), { window: true });
+  await hears("pay", (word) => word.ready, from);
+  script("yes", String(first));
+  same(await hears("pay", (word) => "window" in word, from), { window: true, named: true });
   same(await hears("bank", () => true, from), { method: "POST", amount: "499" });
   await wait(2500);
   picture("payment");
