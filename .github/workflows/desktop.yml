@@ -13,6 +13,10 @@ name: Mac and Windows
 #  - Mac: universal .dmg. Signed with Developer ID and notarised by Apple when the Apple secrets are
 #    set (SX_APPLE_DEVELOPER_ID_P12_BASE64, SX_APPLE_DEVELOPER_ID_P12_PASSWORD, the App Store Connect
 #    key SX_ASC_*; variable SX_APPLE_DEVELOPER_ID_IDENTITY); otherwise ad-hoc signed.
+#  - Updates: when the update key is set (secrets SX_DESKTOP_UPDATE_KEY, SX_DESKTOP_UPDATE_KEY_PASSWORD;
+#    variable SX_DESKTOP_UPDATE_PUBKEY) the live app looks for new versions of itself, and a publish run
+#    also puts up latest-darwin.json / latest-windows.json with the signed update. Without the key, and in
+#    the Dev app, the app never looks. The key has nothing to do with Apple's or Windows' certificates.
 #  - publish (main only): puts the run's live installers on the sales-xray-desktop-latest release,
 #    for the computers it built. It refuses a Windows build that isn't code-signed or a Mac build
 #    that isn't notarised, so nobody downloads an app that Windows or macOS warns about. Windows can
@@ -71,6 +75,10 @@ jobs:
           cargo --version
       - name: Install the Tauri CLI
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: The app's own rules
+        run: |
+          node --test test/*.test.mjs ../../scripts/desktop-app.test.mjs
+          cargo test --manifest-path core/Cargo.toml
       - name: Which signing is set up here?
         id: signing
         env:
@@ -78,8 +86,14 @@ jobs:
           MAC_P12: ${{ secrets.SX_APPLE_DEVELOPER_ID_P12_BASE64 }}
           MAC_IDENTITY: ${{ vars.SX_APPLE_DEVELOPER_ID_IDENTITY }}
           ASC_KEY_ID: ${{ secrets.SX_ASC_KEY_ID }}
+          UPDATE_KEY: ${{ secrets.SX_DESKTOP_UPDATE_KEY }}
+          UPDATE_PUBKEY: ${{ vars.SX_DESKTOP_UPDATE_PUBKEY }}
         run: |
           mkdir -p dist
+          # Both halves of the update key, or none: an app that looks for updates it can't check is no use.
+          if [ -n "$UPDATE_KEY" ] && [ -n "$UPDATE_PUBKEY" ]; then updates=true; else updates=false; fi
+          echo "updates=$updates" >> "$GITHUB_OUTPUT"
+          echo "updates: $updates"
           if [ "${{ matrix.platform }}" = windows ]; then
             if [ -n "$WIN_SIGN" ] && [ "${{ inputs.publish }}" = true ]; then mode=signed; else mode=unsigned; fi
           else
@@ -121,19 +135,28 @@ jobs:
           SX_WINDOWS_SIGN_PASSWORD: ${{ steps.signing.outputs.mode == 'signed' && secrets.SX_WINDOWS_SIGN_PASSWORD || '' }}
           SX_WINDOWS_SIGN_TOTP_SECRET: ${{ steps.signing.outputs.mode == 'signed' && secrets.SX_WINDOWS_SIGN_TOTP_SECRET || '' }}
           SX_WINDOWS_SIGN_CREDENTIAL_ID: ${{ vars.SX_WINDOWS_SIGN_CREDENTIAL_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ steps.signing.outputs.updates == 'true' && secrets.SX_DESKTOP_UPDATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ steps.signing.outputs.updates == 'true' && secrets.SX_DESKTOP_UPDATE_KEY_PASSWORD || '' }}
+          UPDATE_PUBKEY: ${{ vars.SX_DESKTOP_UPDATE_PUBKEY }}
         run: |
+          updates='{}'
+          if [ "${{ steps.signing.outputs.updates }}" = true ]; then
+            updates=$(node -p 'JSON.stringify({bundle:{createUpdaterArtifacts:true},plugins:{updater:{pubkey:process.env.UPDATE_PUBKEY}}})')
+          fi
           signer=$(cygpath -m "$PWD/sign-windows.ps1" 2> /dev/null || echo "$PWD/sign-windows.ps1")
           case "${{ steps.signing.outputs.mode }}" in
             adhoc) sign='{"bundle":{"macOS":{"signingIdentity":"-"}}}' ;;
             signed) sign="{\"bundle\":{\"windows\":{\"signCommand\":{\"cmd\":\"pwsh\",\"args\":[\"-NoProfile\",\"-File\",\"$signer\",\"%1\"]}}}}" ;;
             *) sign='{}' ;;
           esac
-          npx tauri build --ci $BUNDLE_ARGS --config "{\"version\":\"$VERSION\"}" --config "$sign"
+          npx tauri build --ci $BUNDLE_ARGS --config "{\"version\":\"$VERSION\"}" --config "$sign" --config "$updates"
+          # What cargo really took, to keep in the repository when it differs.
+          cp src-tauri/Cargo.lock dist/Cargo-app.lock; cp core/Cargo.lock dist/Cargo-core.lock
           # The Dev build below reuses the same release folder, so keep the live app for the MSIX.
           if [ "${{ matrix.platform }}" = windows ]; then cp src-tauri/target/release/sales-xray-desktop.exe "$(cygpath -u "$RUNNER_TEMP")/SalesXray-live.exe"; fi
       - name: Keep Sales Xray
         run: |
-          find src-tauri/target -path '*/release/bundle/*' \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' \) -exec mv {} dist/ \;
+          find src-tauri/target -path '*/release/bundle/*' \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.sig' -o -name '*.app.tar.gz' \) -exec mv {} dist/ \;
           ls -l dist
       - name: Start it on Windows (smoke check)
         if: matrix.platform == 'windows'
@@ -148,6 +171,12 @@ jobs:
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD/dist/windows-screen.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          # A second start hands its words to the first one and ends.
+          $second = Start-Process -FilePath src-tauri/target/release/sales-xray-desktop.exe -ArgumentList '--panel' -PassThru
+          Start-Sleep -Seconds 4
+          if (-not $second.HasExited) { throw "A second start did not end: the app runs twice" }
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD/dist/windows-panel.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Stop-Process -Id $app.Id -Force
       - name: Start it on the Mac (smoke check)
         if: matrix.platform == 'macos'
@@ -163,7 +192,15 @@ jobs:
           sleep 20
           kill -0 "$pid"
           screencapture -x dist/macos-screen.png
+          # A second start hands its words to the first one and ends.
+          "$binary" --panel >> dist/macos-app.log 2>&1 &
+          second=$!
+          sleep 4
+          if kill -0 "$second" 2> /dev/null; then echo "::error::A second start did not end: the app runs twice"; exit 1; fi
+          screencapture -x dist/macos-panel.png
           kill "$pid"
+          # The browser finds the way back to the app.
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app/Contents/Info.plist" | grep -Fx com.authorityclosers.salesxray
       - name: Pack the Microsoft Store MSIX
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -253,6 +290,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out the script that writes the update list
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          path: repo
       - name: Fetch the signed installers
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -278,6 +320,10 @@ jobs:
             files+=(Sales\ XRay_*.dmg)
           fi
           test "${#files[@]}" -gt 0
+          # Signed updates and their list, for each computer this run built with the update key.
+          node ../repo/apps/desktop/scripts/latest.mjs . "$VERSION" "$GITHUB_REPOSITORY" "$TAG"
+          shopt -s nullglob
+          files+=(latest-*.json *.app.tar.gz)
           ls -l "${files[@]}"
           sha256sum "${files[@]}" > SHA256SUMS-$VERSION.txt
           title="Sales XRay for Windows and Mac"

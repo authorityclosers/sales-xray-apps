@@ -1,0 +1,17 @@
+[package]
+name = "sales-xray-desktop-core"
+version = "0.1.0"
+description = "The plain rules of Sales XRay for Mac and Windows: no window, no system, only answers"
+authors = ["Authority Closers"]
+license = "LicenseRef-AllRightsReserved"
+publish = false
+edition = "2021"
+rust-version = "1.90"
+
+[dependencies]
+base64 = "0.22"
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+url = "2"

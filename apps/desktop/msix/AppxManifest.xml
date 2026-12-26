@@ -32,6 +32,12 @@
         Square44x44Logo="Assets\Square44x44Logo.png">
         <uap:DefaultTile Square71x71Logo="Assets\Square71x71Logo.png" />
       </uap:VisualElements>
+      <Extensions>
+        <!-- The browser brings a person back here after signing in. -->
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="com.authorityclosers.salesxray" />
+        </uap:Extension>
+      </Extensions>
     </Application>
   </Applications>
   <Capabilities>
