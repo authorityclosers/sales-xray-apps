@@ -53,12 +53,14 @@ mod system {
             [format!("{name}.lnk"), format!(r"{name}\{name}.lnk")].iter().any(|link| programs.join(link).exists())
         })
     }
-    /// The name and the icon Windows puts on the notices of this app. It takes them from the Start menu, and the Store's
-    /// copy brings its own. Only without both they are written down here: Windows then shows the icon in turned colours.
+    /// The name of this app for its notices: without it Windows forgets who to tell about a click. The Store's copy brings its own.
     pub fn prepare(handle: &AppHandle) {
-        if store_id().is_some() || in_start_menu(handle.config().product_name.as_deref().unwrap_or("Sales XRay")) { return; }
+        if store_id().is_some() { return; }
+        let name = handle.config().product_name.as_deref().unwrap_or("Sales XRay");
         let key = format!(r"HKCU\Software\Classes\AppUserModelId\{}", handle.config().identifier);
-        set_registry(&key, "DisplayName", handle.config().product_name.as_deref().unwrap_or("Sales XRay"));
+        set_registry(&key, "DisplayName", name);
+        // Windows takes the icon from the Start menu. One that is written down here it shows in turned colours, so only without the other.
+        if in_start_menu(name) { return; }
         let Ok(folder) = handle.path().app_local_data_dir() else { return };
         let icon = folder.join("notice.png");
         if std::fs::create_dir_all(&folder).is_ok() && std::fs::write(&icon, include_bytes!("../icons/128x128.png")).is_ok() { set_registry(&key, "IconUri", &icon.to_string_lossy()); }

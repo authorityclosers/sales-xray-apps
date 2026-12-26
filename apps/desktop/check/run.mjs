@@ -139,6 +139,18 @@ const waits = {
 };
 
 await new Promise((ready) => site.listen(4173, "localhost", ready));
+if (mac) {
+  // GitHub's Macs come with the notices switched off. This one is thrown away afterwards.
+  const [who, what] = [`gui/${process.getuid()}`, "com.apple.notificationcenterui"];
+  for (const way of [["enable", `${who}/${what}`], ["bootstrap", who, `/System/Library/LaunchAgents/${what}.plist`], ["kickstart", `${who}/${what}`]]) {
+    try {
+      run("launchctl", ...way);
+    } catch (reason) {
+      heard("launchctl", `${way[0]}: ${String(reason.stderr).trim()}`);
+    }
+  }
+  await wait(5000);
+}
 const first = await open();
 
 await step("the page opens and the app answers it", true, async () => {
@@ -153,6 +165,9 @@ await step("three chats wait: the number is given to the icon", true, async () =
 if (mac) {
   picture("question");
   await step("the Mac's own question about notices is answered with Allow", false, async () => script("allow"));
+  try {
+    heard("system", run("/bin/sh", "-c", "pgrep -lf NotificationCenter; log show --last 1m --style compact --predicate 'process == \"usernoted\" OR process == \"NotificationCenter\"' | grep -i salesxray | tail -12 | cut -c1-260"));
+  } catch {}
   await wait(2000);
 }
 picture("number");
@@ -185,7 +200,7 @@ await step("a notice is taken", true, async () => {
   await wait(2500);
   picture("notice");
 });
-await step("a click on the notice opens its chat", false, async () => {
+await step("a click on the notice opens its chat", !mac, async () => {
   const from = events.length;
   try {
     script("notice", "Asha Rao", path.join(folder, `${system}-notices.png`));
