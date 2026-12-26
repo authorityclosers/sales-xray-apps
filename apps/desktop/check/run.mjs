@@ -224,7 +224,6 @@ await step("the panel shows who waits", true, async () => {
   await wait(4000);
   picture("panel-waits");
 });
-if (!mac) await step("ways to give Windows the icon of a notice", false, async () => script("icons", path.resolve(here, "../src-tauri/icons"), path.join(folder, "windows-icons.png")));
 await step("the app is still the first one", true, async () => same(runs(first), true));
 
 if (runs(first)) process.kill(first);

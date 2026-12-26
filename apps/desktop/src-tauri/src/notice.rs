@@ -46,15 +46,21 @@ mod system {
         let answer = unsafe { GetCurrentApplicationUserModelId(&mut length, id.as_mut_ptr()) };
         (answer == 0 && (2..=256).contains(&length)).then(|| String::from_utf16_lossy(&id[..length as usize - 1]))
     }
-    /// The name and the icon Windows puts on the notices of this app. The Store's copy brings its own.
+    /// The installers put the app into the Start menu, under its own identifier.
+    fn in_start_menu(name: &str) -> bool {
+        ["APPDATA", "ProgramData"].iter().filter_map(std::env::var_os).any(|root| {
+            let programs = std::path::PathBuf::from(root).join(r"Microsoft\Windows\Start Menu\Programs");
+            [format!("{name}.lnk"), format!(r"{name}\{name}.lnk")].iter().any(|link| programs.join(link).exists())
+        })
+    }
+    /// The name and the icon Windows puts on the notices of this app. It takes them from the Start menu, and the Store's
+    /// copy brings its own. Only without both they are written down here: Windows then shows the icon in turned colours.
     pub fn prepare(handle: &AppHandle) {
-        if store_id().is_some() { return; }
+        if store_id().is_some() || in_start_menu(handle.config().product_name.as_deref().unwrap_or("Sales XRay")) { return; }
         let key = format!(r"HKCU\Software\Classes\AppUserModelId\{}", handle.config().identifier);
         set_registry(&key, "DisplayName", handle.config().product_name.as_deref().unwrap_or("Sales XRay"));
         let Ok(folder) = handle.path().app_local_data_dir() else { return };
         let icon = folder.join("notice.png");
-        // Without a ground of its own Windows takes the icon for a white sign and turns its colours round on a light screen.
-        set_registry(&key, "IconBackgroundColor", "FF10514B");
         if std::fs::create_dir_all(&folder).is_ok() && std::fs::write(&icon, include_bytes!("../icons/128x128.png")).is_ok() { set_registry(&key, "IconUri", &icon.to_string_lossy()); }
     }
     pub fn ask() {}

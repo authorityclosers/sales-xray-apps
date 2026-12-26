@@ -37,31 +37,5 @@ switch ($What) {
     Start-Sleep -Milliseconds 300
     foreach ($flag in 2, 4) { [Sx.Hand]::mouse_event($flag, 0, 0, 0, [UIntPtr]::Zero) }
   }
-  "icons" {
-    $flat = Join-Path $env:TEMP "sx-flat.png"
-    $from = [System.Drawing.Image]::FromFile((Join-Path $One "128x128.png"))
-    $to = New-Object System.Drawing.Bitmap 128, 128, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
-    $g = [System.Drawing.Graphics]::FromImage($to); $g.Clear([System.Drawing.Color]::FromArgb(16, 81, 75)); $g.DrawImage($from, 0, 0, 128, 128); $g.Dispose()
-    $to.Save($flat, [System.Drawing.Imaging.ImageFormat]::Png)
-    $classes = "HKCU:\Software\Classes\AppUserModelId"
-    foreach ($way in @(@("Way.Whole", $flat), @("Way.Ico", (Join-Path $One "icon.ico")))) {
-      New-Item "$classes\$($way[0])" -Force | Out-Null
-      Set-ItemProperty "$classes\$($way[0])" DisplayName $way[0]
-      Set-ItemProperty "$classes\$($way[0])" IconUri $way[1]
-    }
-    # Only what the installer's own shortcut says.
-    Remove-Item "$classes\com.authorityclosers.salesxray.desktop.check" -Recurse -Force
-    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-    foreach ($id in "Way.Whole", "Way.Ico", "com.authorityclosers.salesxray.desktop.check") {
-      $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-      $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$id</text></binding></visual></toast>")
-      [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show((New-Object Windows.UI.Notifications.ToastNotification $xml))
-      Start-Sleep -Seconds 1
-    }
-    foreach ($flag in 0, 2) { foreach ($key in 0x5B, 0x4E) { [Sx.Hand]::keybd_event($key, 0, $flag, [UIntPtr]::Zero) } }
-    Start-Sleep -Seconds 3
-    Save-Picture $Two
-  }
   default { throw "Unknown: $What" }
 }

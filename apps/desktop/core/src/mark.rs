@@ -1,6 +1,19 @@
 //! The number on the Windows icons: a red disc with "1" to "9" or "9+". A Mac draws its own.
 
-const DIGITS: [u16; 11] = [0b111_101_101_101_111, 0b010_110_010_010_111, 0b111_001_111_100_111, 0b111_001_111_001_111, 0b101_101_111_001_001, 0b111_100_111_001_111, 0b111_100_111_101_111, 0b111_001_010_010_010, 0b111_101_111_101_111, 0b111_101_111_001_111, 0b000_010_111_010_000];
+/// "0" to "9" and "+", six dots wide and eight high, two dots thick.
+const DIGITS: [[u8; 8]; 11] = [
+    [0b011110, 0b110011, 0b110011, 0b110011, 0b110011, 0b110011, 0b110011, 0b011110],
+    [0b001100, 0b011100, 0b111100, 0b001100, 0b001100, 0b001100, 0b001100, 0b111111],
+    [0b011110, 0b110011, 0b000011, 0b000110, 0b001100, 0b011000, 0b110000, 0b111111],
+    [0b011110, 0b110011, 0b000011, 0b001110, 0b000011, 0b000011, 0b110011, 0b011110],
+    [0b000110, 0b001110, 0b011110, 0b110110, 0b110110, 0b111111, 0b000110, 0b000110],
+    [0b111111, 0b110000, 0b111110, 0b000011, 0b000011, 0b000011, 0b110011, 0b011110],
+    [0b011110, 0b110011, 0b110000, 0b111110, 0b110011, 0b110011, 0b110011, 0b011110],
+    [0b111111, 0b000011, 0b000110, 0b000110, 0b001100, 0b001100, 0b011000, 0b011000],
+    [0b011110, 0b110011, 0b110011, 0b011110, 0b110011, 0b110011, 0b110011, 0b011110],
+    [0b011110, 0b110011, 0b110011, 0b110011, 0b011111, 0b000011, 0b110011, 0b011110],
+    [0b000000, 0b001100, 0b001100, 0b111111, 0b111111, 0b001100, 0b001100, 0b000000],
+];
 const RED: [u8; 3] = [211, 48, 64];
 
 /// Draws the disc into an RGBA picture: `size` wide, its middle at `at`.
@@ -22,15 +35,22 @@ pub fn draw(rgba: &mut [u8], width: u32, height: u32, at: (f32, f32), size: f32,
     } }
     let letters: Vec<usize> = text.chars().filter_map(|c| if c == '+' { Some(10) } else { c.to_digit(10).map(|d| d as usize) }).collect();
     if letters.is_empty() { return; }
-    let wide = letters.len() as f32 * 4.0 - 1.0;
-    // One digit is four pixels a dot in 32, so it stays sharp when Windows shows it in 16.
-    let scale = (size * 0.64 / 5.0).min(size * 0.74 / wide).floor().max(1.0);
-    let (left, top) = ((at.0 - wide * scale / 2.0).round() as i64, (at.1 - 5.0 * scale / 2.0).round() as i64);
-    let scale = scale as i64;
-    for (n, letter) in letters.iter().enumerate() { for row in 0..5_i64 { for column in 0..3_i64 {
-        if DIGITS[*letter] & (1 << (14 - row * 3 - column)) == 0 { continue; }
-        for y in 0..scale { for x in 0..scale { put(left + (n as i64 * 4 + column) * scale + x, top + row * scale + y, [255; 3], 1.0); } }
-    } } }
+    let wide = letters.len() as f32 * 7.0 - 1.0;
+    let scale = (size * 0.5 / 8.0).min(size * 0.82 / wide);
+    // On even points, so a dot stays sharp when Windows shows 32 points in 16.
+    let even = |start: f32| (start / 2.0).round() * 2.0;
+    let (left, top) = (even(at.0 - wide * scale / 2.0), even(at.1 - 4.0 * scale));
+    let white = |x: f32, y: f32| {
+        let (column, row) = ((x - left) / scale, (y - top) / scale);
+        if column < 0.0 || !(0.0..8.0).contains(&row) { return false; }
+        let (letter, dot) = (column as usize / 7, column as usize % 7);
+        dot < 6 && letters.get(letter).is_some_and(|digit| DIGITS[*digit][row as usize] & (32_u8 >> dot) != 0)
+    };
+    for y in 0..i64::from(height) { for x in 0..i64::from(width) {
+        // Sixteen looks at each point make the edges smooth.
+        let seen = (0..16_u8).filter(|n| white(x as f32 + (n % 4) as f32 / 4.0 + 0.125, y as f32 + (n / 4) as f32 / 4.0 + 0.125)).count();
+        put(x, y, [255; 3], seen as f32 / 16.0);
+    } }
 }
 
 #[cfg(test)]
