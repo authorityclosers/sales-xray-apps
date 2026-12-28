@@ -1,0 +1,52 @@
+name: Google Play testers
+
+# Which Google Group may install a test build (scripts/play-testers.py). By hand on main only, in the protected
+# "android-release" environment, with play.yml's keyless sign-in. "check" saves nothing in Play Console.
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: Play track
+        type: choice
+        options: [internal, alpha]
+        default: internal
+      group:
+        description: Google Group address
+        type: string
+        default: salesxray-testers@authorityclosers.com
+      mode:
+        description: check asks Play and saves nothing; apply saves it
+        type: choice
+        options: [check, apply]
+        default: check
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: play
+  cancel-in-progress: false
+
+jobs:
+  testers:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: android-release
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Ask Play
+        env:
+          PLAY_WIF_PROVIDER: projects/501399142248/locations/global/workloadIdentityPools/github/providers/sales-xray-apps
+          PLAY_SERVICE_ACCOUNT: play-publisher@ac-sales-xray-ads.iam.gserviceaccount.com
+          TRACK: ${{ inputs.track }}
+          GROUP: ${{ inputs.group }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          pip install --quiet google-api-python-client==2.151.0 google-auth==2.35.0
+          if [ "$MODE" = apply ]; then set -- --apply; else set --; fi
+          python scripts/play-testers.py "$TRACK" "$GROUP" "$@" | tee -a "$GITHUB_STEP_SUMMARY"
