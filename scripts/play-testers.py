@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Google Group whose members may install a Play test build.
 
-  play-testers.py TRACK GROUP            shows each track's groups and asks Play whether GROUP would be valid; saves nothing
+  play-testers.py TRACK GROUP            shows each track's groups and asks Play to accept GROUP in an edit that is thrown away
   play-testers.py TRACK GROUP --apply    adds GROUP to TRACK (groups already there stay) and commits
 
 Runs in play-testers.yml with the same keyless sign-in as play-upload.py. Tester groups are no app change, so the commit
@@ -51,8 +51,7 @@ def main(argv: list[str]) -> int:
         now = edits.testers().update(packageName=play.PACKAGE, editId=edit, track=track, body=body).execute()
         print(f"{track} would have: {', '.join(now.get('googleGroups', []))}")
         if not apply:
-            edits.validate(packageName=play.PACKAGE, editId=edit, changesNotSentForReview=True).execute()
-            print("Play accepts it. Nothing was saved.")
+            print("Play accepts the group on this track. Nothing was saved.")
             return 0
         edits.commit(packageName=play.PACKAGE, editId=edit, changesNotSentForReview=True).execute()
         saved = True
