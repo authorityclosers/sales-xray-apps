@@ -14,13 +14,23 @@
         "url": "https://app.salesxray.in/",
         "width": 1280,
         "height": 820,
-        "minWidth": 900,
-        "minHeight": 600,
-        "center": true
+        "minWidth": 420,
+        "minHeight": 560,
+        "center": true,
+        "create": false,
+        "visible": false,
+        "dragDropEnabled": false,
+        "backgroundThrottling": "disabled",
+        "titleBarStyle": "Transparent",
+        "hiddenTitle": true
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "capabilities": [
+        "page",
+        "own"
+      ]
     }
   },
   "bundle": {
@@ -36,6 +46,38 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "macOS": {
+      "entitlements": "Entitlements.plist",
+      "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/authorityclosers/sales-xray-apps/releases/download/sales-xray-desktop-latest/latest-{{target}}.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "com.authorityclosers.salesxray"
+        ]
+      }
+    }
   }
 }

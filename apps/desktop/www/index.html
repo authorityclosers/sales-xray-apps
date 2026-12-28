@@ -2,11 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Sales XRay</title>
-    <meta
-      http-equiv="refresh"
-      content="0; url=https://app.salesxray.in/"
-    />
+    <link rel="stylesheet" href="app.css" />
+    <script type="module" src="own.js"></script>
   </head>
-  <body></body>
+  <body>
+    <main class="whole">
+      <img src="icon.png" alt="Sales XRay" />
+      <div class="words" id="offline" hidden>
+        <h1>No internet</h1>
+        <p>Sales XRay opens by itself once you’re back.</p>
+        <button class="go" data-say="again">Try again</button>
+      </div>
+    </main>
+  </body>
 </html>

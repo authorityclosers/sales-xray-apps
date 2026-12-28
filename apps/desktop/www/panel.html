@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sales XRay</title>
+    <link rel="stylesheet" href="app.css" />
+    <script type="module" src="panel.js"></script>
+  </head>
+  <body>
+    <main class="panel" id="waits">
+      <header class="top">
+        <h1 id="heading"></h1>
+        <button class="tool" id="find" aria-label="Search"><svg width="18" height="18" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg></button>
+        <button class="tool" id="settings" aria-label="Settings"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="3" /><circle cx="8" cy="17" r="3" /></svg></button>
+      </header>
+      <div class="rows" id="rows"></div>
+      <section class="next" id="next" aria-label="Next follow-up"></section>
+      <button class="go" id="start"></button>
+      <button class="more wide" id="update" hidden>Restart to update</button>
+    </main>
+    <main class="panel" id="choices" hidden>
+      <header class="top">
+        <button class="tool" id="back" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg></button>
+        <h1>Settings</h1>
+      </header>
+      <div>
+        <button class="set" role="switch" id="login"><span id="login-words"></span><i></i></button>
+        <button class="set" role="switch" id="hotkey"><span>Search from anywhere</span><kbd id="keys"></kbd><i></i></button>
+      </div>
+      <p class="version" id="version"></p>
+    </main>
+  </body>
+</html>
