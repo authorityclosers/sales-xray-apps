@@ -1,0 +1,68 @@
+// The iPhone's privacy manifest and the App Privacy table in APP-STORE.md say the same. Run: node --test scripts/ios-privacy.test.mjs
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const phone = new URL("../apps/phone/", import.meta.url);
+const read = (file) => readFileSync(new URL(file, phone), "utf8");
+const manifest = read("ios/App/App/PrivacyInfo.xcprivacy");
+const TYPE = "NSPrivacyCollectedDataType";
+
+/** Apple's name in the table, and its key in the manifest. */
+const KEYS = {
+  Name: "Name",
+  "Email Address": "EmailAddress",
+  "Phone Number": "PhoneNumber",
+  "User ID": "UserID",
+  "Audio Data": "AudioData",
+  "Photos or Videos": "PhotosorVideos",
+  "Emails or Text Messages": "EmailsOrTextMessages",
+  "Customer Support": "CustomerSupport",
+  "Other User Content": "OtherUserContent",
+  "Product Interaction": "ProductInteraction",
+  "Performance Data": "PerformanceData",
+  "Other Diagnostic Data": "OtherDiagnosticData",
+};
+
+const collected = Object.fromEntries(
+  [...manifest.matchAll(new RegExp(`<key>${TYPE}</key>\\s*<string>${TYPE}(\\w+)</string>([\\s\\S]*?)</array>`, "g"))].map(
+    ([, kind, rest]) => [
+      kind,
+      {
+        purposes: [...rest.matchAll(/Purpose([A-Z]\w+)<\/string>/g)].map(([, purpose]) => purpose).sort(),
+        linked: new RegExp(`${TYPE}Linked</key>\\s*<true/>`).test(rest),
+        tracking: !new RegExp(`${TYPE}Tracking</key>\\s*<false/>`).test(rest),
+      },
+    ],
+  ),
+);
+
+const table = read("APP-STORE.md")
+  .split("## App Privacy")[1]
+  .split("\n## ")[0]
+  .split("\n")
+  .filter((line) => /^\| (Contact Info|Identifiers|User Content|Usage Data|Diagnostics) \|/.test(line))
+  .map((line) => line.split("|").map((cell) => cell.trim()));
+
+test("both list the same data types", () => {
+  assert.deepEqual(Object.keys(collected).sort(), table.map(([, , type]) => KEYS[type]).sort());
+  assert.equal(Object.keys(collected).length, 12);
+});
+
+test("both give the same purposes", () => {
+  for (const [, , type, notes] of table) {
+    const named = [
+      ["Analytics", /Analytics/],
+      ["ThirdPartyAdvertising", /Third-Party Advertising/],
+    ].filter(([, words]) => words.test(notes));
+    // Unless noted, a type is there for the app to work.
+    const expected = named.map(([purpose]) => purpose);
+    if (!named.length || /App Functionality/.test(notes)) expected.push("AppFunctionality");
+    assert.deepEqual(collected[KEYS[type]].purposes, expected.sort(), type);
+  }
+});
+
+test("everything is linked to the account and nothing is used to track", () => {
+  for (const [kind, { linked, tracking }] of Object.entries(collected)) assert.deepEqual([linked, tracking], [true, false], kind);
+  assert.match(manifest, /<key>NSPrivacyTracking<\/key>\s*<false\/>/);
+});

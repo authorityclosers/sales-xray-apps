@@ -1,9 +1,9 @@
 {
-  "drawings": "9616aa48da9d2065ce396bffc113e258a0b8d901afed24d423e07d7eca04212a",
+  "drawings": "7f720e53de04295383f99df0db2edcbd2926e3ad8d070eb9981462122dc72b1e",
   "files": {
     "AppIcon.appiconset/AppIcon-512@2x.png": "f71332acb7e5d721ddf71b003cfcb4a30d848d55837e3ff2fa421aa910a46159",
-    "Splash.imageset/splash-2732x2732.png": "bcbad147dc0720ef0aa5c32cbaa2bd2e6d4aee4d99a4736b5635be3099c41a8f",
-    "Splash.imageset/splash-2732x2732-1.png": "bcbad147dc0720ef0aa5c32cbaa2bd2e6d4aee4d99a4736b5635be3099c41a8f",
-    "Splash.imageset/splash-2732x2732-2.png": "bcbad147dc0720ef0aa5c32cbaa2bd2e6d4aee4d99a4736b5635be3099c41a8f"
+    "OpeningMark.imageset/opening-mark@1x.png": "64042cde8ab42e8e311e8f4bc0b3d257932dec05d630116e9d5ab781a53f77c9",
+    "OpeningMark.imageset/opening-mark@2x.png": "eb953177fd99a027f148cdb0fc9583f51058843bc4028a2d95dbf3d834c5ed77",
+    "OpeningMark.imageset/opening-mark@3x.png": "3c59b87ec2c2c95dd6a6e6dddd752c4d1f77aaf3f4166162d6c865509b4c6f8a"
   }
 }

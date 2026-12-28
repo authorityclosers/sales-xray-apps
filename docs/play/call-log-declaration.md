@@ -29,8 +29,10 @@ Corporate login gating:
 > Before asking Android for call-history permission, the app authenticates through its existing
 > signed-in WebView session and requires a current organisation membership from its own API.
 > The phone-book response identifies both organisation workspace and seller. Each background
-> sync obtains a fresh phone book before querying history. A changed workspace/person or a
-> failed membership check stops logging. Android permission alone never authorizes a sync.
+> sync obtains a fresh phone book before querying history. A changed workspace/person stops
+> logging. While the membership check fails (signed out, or refused), nothing is read or sent;
+> logging goes on only once the same seller's check passes again. Android permission alone
+> never authorizes a sync.
 
 Disclosure, shown before the runtime prompt:
 > Sales XRay reads call history only while you are signed in to an organisation workspace, to
@@ -40,7 +42,7 @@ Disclosure, shown before the runtime prompt:
 Retention/deletion:
 > Uploaded call metadata follows the existing organisation CRM retention policy. Sellers can mark
 > eligible calls private using the existing call control; deletion follows the existing call/account
-> deletion process. The app's local pending recording jobs expire after three days. Local unknown
+> deletion process. The app's local pending recording jobs expire after fourteen days. Local unknown
 > call offers are a pre-existing direct-build feature and must not be enabled in the Play build.
 > Audio retention is defined by the current upload terms, independently of call-log metadata.
 

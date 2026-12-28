@@ -281,6 +281,14 @@ public class MainActivity extends BridgeActivity {
             // A web update's first start must say it is up, or the app goes back (LiveWeb).
             live.watch(bundled, this::useWeb);
         }
+        getBridge().addWebViewListener(new com.getcapacitor.WebViewListener() {
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                // The page's process crashed (not stopped by Android for memory): counted against a web update.
+                if (view == webView && live != null && detail.didCrash()) live.broke(false);
+                return false;
+            }
+        });
         // Is there a newer web release? Downloaded in the background, used from the next start.
         live.check(true);
         AppShortcuts.publish(this);
@@ -402,6 +410,8 @@ public class MainActivity extends BridgeActivity {
         OutcomeBackfill.soon(app);
         // No scan runs with uploads off: the phone still says what it would scan (sx.capture_scan).
         if (!AutoCapture.prefs(app).getBoolean("on", false)) CaptureScanReport.sendOff(app);
+        // Uploads this phone turned off by itself come back on for the same seller.
+        AutoCapture.restoreSoon(app);
         if (!AutoCapture.prefs(app).getBoolean("on", false) && !CallLogSync.isOn(app) && !RecordingWatchWorker.watching(app)) return;
         WorkManager.getInstance(app);
         AutoCapture.soon(app);

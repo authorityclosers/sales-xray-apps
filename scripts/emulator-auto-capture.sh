@@ -22,8 +22,12 @@ done
 adb install "dist/sales-xray-dev-android-0.3.${run}-test.apk"
 adb install "dist/sales-xray-dev-android-0.3.${run}-device-tests.apk"
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+# Uploads say "ok" only on a phone that is set up: with call history and recordings allowed too. The tests after this one
+# start without them, as before.
+for perm in READ_CALL_LOG READ_MEDIA_AUDIO; do adb shell pm grant "$package" "android.permission.$perm"; done
 adb shell am instrument -w -e class com.authorityclosers.salesxray.CaptureUploadTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee auto-capture-proof.txt
 grep -q '^OK (31 tests)' auto-capture-proof.txt
+for perm in READ_CALL_LOG READ_MEDIA_AUDIO; do adb shell pm revoke "$package" "android.permission.$perm"; done
 # Fast upload (18 Nov 2026): a new audio file wakes capture by itself, timed (SXTEST triggerMs).
 adb logcat -c
 adb shell am instrument -w -e class com.authorityclosers.salesxray.CaptureTriggerTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee auto-capture-trigger.txt

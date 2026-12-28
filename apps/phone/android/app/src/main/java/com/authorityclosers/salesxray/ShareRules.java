@@ -15,6 +15,8 @@ import java.util.TimeZone;
 final class ShareRules {
 
     /** A call from the call history: number as Android has it, cached contact name, start, connected length. */
+    /** A share says nothing about when its call was: only the last days' calls are compared with its length. */
+    static final long WINDOW_MS = 3L * 24 * 60 * 60 * 1000;
     static final class Call {
         final String number;
         final String name;
@@ -46,15 +48,14 @@ final class ShareRules {
     }
 
     /**
-     * The call this recording belongs to: an answered call in the last 3 days (the longest any
-     * recording waits, CaptureRules.KEEP_MS) whose length fits, the closest length first and, at
-     * the same length, the latest. Null when none fits.
+     * The call this recording belongs to: an answered call in the last 3 days (WINDOW_MS) whose
+     * length fits, the closest length first and, at the same length, the latest. Null when none fits.
      */
     static Call match(long audioMs, List<Call> calls, long nowMs) {
         Call best = null;
         long bestGap = Long.MAX_VALUE;
         for (Call call : calls) {
-            if (call.startedMs > nowMs || nowMs - call.startedMs > CaptureRules.KEEP_MS) continue;
+            if (call.startedMs > nowMs || nowMs - call.startedMs > WINDOW_MS) continue;
             if (!fits(audioMs, call)) continue;
             long gap = Math.abs(call.durationMs - audioMs);
             if (best == null || gap < bestGap || (gap == bestGap && call.startedMs > best.startedMs)) {

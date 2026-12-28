@@ -31,7 +31,7 @@ import org.json.JSONObject;
  * (RecordingMatch: the lead's number and the call's time) and checks it is
  * not silent (AudioLevels). The page shows what was found and uploads a
  * recording only once the seller agrees to the terms, as for any upload.
- * Kept on the phone for three days; recordings never leave it from here.
+ * Kept on the phone for fourteen days (CallLogRules.QUEUE_KEEP_MS); recordings never leave it from here.
  */
 final class RecordingQueue {
 
@@ -107,10 +107,14 @@ final class RecordingQueue {
                         put(entry, "ambiguous", RecordingMatch.candidates(items, entry.optString("key"), entry.optLong("startedMs"), entry.optLong("seconds"), used, TimeZone.getDefault()).size() > 1);
                         continue;
                     }
+                    // A file a few seconds off its call is compared with the other calls the same way.
+                    boolean exact = RecordingMatch.fit(match, entry.optString("key"), entry.optLong("startedMs"), entry.optLong("seconds"), TimeZone.getDefault()) != RecordingMatch.NONE;
                     int callsThatFit = 0;
                     for (int j = 0; j < queue.length(); j++) {
                         JSONObject other = queue.optJSONObject(j);
-                        if (RecordingMatch.fit(match, other.optString("key"), other.optLong("startedMs"), other.optLong("seconds"), TimeZone.getDefault()) != RecordingMatch.NONE) callsThatFit++;
+                        int fit = exact ? RecordingMatch.fit(match, other.optString("key"), other.optLong("startedMs"), other.optLong("seconds"), TimeZone.getDefault())
+                            : RecordingMatch.nearFit(match, other.optString("key"), other.optLong("startedMs"), other.optLong("seconds"), TimeZone.getDefault());
+                        if (fit != RecordingMatch.NONE) callsThatFit++;
                     }
                     if (callsThatFit > 1) { put(entry, "ambiguous", true); continue; }
                     put(entry, "ambiguous", false);

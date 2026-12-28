@@ -317,7 +317,7 @@ final class ShareIn {
         List<ShareRules.Call> list = new ArrayList<>();
         if (!CallLogSync.isOn(c)) return list;
         if (ContextCompat.checkSelfPermission(c, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) return list;
-        long since = System.currentTimeMillis() - CaptureRules.KEEP_MS;
+        long since = System.currentTimeMillis() - ShareRules.WINDOW_MS;
         try (Cursor cursor = c.getContentResolver().query(CallLog.Calls.CONTENT_URI,
             new String[] { CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.DATE, CallLog.Calls.DURATION },
             CallLog.Calls.DATE + " >= ? AND " + CallLog.Calls.DURATION + " > 0", new String[] { String.valueOf(since) },
@@ -331,7 +331,7 @@ final class ShareIn {
         return list;
     }
 
-    /** Copies older than any recording waits (3 days) go; a job past that is expired anyway. */
+    /** Copies older than any recording waits (CaptureRules.KEEP_DAYS) go; a job past that is expired anyway. */
     static void cleanup(Context c) {
         File[] old = dir(c).listFiles();
         if (old == null) return;
