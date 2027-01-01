@@ -598,8 +598,8 @@ final class CallLogSync {
             JSONArray list = json.getJSONArray("numbers");
             for (int i = 0; i < list.length(); i++) {
                 String number = list.optString(i);
-                String key = CallLogRules.key(number);
-                if (key.length() >= 6) numbers.put(key, number);
+                String key = CaptureRules.canonicalPhone(number);
+                if (!key.isEmpty()) numbers.putIfAbsent(key, number);
             }
         } catch (JSONException error) {
             return state(context, epoch, "error");

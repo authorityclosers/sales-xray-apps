@@ -52,8 +52,11 @@ final class PendingCallRules {
     }
 
     static String match(Map<String, String> numbers, String raw) {
-        if (raw == null || !raw.matches("[+0-9 ().-]+")) return null;
-        String number = numbers.get(CallLogRules.key(raw));
+        String canonical = CaptureRules.canonicalPhone(raw);
+        if (canonical.isEmpty()) return null;
+        String number = numbers.get(canonical);
+        // Older callers use a national lookup key. Equality still requires the entire number.
+        if (number == null) number = numbers.get(CallLogRules.key(raw));
         return number != null && CaptureRules.samePhone(number, raw) ? number : null;
     }
 

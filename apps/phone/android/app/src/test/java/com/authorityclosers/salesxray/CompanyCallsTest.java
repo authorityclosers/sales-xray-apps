@@ -83,6 +83,22 @@ public class CompanyCallsTest {
         assertFalse(wire.getJSONObject(0).has("localAccount"));
     }
 
+    @Test public void internationalPrefixesRemainDistinctOnReadAndReplay() throws Exception {
+        String digits = "65" + "8".repeat(8);
+        String local = "+91" + digits;
+        Map<String, String> book = new java.util.HashMap<>();
+        book.put(CaptureRules.canonicalPhone(local), local);
+        for (String raw : new String[]{"+" + digits, "00" + digits}) {
+            assertFalse(CaptureRules.samePhone(local, raw));
+            assertNull(PendingCallRules.match(book, raw));
+            assertEquals(0, PendingCallRules.eligible(new JSONArray().put(new JSONObject().put("number", raw)), book).length());
+        }
+        String other = "+1" + digits;
+        book.put(CaptureRules.canonicalPhone(other), other);
+        assertEquals(local, PendingCallRules.match(book, digits));
+        assertEquals(other, PendingCallRules.match(book, other));
+    }
+
     @Test public void mixedAcknowledgementKeepsAnUnresolvedLead() throws Exception {
         JSONArray batch = new JSONArray();
         for (String id : new String[]{"a", "b"}) batch.put(new JSONObject().put("log_id", id).put("started_at", "now"));

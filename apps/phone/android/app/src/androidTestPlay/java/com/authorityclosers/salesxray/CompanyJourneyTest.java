@@ -68,6 +68,7 @@ public class CompanyJourneyTest {
             } else if (rows) {
                 result.addRow(new Object[]{1, LEAD, start - 1, 31, 2, "line-a"});
                 result.addRow(new Object[]{2, LEAD, start, 33, 2, "line-a"});
+                result.addRow(new Object[]{6, "+" + LEAD, start, 34, 1, "line-a"});
                 result.addRow(new Object[]{3, OTHER, start + 1, 35, 1, "line-a"});
                 if (slots == 2) {
                     result.addRow(new Object[]{4, LEAD, start + 2, 38, 2, "line-b"});
