@@ -8,14 +8,14 @@ on:
         default: false
       web_ref:
         type: string
-        description: Optional web override for unsigned tests
+        description: Optional unsigned test ref (must resolve to the pinned commit)
         required: false
   push:
     branches: [feat/company-dialer]
     paths: [".github/workflows/android-dialer.yml", "apps/phone/**", "scripts/*dialer*", "scripts/*play*"]
 # Shared company screens and sign-in from one reviewed platform commit.
 env:
-  COMPANY_WEB: f2bc70801f097b9fda039296f573a4a54bd56c8f
+  COMPANY_WEB: 21cd615c64a0b0bef2637a7714fbb7e56395840a
 permissions:
   contents: read
   actions: read
@@ -44,6 +44,7 @@ jobs:
           node-version: 24.19.0
       - name: Prepare phone
         run: |
+          test "$(git -C "$GITHUB_WORKSPACE/platform" rev-parse HEAD)" = "$COMPANY_WEB"
           node --test ../../scripts/dialer.test.mjs
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -85,6 +86,7 @@ jobs:
           echo "2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  $BUNDLETOOL" | sha256sum -c -
           mkdir -p ../proof
           cp app/build/outputs/bundle/playRelease/app-play-release.aab ../proof/
+          python3 ../../../scripts/test_dialer_package.py ../proof/app-play-release.aab -v
           bash ../../../scripts/check-play-bundle.sh ../proof/app-play-release.aab ../proof --no-call-log
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify ../proof/universal.apk
           echo "digest=$(sha256sum ../proof/app-play-release.aab | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"

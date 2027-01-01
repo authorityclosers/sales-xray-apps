@@ -8,6 +8,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
 import android.database.sqlite.SQLiteDatabase;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import java.io.File;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -37,8 +40,23 @@ public final class DialerApplication extends Application {
         return getSharedPreferences(name, MODE_PRIVATE);
     }
 
+    private static void removeTree(File file) {
+        try {
+            // Unlink symbolic links without walking into their targets.
+            if (OsConstants.S_ISDIR(Os.lstat(file.getPath()).st_mode)) {
+                File[] children = file.listFiles();
+                if (children == null) throw new IllegalStateException("files_cleanup");
+                for (File child : children) removeTree(child);
+            }
+            Os.remove(file.getPath());
+        } catch (ErrnoException error) {
+            if (error.errno != OsConstants.ENOENT) throw new IllegalStateException("files_cleanup", error);
+        }
+    }
+
     private void migrate() {
         SharedPreferences target = prefs("sx_lead_dials");
+        new LocalCopies(this).prepare(this);
         if (target.getBoolean("clean", false)) return;
         // These releases only scheduled phone work. No WorkManager runtime in this build.
         JobScheduler scheduler = getSystemService(JobScheduler.class);
@@ -49,12 +67,14 @@ public final class DialerApplication extends Application {
                 scheduler.cancel(job.getId());
         }
         NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.cancel(7480);
         if (Build.VERSION.SDK_INT >= 26) {
             for (String channel : new String[] {"review_alerts", "after_call", "auto_capture", "capture_attention",
-                    "call_recordings", "call_recorder", "in_app_recorder"})
+                    "call_recordings", "call_recorder", "in_app_recorder", "call_outcomes"})
                 notifications.deleteNotificationChannel(channel);
         } else {
-            for (int id : new int[] {42, 43, 44, 45}) notifications.cancel(id);
+            // Before channels, some IDs were hashes of jobs that may no longer exist.
+            notifications.cancelAll();
         }
         String db = "androidx.work.workdb";
         for (File file : new File[] {getDatabasePath(db), new File(getNoBackupFilesDir(), db)}) {
@@ -71,9 +91,14 @@ public final class DialerApplication extends Application {
                 // Already revoked by the provider.
             }
         }
+        File files = getFilesDir();
+        if (files == null) throw new IllegalStateException("files_cleanup");
+        removeTree(new File(files, "live-web"));
         // If interrupted after this commit, don't overwrite the saved starts on retry.
-        if (!target.contains("rows") && !target.edit().putString("rows", starts().toString()).commit())
-            throw new IllegalStateException("dial_migration");
+        if (!target.contains("rows")) {
+            if (!target.edit().putString("rows", starts().toString()).commit())
+                throw new IllegalStateException("dial_migration");
+        }
         for (String name : new String[] {
             "sx_calls", "sx_tracked_calls_v1", "sx_call_log", "sx_auto_capture", "sx_capture_scan",
             "sx_capture_health", "sx_recording_queue", "sx_recordings", "sx_recording_reason",
@@ -89,26 +114,15 @@ public final class DialerApplication extends Application {
     }
 
     private JSONArray starts() {
+        // Only tracked rows recorded the seller at dial time. The single start
+        // in sx_calls has no owner, even when the current session is known.
         JSONArray kept = new JSONArray();
-        SharedPreferences tracked = prefs("sx_tracked_calls_v1");
+        long now = System.currentTimeMillis();
         try {
-            if (tracked.contains("calls")) {
-                JSONArray rows = new JSONArray(tracked.getString("calls", "[]"));
-                for (int i = 0; i < rows.length(); i++) {
-                    JSONObject row = rows.optJSONObject(i);
-                    if (row != null) retain(kept, row, row.optString("identity"), row.optString("appCallId"));
-                }
-            } else {
-                // 1.0.154 kept one lead start without an id. Never assign it to the next person signing in.
-                SharedPreferences history = prefs("sx_call_log");
-                String scope = history.getString("workspace_identity", "");
-                String person = history.getString("person", "");
-                String raw = prefs("sx_calls").getString("last", null);
-                if (raw != null && !person.isEmpty() && scope.endsWith(":" + person)) {
-                    JSONObject row = new JSONObject(raw);
-                    if (!row.has("appCallId") && !row.has("identity"))
-                        retain(kept, row, scope, java.util.UUID.randomUUID().toString());
-                }
+            JSONArray rows = new JSONArray(prefs("sx_tracked_calls_v1").getString("calls", "[]"));
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row != null) retain(kept, row, now);
             }
         } catch (JSONException | ClassCastException unreadable) {
             // An unreadable old queue must never make the original measurements available.
@@ -116,10 +130,18 @@ public final class DialerApplication extends Application {
         return kept;
     }
 
-    private static void retain(JSONArray kept, JSONObject row, String scope, String id) throws JSONException {
-        String lead = row.optString("leadId");
+    static void retain(JSONArray kept, JSONObject row, long now) throws JSONException {
+        String scope = row.optString("identity");
+        if (!(row.opt("appCallId") instanceof String) || !(row.opt("leadId") instanceof String)) return;
+        String id = row.getString("appCallId");
+        String lead = row.getString("leadId");
         long at = row.optLong("startedMs");
         if (row.optBoolean("handled") || !LeadDials.scoped(scope) || lead.isEmpty() || id.isEmpty() || at <= 0) return;
+        // Apply the old question's freshness rule before discarding measurements.
+        boolean missed = Boolean.FALSE.equals(row.opt("connected"))
+            || ("call_log".equals(row.optString("confirmation")) && row.optLong("durationSeconds", -1) == 0);
+        long since = row.optLong("endedMs", at);
+        if (missed && now - since > 30 * 60_000L) return;
         kept.put(LeadDials.start(scope, lead, id, at));
     }
 }

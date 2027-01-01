@@ -23,6 +23,12 @@
     const path = new URL(input.url || input, location.href).pathname.replace(/\/$/, "");
     if (!path.startsWith("/v1/")) return real(input, options);
     window.checks.push(path);
+    if (path === "/v1/me/account-deletion") {
+      if (options?.method !== "POST") return json({ confirm_word: "DELETE", fresh_sign_in: true });
+      if (JSON.parse(options.body).confirm !== "DELETE") return json({}, 400);
+      window.deleteAttempts = (window.deleteAttempts || 0) + 1;
+      return window.acceptDeletion ? json({ closed: true }) : json({}, 409);
+    }
     if (path === "/v1/organisation/invites") return json({invites: [{
       invite_id: id, tenant_id: id, role: "member", organisation_name: "Example"
     }]});
@@ -40,19 +46,28 @@
     if (path === "/v1/lead-desk/leads") return json({ leads: [lead], total: 1, next_offset: null });
     const base = "/v1/lead-desk/leads/" + id;
     if (path === base) return json(detail);
+    if (path === base + "/notes") {
+      sessionStorage.savedNote = JSON.parse(options.body).note;
+      return json(detail);
+    }
     if (path === base + "/calls/phone" || path === base + "/dispose") {
       const body = JSON.parse(options.body);
       window.writes.push({ path, body });
-      lead.revision++;
       if (path.endsWith("/dispose")) {
         lead.next_action_at = body.follow_up_at;
         detail.events.unshift({ kind: "result", connected: body.connected, at: new Date().toISOString() });
         window.savedFollowUp = lead.next_action_at;
       } else {
-        lead.calls++;
-        lead.attempts++;
+        // Like the server, count each command once, even across page loads.
+        const calls = JSON.parse(sessionStorage.callRequests || "[]");
+        calls.push(body);
+        sessionStorage.callRequests = JSON.stringify(calls);
+        lead.calls = lead.attempts = new Set(calls.map(call => call.command_id)).size;
+        sessionStorage.callCount = String(lead.calls);
+        if (calls.slice(0, -1).some(call => call.command_id === body.command_id)) return json(detail);
         detail.events.unshift({ kind: "call", app_call_id: body.command_id, at: new Date().toISOString(), via: "phone" });
       }
+      lead.revision++;
       return json(detail);
     }
     return json({}, 404);

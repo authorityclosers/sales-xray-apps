@@ -138,7 +138,19 @@ for (const component of ["TelemetryAuto", "ClarityGate", "TapReach", "UploadIndi
 edit("telemetry.ts", 'browser && process.env.NODE_ENV !== "test",', "false,");
 edit("standalone-studio.tsx", "<StuckWatch />", "");
 // The dialer always uses the limited company shell, even if a server enables extra areas.
-edit("app-session.tsx", "if (companyOnServer && !company)", "if (!company)");
+edit("app-session.tsx", 'import { CompanyRedirect } from "./company-access";',
+  'import { CompanyRedirect } from "./company-access";\nimport { CompanyWaiting } from "./shell/company-waiting";');
+edit("app-session.tsx", `if (companyOnServer && !company)
+    return <p role="status">Opening Sales XRay…</p>;`,
+  'if (!company) return <CompanyWaiting label="Opening Sales XRay" />;');
+// Only the empty outline may paint before the session is ready. Keep logout snapshots hidden.
+edit("styles.css", "html[data-sx-wait-logout] body {",
+  `html[data-sx-company]:not([data-sx-company-ready]):not([data-sx-wait-logout])
+  body:not(:has(#app-update-title)) [data-company-waiting] {
+  visibility: visible;
+}
+
+html[data-sx-wait-logout] body {`);
 edit("company-access.tsx", "expanded: data.expanded_areas === true,", "expanded: false,");
 edit("company-access.tsx", "if (!expanded) return companyScreen(path) !== null;",
   "if (!expanded || isCompanyApp()) return companyScreen(path) !== null;");
@@ -160,9 +172,11 @@ edit("account-auth.tsx", '{iPhoneApp && offered("apple") && providerWay("apple",
   '{offered("apple") && providerWay("apple", false)}');
 for (const path of ["terms", "privacy"])
   edit("account-auth.tsx", 'href="https://app.authorityclosers.com/' + path + '"', 'href="/' + path + '"');
-edit("deletion-help.tsx", "Settings → Sign-in &amp; security → Delete", "Settings → Delete");
+edit("deletion-help.tsx", `open Settings, then Delete account. If it isn’t
+            there, as on the website, open Sign-in &amp; security first.`, "open Settings, then Delete account.");
 edit("policy-content.tsx", '          href="/"', '          href="/dashboard"');
-edit("policy-content.tsx", "open Settings, then Security, then Delete account", "open Settings, then Delete account");
+edit("policy-content.tsx", "open Settings, then Delete account, and type DELETE to confirm. If Delete account is not there, as on the website, open Sign-in & security first.",
+  "open Settings, then Delete account, and type DELETE to confirm.");
 edit("policy-content.tsx", "<PolicyFooter />", "");
 // Keep the general service notice distinct from this build's settings.
 edit("policy-content.tsx", 'title: "Usage analytics",', `title: "Usage analytics in this version",
@@ -171,3 +185,169 @@ edit("policy-content.tsx", 'title: "Usage analytics",', `title: "Usage analytics
     {
       title: "How analytics work where available",`);
 edit(home, '{can(ctx.role, "members.manage") && (', '{!limited && can(ctx.role, "members.manage") && (');
+
+// A manual entry opens over an existing lead. Android Back cancels that
+// unsaved entry first, without popping the lead's own history entry.
+edit(sheet, "  const outcomeEl = detail ? (", `  useBackClose(!!byHand && wrapping && !answering, () => {
+    endQuestion(false);
+    setBackFrom(null);
+    setLogging(null);
+    setLoggedFor(leadId);
+  });
+
+  const outcomeEl = detail ? (`);
+
+// Capture the confirmed seller before the server ends the session. Only a successful
+// deletion restarts through the phone's preparation page, after outstanding writes.
+edit("leads/native-phone.ts", "export async function forgetCall(", `export function accountClosed(person: string, ready = false) {
+  return ask("accountClosed", { person, ready }, 5000);
+}
+
+export async function forgetCall(`);
+edit("account-delete.tsx", 'import { forgetPerson } from "./shell/forget-device";', `import { forgetPerson } from "./shell/forget-device";
+import { accountClosed } from "./leads/native-phone";
+import { forgetTyped } from "./leads/typed-text";
+import { writesMirrored } from "./sync/write-queue";
+import { useWorkspaceAccess } from "./workspace-access";`);
+edit("account-delete.tsx", "  const [typed, setTyped]", `  const access = useWorkspaceAccess();
+  const person = access?.authenticated && access.confirmed !== false ? access.context?.personId : null;
+  const [typed, setTyped]`);
+edit("account-delete.tsx", 'if (step.state !== "ready" || sending) return;', 'if (step.state !== "ready" || sending || !person) return;');
+edit("account-delete.tsx", 'disabled={!matches || sending}', 'disabled={!matches || sending || !person}');
+edit("account-delete.tsx", "      if (response.ok) {", "      if (response.ok && (await response.clone().json()).closed === true) {");
+edit("account-delete.tsx", "        await forgetPerson();", `        forgetTyped();
+        const marked = accountClosed(person).then(() => true, () => false);
+        await Promise.race([
+          Promise.allSettled([forgetPerson(), writesMirrored()]),
+          new Promise<void>(resolve => window.setTimeout(resolve, 5000)),
+        ]);
+        if (await marked && await accountClosed(person, true).then(() => true, () => false)) return;`);
+
+// This export uses the contact page for help. Neither shell loads the report
+// sheet (including shake, attachments and queued sends).
+const work = "shell/company-work.tsx";
+const shell = "shell/lightbox-shell.tsx";
+edit(work, 'import { openBugReport, useReportWaiting } from "../bug-report/open";', "");
+edit(work, `const BugReportHost = late(() =>
+  import("../bug-report/bug-report-sheet").then((m) => m.BugReportHost),
+);`, "");
+edit(work, `        <div className={css.item}>
+          <button
+            type="button"
+            className={css.row}
+            data-sx-feature="company_report_problem"
+            onClick={() => openBugReport()}
+          >
+            <strong className={css.info}>Report a problem</strong>
+            <ChevronRight aria-hidden />
+          </button>
+        </div>`, "");
+edit(work, `  // Loaded with the first report, and kept for the rest of the visit.
+  const reportAsked = useReportWaiting();
+  const [reporter, setReporter] = useState(false);
+  if (reportAsked && !reporter) setReporter(true);`, "");
+edit(work, "      {reporter && <BugReportHost />}", "");
+edit(shell, 'import { useReportWaiting } from "../bug-report/open";', "");
+edit(shell, `const BugReportHost = late(() =>
+  import("../bug-report/bug-report-sheet").then(
+    (module) => module.BugReportHost,
+  ),
+);
+const FeedbackHost = late(() =>
+  import("../feedback/feedback-prompt").then((module) => module.FeedbackHost),
+);`, "");
+edit(shell, `  // Report a problem before the reporter loaded: load it now.
+  const reportWaiting = useReportWaiting();`, "");
+edit(shell, "      {guest || !(quiet || reportWaiting) ? null : <BugReportHost />}", "");
+edit(shell, "          <FeedbackHost />", "");
+edit("notice-center.tsx", "  useEffect(() => installReportShortcut(), []);", "");
+
+// The shared test runs unchanged before adaptation. Check the phone's Settings
+// separately, including the old event, a reconnect and a keyboard shortcut.
+const settingsTest = "shell/company-work.test.tsx";
+const reportTest = readFileSync(join(app, settingsTest), "utf8")
+  .match(/it\("sends a problem report from Settings",[^]*?\n\}\);/)?.[0];
+if (!reportTest?.includes("expect(sent).toHaveLength(1)")) throw Error("Check Settings test");
+edit(settingsTest, reportTest, `it("offers help without opening a report", async () => {
+  const media = vi.fn();
+  const devices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true,
+    value: { getUserMedia: media, getDisplayMedia: media } });
+  try {
+    await show("settings");
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("sales-xray:report-problem"));
+      window.dispatchEvent(new KeyboardEvent("keydown", { ctrlKey: true, key: "b" }));
+      window.dispatchEvent(new Event("online"));
+      await vi.dynamicImportSettled();
+    });
+    expect(host.textContent).toContain("Help and contact");
+    expect(host.textContent).not.toMatch(/Report a problem|screenshot|voice note/i);
+    expect(document.querySelector("dialog[open], input[type=file], [data-sx-feature=company_report_problem]")).toBeNull();
+    expect(media).not.toHaveBeenCalled();
+  } finally {
+    if (devices) Object.defineProperty(navigator, "mediaDevices", devices);
+    else Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+  expect(get.mock.calls.some(([url]) => String(url).includes("/bug-reports"))).toBe(false);
+});`);
+
+// The same confirmed company session that owns the call question owns this
+// native prompt. No file metadata is returned to the page.
+edit("leads/native-phone.ts", "export function accountClosed(", `export function localPage(identity: string) {
+  void ask("localPage", { identity }).catch(() => undefined);
+}
+
+export function accountClosed(`);
+const guard = "shell/after-call-guard.tsx";
+edit(guard, "  readPendingCalls,", "  readPendingCalls,\n  localPage,");
+edit(guard, "    const stopCalls = onPhoneCall(take);", `    let shown = false;
+    let timer = 0;
+    const ready = () => !callToAnswer(account) && !document.querySelector("[data-after-call]");
+    const checkLocal = () => {
+      if (!ready()) {
+        window.clearTimeout(timer);
+        timer = 0;
+        if (shown) localPage("");
+        shown = false;
+      } else if (!shown && !timer) {
+        timer = window.setTimeout(() => {
+          timer = 0;
+          if (live && ready() && document.visibilityState === "visible") {
+            shown = true;
+            localPage(account);
+          }
+        }, 500);
+      }
+    };
+    const observer = new MutationObserver(checkLocal);
+    observer.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener(PENDING_ANSWER_EVENT, checkLocal);
+    document.addEventListener("visibilitychange", checkLocal);
+    checkLocal();
+    const stopCalls = onPhoneCall(take);`);
+edit(guard, "      setCallAccount(null);", `      observer.disconnect();
+      window.clearTimeout(timer);
+      window.removeEventListener(PENDING_ANSWER_EVENT, checkLocal);
+      document.removeEventListener("visibilitychange", checkLocal);
+      localPage("");
+      setCallAccount(null);`);
+
+// Use the same alert lifecycle for confirmed company sessions as the main shell.
+edit(work, 'import { AfterCallGuard } from "./after-call-guard";', `import { AfterCallGuard } from "./after-call-guard";
+import { PushKeeper } from "./push-keeper";`);
+edit(work, "      <AfterCallGuard", `      <PushKeeper accountKey={key} />
+      <AfterCallGuard`);
+edit("leads/native-phone.ts", "export async function pushStatus()", `export function pushReset() {
+  return ask("pushReset", {}, 3000).catch(() => undefined);
+}
+
+export async function pushStatus()`);
+edit("account-navigation.tsx", 'import { forgetTyped } from "./leads/typed-text";', `import { forgetTyped } from "./leads/typed-text";
+import { pushReset } from "./leads/native-phone";`);
+edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([forgetPerson(), pushReset()]);");
+
+// A mirror unavailable during preparation may not rejoin later in the session.
+edit("sync/write-queue.ts", "      const request = indexedDB.open(MIRROR_DB, 1);",
+  `      if (window.localStorage.getItem("sx.dialer.mirror-off")) return resolve(null);
+      const request = indexedDB.open(MIRROR_DB, 1);`);

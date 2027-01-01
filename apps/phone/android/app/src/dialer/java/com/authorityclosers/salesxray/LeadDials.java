@@ -44,7 +44,14 @@ final class LeadDials {
         JSONArray rows = read();
         String id = UUID.randomUUID().toString();
         rows.put(start(scope, lead, id, System.currentTimeMillis()));
-        write(rows);
+        try {
+            write(rows);
+        } catch (RuntimeException failed) {
+            // SharedPreferences can publish the change in memory even on a failed commit.
+            rows.remove(rows.length() - 1);
+            prefs.edit().putString("rows", rows.toString()).commit();
+            throw failed;
+        }
         try {
             activity.startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)));
         } catch (RuntimeException error) {
@@ -94,6 +101,30 @@ final class LeadDials {
             if (lead.equals(row.optString("leadId"))) return row;
         }
         return JSONObject.NULL;
+    }
+
+    // The next preparation must also remove this seller's writes in both web stores.
+    void accountClosed(String person) throws JSONException {
+        if (!person.matches("[a-zA-Z0-9_-]+")) throw new IllegalArgumentException("person");
+        JSONArray rows = read();
+        for (int i = rows.length() - 1; i >= 0; i--) {
+            String owner = rows.getJSONObject(i).optString("identity");
+            if (scoped(owner) && owner.endsWith(":" + person)) rows.remove(i);
+        }
+        if (!prefs.edit().putString("rows", rows.toString()).putString("closedPerson", person).commit())
+            throw new IllegalStateException("dial_write");
+    }
+
+    String closedPerson() {
+        return prefs.getString("closedPerson", "");
+    }
+
+    boolean finishClosure() {
+        String person = closedPerson();
+        if (prefs.edit().remove("closedPerson").commit()) return true;
+        // Keep the retry scoped even when commit changed only the in-memory copy.
+        prefs.edit().putString("closedPerson", person).apply();
+        return false;
     }
 
     void forget(String identity, String lead, String id) throws JSONException {
