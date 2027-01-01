@@ -48,6 +48,8 @@ final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserve
             }
             dial(target, lead: lead)
             replyHandler(["opened": true], nil)
+        case "status":
+            replyHandler(["recorder": false], nil)
         case "lastCall":
             replyHandler(pending?.result, nil)
         case "forgetCall":

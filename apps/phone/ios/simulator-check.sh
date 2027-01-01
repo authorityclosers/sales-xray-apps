@@ -22,7 +22,7 @@ capture() (
   trap 'xcrun simctl shutdown "$device" || true' EXIT
   xcrun simctl bootstatus "$device" -b
   xcrun simctl install "$device" "$app"
-  xcrun simctl launch "$device" "$bundle"
+  xcrun simctl launch "$device" "$bundle" --check-company-phone
   # Look twice on a cold start. Keep system and page logs off the runner output.
   for delay in 25 50; do
     sleep "$delay"
@@ -35,6 +35,9 @@ capture() (
       $1 ~ /^[0-9]+$/ && index($3, app) { running=1 }
       END { exit !running }'
   done
+  data=$(xcrun simctl get_app_container "$device" "$bundle" data)
+  test -f "$data/Library/Caches/company-phone-ok"
+  echo "Verified the company user agent and phone bridge on $size"
 )
 capture 6.9 1320 2868 iPhone-16-Pro-Max iPhone-17-Pro-Max
 capture 6.5 1284 2778 iPhone-14-Plus iPhone-13-Pro-Max iPhone-12-Pro-Max

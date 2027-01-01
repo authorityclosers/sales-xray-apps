@@ -129,6 +129,29 @@ final class QuietCancelledLoads: NSObject, WKNavigationDelegate {
         super.init()
     }
 
+    #if targetEnvironment(simulator)
+    // Check the installed WebKit bridge as well as the standalone rules. Only a
+    // success marker leaves the page, never its URL, content or credentials.
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        inner.webView?(webView, didFinish: navigation)
+        guard CommandLine.arguments.contains("--check-company-phone"),
+              let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return }
+        webView.callAsyncJavaScript("""
+            const status = await window.webkit.messageHandlers.SXTools.postMessage({ method: 'status' });
+            return location.origin === 'https://app.salesxray.in' &&
+                   navigator.userAgent.includes(expected) &&
+                   window.SXPhone.callLogHealth().state === 'unsupported' &&
+                   !window.SXPhone.postMessage && status.recorder === false;
+            """, arguments: ["expected": CompanyPhone.applicationName(nil, version: version)],
+            in: nil, contentWorld: .page) { result in
+                guard case .success(let value) = result, value as? Bool == true else { return }
+                let marker = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("company-phone-ok")
+                try? Data().write(to: marker)
+            }
+    }
+    #endif
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         phone.reset()
         inner.webView?(webView, didCommit: navigation)
