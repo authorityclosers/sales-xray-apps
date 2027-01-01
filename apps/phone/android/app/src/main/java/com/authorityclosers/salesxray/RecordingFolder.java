@@ -95,7 +95,7 @@ final class RecordingFolder {
             androidx.work.WorkManager work = androidx.work.WorkManager.getInstance(context);
             work.cancelAllWorkByTag("sx-auto-capture");
             for (String name : new String[] {RecordingWatchWorker.WORK, CaptureHealth.WORK, CaptureHealth.WORK + "-now",
-                    CaptureTrigger.NAME, "sx-auto-capture-watch"}) work.cancelUniqueWork(name);
+                    CaptureTrigger.NAME, "sx-auto-capture-watch", "sx-auto-capture-restore", "sx-auto-capture-signed-out"}) work.cancelUniqueWork(name);
         }
         for (String uri : saved.getStringSet(TREES, Collections.emptySet())) {
             try {

@@ -499,8 +499,22 @@ public class CompanyJourneyTest {
         assertFalse(p.contains("capture_scan"));
     }
 
+    @Test public void installedCompanyUpdate() throws Exception {
+        InstalledCompanyTest.assertSession(c);
+        assertEquals(100219L, c.getPackageManager().getPackageInfo(c.getPackageName(), 0).getLongVersionCode());
+        assertFalse(CallLogSync.isOn(c));
+        assertFalse(CallLogSync.prefs(c).contains("pending_rows_v1:" + SCOPE));
+        Fixture unchanged = new Fixture();
+        CallLogSync.run(c, 365, unchanged);
+        assertEquals(0, unchanged.checks + unchanged.scans + unchanged.posts + unchanged.beats);
+        previousConsent();
+        InstalledCompanyTest.assertSession(c);
+        assertEquals(SCOPE, CaptureRules.identity(new JSONObject(new Fixture().book().body)));
+    }
+
     @Test public void previousConsent() throws Exception {
-        assertEquals("0.3.2", BuildConfig.VERSION_NAME);
+        assertEquals("1.0.219", BuildConfig.VERSION_NAME);
+        assertTrue(BuildConfig.VERSION_CODE > 100218);
         assertTrue(CallLogSync.hasHistoryAccess(c));
         assertEquals(SCOPE, CallLogSync.prefs(c).getString("workspace_identity", ""));
         assertFalse(CallLogSync.prefs(c).getBoolean("on", true));

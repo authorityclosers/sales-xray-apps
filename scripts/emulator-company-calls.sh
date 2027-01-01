@@ -27,7 +27,7 @@ package=com.authorityclosers.salesxray
 outputs=apps/phone/android/app/build/outputs/apk
 journey() {
   echo "Company calls · $1"
-  timeout 180 adb shell am instrument -w -e class "$package.CompanyJourneyTest#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/result"
+  timeout 180 adb shell am instrument -w -e class "$package.${2:-CompanyJourneyTest}#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/result"
   grep -q '^OK (1 test)' "$RUNNER_TEMP/result"
   echo "- Passed $1" >> "$GITHUB_STEP_SUMMARY"
 }
@@ -45,6 +45,15 @@ journey companyTelemetryAfterUpdate
 adb install -r "$outputs/play/debug/app-play-debug.apk"
 sleep 8
 journey renewedConsent
+# Upgrade the existing 1.0.x app with its own granted access, session, company and waiting row.
+adb uninstall "$package"
+adb install "installed/$outputs/play/debug/app-play-debug.apk"
+adb shell pm grant "$package" android.permission.READ_CALL_LOG
+adb shell pm grant "$package" android.permission.READ_PHONE_STATE
+journey installedAccount InstalledCompanyTest
+adb install -r "$outputs/play/debug/app-play-debug.apk"
+sleep 8
+journey installedCompanyUpdate
 # Fresh install in this isolated emulator for the independent first-use journey.
 adb uninstall "$package"
 adb install "$outputs/play/debug/app-play-debug.apk"

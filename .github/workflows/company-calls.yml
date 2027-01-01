@@ -31,6 +31,12 @@ jobs:
           ref: 8b3673f65afd06882026d8b9ef24af6161d280e7
           path: previous
           persist-credentials: false
+      - name: Check out the installed 1.0.218 source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: 67d302f5fde0554d0efb9abf37e0248967eda816
+          path: installed
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24.19.0
@@ -49,12 +55,19 @@ jobs:
           npx cap sync android
           cd android
           SX_BUILD_NUMBER=1 ./gradlew --no-daemon :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest
+      - name: Build the installed 1.0.218 APK with the same debug signature
+        working-directory: installed/apps/phone
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx cap sync android
+          cd android
+          SX_VERSION_CODE=100218 SX_VERSION_NAME=1.0.218 ./gradlew --no-daemon :app:assemblePlayDebug
       - name: Build the company app and its isolated journey
         working-directory: apps/phone
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npx cap sync android
           cd android
-          SX_BUILD_NUMBER=2 ./gradlew --no-daemon :app:testPlayDebugUnitTest :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest
+          SX_VERSION_CODE=100219 SX_VERSION_NAME=1.0.219 ./gradlew --no-daemon :app:testPlayDebugUnitTest :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest
       - name: Allow once, match on device, recover after a restart
         run: bash scripts/emulator-company-calls.sh

@@ -111,6 +111,7 @@ jobs:
           # Above every sideload build (1000 + Android run number). Expressions can't add, so the shell does.
           export SX_VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))
           export SX_VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          test "$SX_VERSION_CODE" -gt 100218
           ./gradlew --no-daemon --stacktrace bundlePlayRelease
           # The bundle's merged manifest has no advertising ID (Play Console: "No advertising ID").
           manifest=$(find app/build/intermediates -path '*merged_manifest*playRelease*' -name AndroidManifest.xml | head -1)
