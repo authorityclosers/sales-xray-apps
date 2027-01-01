@@ -348,8 +348,9 @@ function originStore(data = {}, mirror = [], reports = 0) {
         assert.equal(k, "queue");
         assert.equal(opts.durability, "strict");
         let next = state.mirror;
-        const tx = {objectStore: () => ({
-          get() {
+        const tx = {abort() { this.onabort(); }, objectStore: () => ({
+          get(name) {
+            if (name === "imported") return {result: state.receipt};
             const read = request(structuredClone(state.mirror));
             queueMicrotask(() => {
               if (state.abort) tx.onabort();
@@ -357,7 +358,11 @@ function originStore(data = {}, mirror = [], reports = 0) {
             });
             return read;
           },
-          put(value) { assert.equal(mode, "readwrite"); next = structuredClone(value); },
+          put(value, name) {
+            assert.equal(mode, "readwrite");
+            if (name === "imported") { if (!state.abort) state.receipt = structuredClone(value); }
+            else next = structuredClone(value);
+          },
           delete() { assert.equal(mode, "readwrite"); next = []; },
         })};
         return tx;
@@ -445,4 +450,33 @@ test("an inaccessible mirror stays isolated while local cleanup and closure can 
     assert.deepEqual(JSON.parse(store.localStorage["sx-writes:v1"]), [{identity:"b:team"}]);
     assert.equal(store.localStorage["sx.dialer.migrated.v2"], "1");
   }
+});
+
+test("a restart after sending but before retirement imports neither command twice", async () => {
+  const key = "sx-writes:v1";
+  const edits = ["notes", "calls/phone"].map(id => ({id, identity:"a:team", method:"POST",
+    url:"/v1/lead-desk/leads/lead/" + id, body:JSON.stringify({command_id:id})}));
+  const old = originStore({[key]:JSON.stringify(edits)}, edits);
+  const current = originStore({[key]:JSON.stringify([edits[0]])});
+  const sent = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await current.run("install", await old.run("read"));
+    sent.push(...current.mirror.map(row => row.id));
+    current.mirror = [];
+    delete current.localStorage[key];
+    delete current.localStorage[key + ":closed"];
+  }
+  assert.deepEqual(sent, ["notes", "calls/phone"]);
+  await old.run("clear");
+  assert.equal(old.localStorage[key], undefined);
+});
+
+test("corrupt queue sources stay available for a later cold start", async () => {
+  const key = "sx-writes:v1";
+  const source = originStore({[key]:"["});
+  await assert.rejects(source.run("read"));
+  assert.equal(source.localStorage[key], "[");
+  const badMirror = originStore({}, "broken");
+  await assert.rejects(badMirror.run("read"));
+  assert.equal(badMirror.mirror, "broken");
 });

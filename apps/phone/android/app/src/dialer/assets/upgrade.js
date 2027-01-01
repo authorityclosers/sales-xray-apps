@@ -10,16 +10,22 @@
   const migrated = !reading && !clearing && store.getItem(done) === "1";
   const noticeKey = "sx.dialer.notice";
   let notice = Number(store.getItem(noticeKey)) || 0;
-  if (migrated && !removed && !incoming) return {notice};
+  if (migrated && !removed && !incoming && !store.getItem(isolated)) return {notice};
   function flag(bit) {
     notice |= bit;
     store.setItem(noticeKey, String(notice));
   }
   function list(name) {
+    const raw = store.getItem(name);
+    if (raw == null) return [];
     try {
-      const value = JSON.parse(store.getItem(name));
+      const value = JSON.parse(raw);
       if (Array.isArray(value)) return value;
     } catch {}
+    // Never retire an unreadable source. Preserve a damaged local copy before
+    // recovering from the mirror so that new edits do not overwrite it.
+    if (reading || clearing) throw Error("invalid source");
+    store.setItem("sx.dialer.damaged:" + name, raw);
     return [];
   }
   const keep = rows => rows.filter(row => {
@@ -42,7 +48,7 @@
     .includes(error?.name);
   // A missing or incompatible mirror cannot be used by the exported queue either.
   // Refused writes to a working store still fail preparation and leave the source intact.
-  function mirror(change) {
+  function mirror(change, importing = false) {
     return new Promise((resolve, reject) => {
       let open;
       try {
@@ -50,20 +56,28 @@
         open = indexedDB.open("sx-writes", 1);
       } catch (error) { return unavailable(error) ? resolve(false) : reject(error); }
       open.onerror = () => unavailable(open.error) ? resolve(false) : reject(open.error);
-      open.onblocked = reject;
+      let blocked = false;
+      open.onblocked = event => { blocked = true; reject(event); };
       open.onupgradeneeded = () => open.result.createObjectStore("queue");
       open.onsuccess = () => {
         const db = open.result;
+        if (blocked) { db.close(); return; }
         let tx;
         try {
           tx = db.transaction("queue", reading ? "readonly" : "readwrite", { durability: "strict" });
           tx.oncomplete = () => { db.close(); resolve(true); };
           tx.onabort = tx.onerror = () => { db.close(); reject(new Error("queue cleanup failed")); };
           const queue = tx.objectStore("queue");
+          // The receipt and destination queue commit atomically. A later replay
+          // may already have sent and removed the row before source retirement.
+          const receipt = importing ? queue.get("imported") : null;
           const read = queue.get("list");
           read.onsuccess = () => {
             try {
-              const next = change(Array.isArray(read.result) ? read.result : []);
+              if (read.result !== undefined && !Array.isArray(read.result)) throw Error("invalid mirror");
+              const imported = new Set(receipt?.result);
+              const next = change(read.result ?? [], imported);
+              if (importing) queue.put([...imported], "imported");
               if (reading) return;
               if (next.length || Array.isArray(read.result) && !clearing) queue.put(next, "list");
               else if (read.result !== undefined) queue.delete("list");
@@ -137,13 +151,15 @@
     if (closedIds.size) store.setItem(closed, JSON.stringify([...closedIds]));
   }
   const transferring = incoming && !incoming.deferred && (incoming.rows.length || incoming.closed.length);
-  const available = await mirror(copy => {
+  const available = await mirror((copy, imported) => {
     const other = keep(copy);
     if (reading) rows = merge(rows, other, closedIds);
     if (!transferring) return other;
-    rows = merge(merge(rows, other, closedIds), keep(incoming.rows), closedIds);
+    const additions = keep(incoming.rows).filter(row => !imported.has(row.id));
+    for (const row of incoming.rows) imported.add(row.id);
+    rows = merge(merge(rows, other, closedIds), additions, closedIds);
     return rows;
-  });
+  }, transferring);
   // Leave the old address intact if the destination cannot make a durable copy.
   if (transferring && available) {
     const written = JSON.stringify(rows);
@@ -151,6 +167,7 @@
     if (store.getItem(key) !== written) throw Error("queue not stored");
   }
   if (!reading && !available) store.setItem(isolated, "1");
+  if (!reading && available && store.getItem(isolated)) store.removeItem(isolated);
 
   // Read counts only. Persist the explanation before discarding any attachment.
   if (!migrated) {
