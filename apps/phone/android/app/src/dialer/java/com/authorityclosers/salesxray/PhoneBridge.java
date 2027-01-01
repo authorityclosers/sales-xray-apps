@@ -27,7 +27,8 @@ import org.json.JSONObject;
 
 /** Messages only from the top-level company page. Responses return to that page alone. */
 final class PhoneBridge {
-    static final Set<String> HOSTS = java.util.Collections.singleton("app.salesxray.in");
+    // Connect can complete on either production host. Only the configured origin gets lead data.
+    static final Set<String> HOSTS = new HashSet<>(Arrays.asList("app.salesxray.in", "salesxray.authorityclosers.com"));
     private static final int REQUEST_PUSH = 7104;
     private static java.lang.ref.WeakReference<PhoneBridge> current = new java.lang.ref.WeakReference<>(null);
     private final AppCompatActivity activity;
@@ -62,8 +63,9 @@ final class PhoneBridge {
     void attach() {
         current = new java.lang.ref.WeakReference<>(this);
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
-        Set<String> origins = new HashSet<>();
-        for (String host : HOSTS) origins.add("https://" + host);
+        String site = LeadAlerts.serverUrl(activity);
+        if (site == null) return;
+        Set<String> origins = java.util.Collections.singleton(site);
         WebViewCompat.addWebMessageListener(webView, "SXPhone", origins, (view, message, origin, isMainFrame, reply) -> {
             if (!isMainFrame || message.getData() == null) return;
             handle(message.getData(), reply);

@@ -36,6 +36,7 @@ jobs:
           node-version: 24.19.0
       - name: Prepare phone
         run: |
+          node --test ../../scripts/dialer.test.mjs
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           npm ci --ignore-scripts --no-audit --no-fund
           npx cap sync android

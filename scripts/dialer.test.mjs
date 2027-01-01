@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+const script = name => readFileSync(new URL(
+  "../apps/phone/android/app/src/dialer/assets/" + name + ".js", import.meta.url), "utf8");
+
+test("the phone reports unsupported before and after a repeated page load", () => {
+  const events = [];
+  const window = {
+    SXPhone: {postMessage: () => assert.fail("unexpected setup")},
+    dispatchEvent: event => events.push(event.detail.event),
+  };
+  window.top = window;
+  const page = vm.createContext({
+    window, history: {}, location: {pathname: "/leads"}, addEventListener() {},
+    CustomEvent: class { constructor(type, opts) { this.detail = opts.detail; } },
+  });
+  vm.runInContext(script("sx-phone"), page);
+  const first = window.__sxPhone;
+  vm.runInContext(script("sx-phone"), page);
+  assert.equal(window.__sxPhone, first);
+  for (const name of ["callLogHealth", "checkCallsNow", "chooseSim"]) {
+    assert.deepEqual(JSON.parse(JSON.stringify(window.SXPhone[name]())), {
+      v: 1, state: "unsupported", lastCheckedAt: null, lastLoggedAt: null, waiting: 0, sim: "single", sims: [],
+    });
+  }
+  first.onNative("resume");
+  assert.deepEqual(events, ["resume"]);
+});
+
+test("cleanup waits for a durable mirror write and does not delete later edits", async () => {
+  const old = [{url: "/v1/lead-desk/leads/id/calls/phone", body: "old duration"}, {url: "/v1/lead-desk/phone-log"}];
+  const edits = [{url: "/leads/id/dispose"}, {url: "/leads/id/notes"}];
+  const rows = [...old, ...edits];
+  const localStorage = {
+    "sx.last-access": "workspace", "sx.capture:old": "suggestion", "sx-writes:v1": JSON.stringify(rows),
+    "sx-after-call-pending": "lead", "sx-capture-setup:fixture": "old",
+    getItem(k) { return this[k]; }, setItem(k,v) { this[k]=v; }, removeItem(k) { delete this[k]; },
+  };
+  let mirror = rows;
+  const read = { result: rows };
+  const tx = { objectStore: () => ({ get: () => read, put: value => { mirror = value; } }) };
+  const open = { result: { transaction: () => tx, close() {} } };
+  const indexedDB = { open: () => open };
+  const run = () => vm.runInNewContext(script("upgrade"), { localStorage, indexedDB });
+  const pending = run();
+  open.onsuccess();
+  read.onsuccess();
+  assert.equal(localStorage["sx.dialer.migrated.v1"], undefined);
+  tx.oncomplete();
+  await pending;
+  assert.deepEqual(mirror, edits);
+  assert.deepEqual(JSON.parse(localStorage["sx-writes:v1"]), edits);
+  assert.equal(localStorage["sx.last-access"], "workspace");
+  assert.equal(localStorage["sx-after-call-pending"], "lead");
+  assert.equal(localStorage["sx.capture:old"], undefined);
+  assert.equal(localStorage["sx-capture-setup:fixture"], undefined);
+  localStorage["sx-writes:v1"] = JSON.stringify([{ url: old[0].url, body: "new seller entry" }]);
+  await run();
+  assert.match(localStorage["sx-writes:v1"], /new seller entry/);
+});
