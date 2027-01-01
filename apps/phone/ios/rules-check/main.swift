@@ -57,7 +57,7 @@ check(SignInRules.isCancelledLoad(domain: "WebKitErrorDomain", code: 102), "poli
 check(!SignInRules.isCancelledLoad(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), "offline still shows the error page")
 check(!SignInRules.isCancelledLoad(domain: NSURLErrorDomain, code: NSURLErrorTimedOut), "a timeout still shows the error page")
 
-check(SignInRules.isAppLink(URL(string: "https://app.salesxray.in/leads/fictional?tab=notes")!), "canonical app links open their page")
+check(SignInRules.isAppLink(URL(string: "https://app.salesxray.in/leads?lead=\(flow)")!), "canonical app links open their page")
 for value in ["https://app.salesxray.in.evil.example/leads", "https://app-staging.salesxray.in/leads", "https://app.salesxray.in/v1/auth/google/callback", "https://user@app.salesxray.in/leads", "https://app.salesxray.in:443/leads"] {
     check(!SignInRules.isAppLink(URL(string: value)!), "untrusted or unscoped link is refused")
 }
@@ -65,7 +65,16 @@ for value in ["https://app.salesxray.in.evil.example/leads", "https://app-stagin
 let invite = "https://app.salesxray.in/organisation/invites"
 let link = invite + "?invite_id=" + flow
 check(SignInRules.isAppLink(URL(string: link)!), "a company invitation opens its own page")
-for url in [invite, invite + "?invite_id=invalid", link + "&next=elsewhere", link + "&invite_id=" + flow,
+for route in ["/privacy", "/terms", "/data-deletion", "/help", "/contact", "/organisation/invites",
+              "/help/your-data", "/leads?view=follow_ups", "/settings/security", "/analysis/calls"] {
+    check(SignInRules.isAppLink(URL(string: "https://app.salesxray.in" + route)!), "company page opens in app")
+}
+for route in ["/analysis", "/analysis/new", "/leads/money", "/leads/fictional?tab=notes", "/leads?call=1",
+              "/leads%2fmoney", "/settings/billing", "/pricing", "/checkout", "/ask-dipak", "/chats",
+              "/practice", "/apps", "/settings/connected", "/recording", "/login?next=/plans", "/signup"] {
+    check(!SignInRules.allowsNavigation(URL(string: "https://app.salesxray.in" + route)!), "other screens stay closed")
+}
+for url in [invite + "?invite_id=invalid", link + "&next=elsewhere", link + "&invite_id=" + flow,
             link + "#extra", link.replacingOccurrences(of: "https:", with: "http:"),
             link.replacingOccurrences(of: "/invites", with: "/invites/other")] {
     check(!SignInRules.isAppLink(URL(string: url)!), "only a single invitation ID is accepted")
