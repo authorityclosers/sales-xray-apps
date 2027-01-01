@@ -72,9 +72,11 @@ android {
         }
         if (project.hasProperty("sxNoCallLog")) {
             play {
+                // Only the dialer build supplies this application and phone channel.
                 java.srcDir 'src/playNoCallLog/java'
                 assets.srcDir 'src/playNoCallLog/assets'
             }
+            androidTestPlay { java.srcDir 'src/playNoCallLog/androidTest/java' }
             playDebug { manifest.srcFile 'src/playNoCallLog/AndroidManifest.xml' }
             playRelease { manifest.srcFile 'src/playNoCallLog/AndroidManifest.xml' }
         }
