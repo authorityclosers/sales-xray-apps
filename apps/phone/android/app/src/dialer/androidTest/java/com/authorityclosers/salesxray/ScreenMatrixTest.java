@@ -173,10 +173,15 @@ public class ScreenMatrixTest {
         contrast("dark");
         feature("company_theme");
         phone.waitFor("document.documentElement.dataset.theme==='light'");
+        String fullHeight = phone.js("Math.round(visualViewport.height)");
         phone.js(LOGIN + ".value='seller';document.getElementById('company-password').value=crypto.randomUUID()");
         feature("company_sign_in");
         step("02-own", "document.getElementById('own-password') && document.body.innerText.includes('Choose your own password')");
-        phone.js("document.getElementById('own-password').value=crypto.randomUUID()");
+        // The first keyboard can still be opening when the password form paints.
+        // Dismiss it before measuring the single touchscreen tap on Save.
+        phone.js("(()=>{const field=document.getElementById('own-password');field.value=crypto.randomUUID();field.blur()})()");
+        phone.waitFor("!document.getElementById('own-password').matches(':focus')"
+            + " && Math.round(visualViewport.height)===" + fullHeight);
         feature("company_sign_in");
         step("03-calls", "document.querySelectorAll('article time:not([datetime^=PT])').length===2 && document.body.innerText.includes('Saved to leads')");
         tap("document.querySelector('nav[aria-label=Main] [aria-label=Leads]')");
