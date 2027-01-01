@@ -6,7 +6,7 @@ on:
         type: string
         description: Company web revision
         required: true
-        default: cf40fc0d5e00077253efaffff81f3602b4d592ce
+        default: 80de5264b025b42fed65e2e6ccc6b28a6ac8ebc7
   push:
     branches: [feat/phone-without-call-history]
     paths: [".github/workflows/android-dialer.yml", "apps/phone/**", "scripts/*dialer*", "scripts/*play*"]
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: authorityclosers/authority-closers-platform
-          ref: ${{ inputs.web_ref || 'cf40fc0d5e00077253efaffff81f3602b4d592ce' }}
+          ref: ${{ inputs.web_ref || '80de5264b025b42fed65e2e6ccc6b28a6ac8ebc7' }}
           path: platform
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
@@ -43,6 +43,11 @@ jobs:
         run: |
           node ../../scripts/dialer-web.mjs "$GITHUB_WORKSPACE/platform"
           bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
+      - name: Check the question and company setup with the exported sources
+        working-directory: platform/apps/sales-xray-web
+        run: |
+          cp "$GITHUB_WORKSPACE/scripts/dialer-outcome.test.tsx" app/leads/
+          pnpm exec vitest run app/leads/dialer-outcome.test.tsx app/capture-setup/company-start.test.tsx
       - name: Unit tests and unsigned release
         working-directory: apps/phone/android
         env:

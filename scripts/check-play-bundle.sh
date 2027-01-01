@@ -71,6 +71,11 @@ root = ET.parse(out / "bundle-manifest.xml").getroot()
 namespace = "{http://schemas.android.com/apk/res/android}"
 names = {e.get(namespace+"name") for e in root if e.tag.startswith("uses-permission")}
 apk = set(re.findall(r"uses-permission[^:]*: name='([^']+)'", (out / "apk-permissions.txt").read_text()))
+allowed = {"android.permission." + item for item in (
+    "ACCESS_NETWORK_STATE INTERNET POST_NOTIFICATIONS RECEIVE_BOOT_COMPLETED VIBRATE WAKE_LOCK"
+).split()} | {"com.google.android.c2dm.permission.RECEIVE", root.get("package") + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
+if names - allowed:
+    sys.exit("Unexpected permissions: " + ", ".join(sorted(names - allowed)))
 if names != apk or "android.permission.INTERNET" not in names:
     sys.exit("Missing or inconsistent permission reports")
 app = root.find("application")

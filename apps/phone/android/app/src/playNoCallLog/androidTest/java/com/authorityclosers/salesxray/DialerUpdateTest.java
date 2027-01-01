@@ -69,7 +69,7 @@ public class DialerUpdateTest {
         assertTrue(prefs("sx_call_log").edit().putBoolean("on", true).putLong("consent_from_v1", 1)
             .putString("workspace_identity", SCOPE).putString("pending_rows_v1:" + SCOPE, "[{}]").commit());
         assertTrue(prefs("sx_auto_capture").edit().putBoolean("on", true).putString("identity", SCOPE)
-            .putString("job:waiting", "{\"state\":\"waiting\"}").commit());
+            .putString("job:waiting", "{\"id\":\"waiting\",\"state\":\"waiting\"}").commit());
         assertTrue(prefs("sx_recording_folders").edit().putStringSet("trees", Collections.singleton("content://fixture/tree")).commit());
         assertTrue(prefs("sx_recordings").edit().putBoolean("watching", true).commit());
         JSONObject pin = new JSONObject().put("identity", SCOPE).put("appCallId", "waiting")
@@ -104,7 +104,7 @@ public class DialerUpdateTest {
             info = work.getWorkInfoById(request.getId()).get();
         }
         assertEquals(WorkInfo.State.SUCCEEDED, info.getState());
-        assertEquals("{\"state\":\"waiting\"}", prefs("sx_auto_capture").getString("job:waiting", ""));
+        assertEquals("{\"id\":\"waiting\",\"state\":\"waiting\"}", prefs("sx_auto_capture").getString("job:waiting", ""));
 
         String session = CookieManager.getInstance().getCookie(SITE);
         assertTrue("session persisted", session != null && session.contains("sx_fixture=present"));

@@ -20,18 +20,15 @@ edit(sheet, "function heardLine(call: NativeCall): string {", `function heardLin
 edit(sheet, "function talkSeconds(call: NativeCall): number | null {", `function talkSeconds(call: NativeCall): number | null {
   if (call.confirmation === "dialer") return null;`);
 edit(sheet, '        {wrapUp\n          ? talk === "talked"', '        {heard?.confirmation === "dialer" && talk !== "talked" ? "How did it go?" : wrapUp\n          ? talk === "talked"');
-edit(sheet, '{wrapUp && heard?.confirmation === "call_log" ? (', '{false ? (');
+edit(sheet, '  "Call logged automatically from call history. Add notes (optional).";', '  "Add notes (optional).";');
 edit(sheet, 'if (!found || silent || warning || askedFor.current === found.name) return;', 'if (!found || silent || warning || askedFor.current === found.name || inPhoneApp()) return;');
 
-// An old workspace preference must not offer setup, even during an offline start.
-for (const [file, name] of [
-  ["capture-setup/capture-setup-gate.tsx", "CaptureSetupGate"],
-  ["leads/phone-onboarding.tsx", "PhoneOnboarding"],
-  ["shell/uploads-blocked.tsx", "UploadsBlockedBanner"],
-  ["settings/auto-analysis-panel.tsx", "AutoAnalysisPanel"],
-]) {
-  edit(file, "export function " + name + "() {", "export function " + name + "() { return null; }\nfunction " + name + "WithHistory() {");
-}
+// The company shell handles setup through callLogHealth. Keep server-side
+// recording preferences from offering a switch or a stale status in Settings.
+edit("settings/privacy.tsx", "<AutoAnalysisPanel />", "");
+edit("settings/settings-values.ts", "const recording = useRecording(signedIn);", "const recording = useRecording(false);");
+edit("settings/settings-sections.ts", 'label: "Call uploads",', 'label: "Calling a lead",');
+edit("settings/settings-sections.ts", 'hint: "Last upload, waiting and failed calls, recordings folder",', 'hint: "Call from a lead and save the result",');
 const settings = "settings/sections.tsx";
 edit(settings, "<MicrophoneAccess row />", "");
 for (const panel of ["CallUploads", "CaptureSetupPanel"]) {

@@ -127,6 +127,8 @@ final class BundledWeb {
 
     /** Pages come from the phone. */
     boolean on() {
+        // Only the embedded shell contains the dialer-specific outcome screen.
+        if (BuildConfig.NO_CALL_LOG) return available();
         return available() && fresh() && !prefs().getBoolean(LIVE, false);
     }
 
