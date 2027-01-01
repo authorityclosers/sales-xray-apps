@@ -146,6 +146,9 @@ final class LocalChoice {
                 File file = copies.source(row);
                 LocalCopies.copy(file, new LocalCopies.Document() {
                     public OutputStream open() throws IOException { return resolver.openOutputStream(uri, "wt"); }
+                    public void discard() throws IOException {
+                        android.provider.DocumentsContract.deleteDocument(resolver, uri);
+                    }
                     public InputStream reopen() throws IOException { return resolver.openInputStream(uri); }
                 });
             } catch (IOException | RuntimeException failed) {

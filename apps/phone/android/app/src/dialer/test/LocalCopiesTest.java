@@ -62,8 +62,13 @@ public class LocalCopiesTest {
         try (FileOutputStream out = new FileOutputStream(source)) { out.write(new byte[]{1,2,3,4}); }
         for (String step : new String[]{"half","close","short","unavailable","ok"}) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            boolean[] discarded = {false};
             LocalCopies.Document target = new LocalCopies.Document() {
                 boolean closed;
+                public void discard() throws IOException {
+                    discarded[0] = true;
+                    if (step.equals("half")) throw new IOException("cannot remove");
+                }
                 public OutputStream open() {
                     if (step.equals("unavailable")) return null;
                     return new OutputStream() {
@@ -89,6 +94,7 @@ public class LocalCopiesTest {
             } catch (IOException error) {
                 assertNotEquals("ok", step);
             }
+            assertEquals(!step.equals("ok"), discarded[0]);
             assertEquals(4, source.length());
         }
     }

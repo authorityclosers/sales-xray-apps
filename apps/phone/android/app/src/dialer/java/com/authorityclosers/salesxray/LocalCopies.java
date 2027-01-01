@@ -208,9 +208,19 @@ final class LocalCopies {
     interface Document {
         OutputStream open() throws IOException;
         InputStream reopen() throws IOException;
+        void discard() throws IOException;
     }
 
     static void copy(File file, Document document) throws IOException {
+        try {
+            writeAndCheck(file, document);
+        } catch (IOException | RuntimeException failed) {
+            try { document.discard(); } catch (IOException | RuntimeException ignored) {}
+            throw failed;
+        }
+    }
+
+    private static void writeAndCheck(File file, Document document) throws IOException {
         byte[] buffer = new byte[64 * 1024];
         long size = file.length(), written = 0, checked = 0;
         try (InputStream in = new java.io.FileInputStream(file); OutputStream out = document.open()) {
