@@ -115,24 +115,27 @@ check(!CallReturn.trusted(main: true, scheme: "https", host: "app.salesxray.in",
 // Use the same scope and dispatch source as WebKit. A workspace switch can
 // replace the page contents without navigating the web view.
 page.evaluateScript("""
-    var entry = { at: Date.now(), choices: { person_id: 'one', selected_tenant_id: 'a',
-        workspaces: [{tenant_id: 'a', kind: 'organisation'}, {tenant_id: 'b', kind: 'organisation'}] } };
+    var entry = { at: Date.now(), choices: { person_id: 'one', session_id: 'session', selected_tenant_id: 'a',
+        workspaces: [{tenant_id: 'a', kind: 'organisation', sales_xray_enabled:true}, {tenant_id: 'b', kind: 'organisation', sales_xray_enabled:true}] } };
     var localStorage = { getItem: key => key === 'sx.last-access' ? JSON.stringify(entry) : null };
     var called = 0;
-    function CustomEvent(name, detail) { this.name = name; this.detail = detail.detail; }
-    window.dispatchEvent = e => { if (e.name === 'sx-iphone' && e.detail.call.final) called++; };
-    const owner = \(CompanyPhone.callScope);
-    function giveBack(call) { \(CompanyPhone.dispatchCall) }
+    var button = { isConnected:true, getClientRects: () => [1], click: () => called++ };
+    var document = { querySelectorAll: () => [button] };
+    function prepare() { return \(CompanyPhone.prepareCall); }
+    const owner = prepare();
+    function giveBack() { \(CompanyPhone.dispatchCall) }
     """)
-check(page.evaluateScript("owner && giveBack({final:true}) && called === 1")?.toBool() == true, "same seller and company receive the result")
+check(page.evaluateScript("owner && giveBack() && !giveBack() && called === 1")?.toBool() == true,
+      "open the manual form only once, without posting an attempt")
 for change in ["entry.choices.selected_tenant_id = 'b'",
-               "entry.choices.selected_tenant_id = 'a'; entry.choices.person_id = 'two'",
-               "entry.choices.person_id = 'one'; entry.at -= 86400000",
-               "entry.at = Date.now(); entry.choices.workspaces = []",
-               "entry = null"] {
-    page.evaluateScript(change)
-    check(page.evaluateScript("giveBack({final:true}) === false && called === 1")?.toBool() == true,
-          "other company, seller, expired, removed or signed out receives nothing")
+               "entry.choices.person_id = 'two'",
+               "entry.choices.session_id = 'replacement'",
+               "entry.at -= 86400000", "entry.choices.workspaces = []",
+               "entry.choices.workspaces[0].sales_xray_enabled = false", "entry = null", "button.isConnected = false"] {
+    page.evaluateScript("var saved = JSON.stringify(entry); prepare(); " + change)
+    check(page.evaluateScript("giveBack() === false && called === 1")?.toBool() == true,
+          "changed company, seller, session, lead or revoked access receives nothing")
+    page.evaluateScript("entry = JSON.parse(saved); button.isConnected = true")
 }
 
 let digits = String(repeating: "0", count: 10)
@@ -146,40 +149,54 @@ func attempt() -> CallReturn { CallReturn(lead: "lead", now: 1) }
 var observed = attempt()
 observed.opened(true)
 observed.changed(first, outgoing: true, ended: false, now: 100)
-observed.changed(other, outgoing: false, ended: true, now: 120)
 observed.returned(active: [first], now: 150)
-check(observed.result == nil, "a different end and returning mid-call do not complete it")
+check(!observed.ready, "returning mid-call does not complete it")
 observed.changed(first, outgoing: true, ended: true, now: 180)
 observed.changed(first, outgoing: true, ended: true, now: 190)
-check(observed.result?["endedMs"] as? Int == 180, "one matching end")
-check(Set(observed.result?.keys.map { $0 } ?? []) == ["leadId", "startedMs", "endedMs", "final", "result"]
-      && observed.result?["result"] as? String == "unknown", "no number, identifier, outcome or talk time inferred")
+check(observed.ready && observed.endedMs == 180, "one matching end")
+check(!CompanyPhone.dispatchCall.contains("startedMs") && !CompanyPhone.dispatchCall.contains("endedMs")
+      && !CompanyPhone.dispatchCall.contains("sx-iphone"), "no measured time or call event reaches the page")
 observed.expire(at: CallReturn.freshness + 181)
-check(observed.result == nil, "stale return cleared")
+check(!observed.ready, "stale return cleared")
 
-var suspended = attempt()
-suspended.changed(first, outgoing: true, ended: false, now: 5)
-suspended.returned(active: [], now: 45_000)
-check(suspended.result == nil, "wait for the system handoff")
-suspended.opened(true)
-check(suspended.result?["leadId"] as? String == "lead", "matched call ended while suspended")
+for active: Set<UUID> in [[], [other], [first, other]] {
+    var suspended = attempt()
+    suspended.changed(first, outgoing: true, ended: false, now: 5)
+    suspended.returned(active: active, now: 45_000)
+    suspended.opened(true)
+    check(suspended.discarded && !suspended.ready, "a missing or additional line is inconclusive")
+}
+for ended in [true, false] {
+    var interrupted = attempt()
+    interrupted.opened(true)
+    interrupted.changed(first, outgoing: true, ended: false, now: 5)
+    interrupted.changed(other, outgoing: false, ended: ended, now: 10)
+    interrupted.changed(first, outgoing: true, ended: true, now: 25)
+    check(interrupted.discarded && !interrupted.ready, "an interruption discards the whole attempt")
+}
+var delayed = attempt()
+delayed.changed(first, outgoing: true, ended: false, now: 5)
+delayed.changed(first, outgoing: true, ended: true, now: 30)
+check(!delayed.ready, "wait for handoff confirmation")
+delayed.opened(true)
+check(delayed.ready, "accepted handoff with explicit end")
 var refused = attempt()
 refused.changed(first, outgoing: true, ended: false, now: 5)
 refused.opened(false)
 refused.returned(active: [], now: 30)
-check(refused.discarded && refused.result == nil, "refused handoff")
+check(refused.discarded && !refused.ready, "refused handoff")
 var cancelled = attempt()
 cancelled.opened(true)
 cancelled.returned(active: [], now: 10)
 cancelled.changed(first, outgoing: true, ended: false, now: 11)
 cancelled.changed(first, outgoing: true, ended: true, now: 50)
-check(cancelled.discarded && cancelled.result == nil, "cancel cannot attach a later call")
+check(cancelled.discarded && !cancelled.ready, "cancel cannot attach a later call")
 for (outgoing, ended, time) in [(false, false, 2), (true, true, 2), (true, false, CallReturn.matchWindow + 2)] {
     var unrelated = attempt()
     unrelated.opened(true)
     unrelated.changed(first, outgoing: outgoing, ended: ended, now: time)
     unrelated.returned(active: [], now: time + 10)
-    check(unrelated.discarded && unrelated.result == nil, "ignore incoming, end-only and late calls")
+    check(unrelated.discarded && !unrelated.ready, "ignore incoming, end-only and late calls")
 }
 
 print(failures == 0 ? "all phone rules hold" : "\(failures) failed")

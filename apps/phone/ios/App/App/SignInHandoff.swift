@@ -18,6 +18,9 @@ final class MainViewController: CAPBridgeViewController {
         configuration.userContentController.addUserScript(WKUserScript(
             source: CompanyPhone.healthScript, injectionTime: .atDocumentStart, forMainFrameOnly: true
         ))
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: CompanyPhone.settings, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+        ))
         return super.webView(with: frame, configuration: configuration)
     }
 

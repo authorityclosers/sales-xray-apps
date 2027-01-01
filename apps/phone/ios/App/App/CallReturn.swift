@@ -5,7 +5,7 @@ import Foundation
 struct CallReturn {
     static let matchWindow = 15_000
     static let maxAge = 4 * 60 * 60 * 1000
-    static let freshness = 30 * 60 * 1000
+    static let freshness = 5 * 60 * 1000
 
     let lead: String
     let startedMs: Int
@@ -44,32 +44,25 @@ struct CallReturn {
 
     mutating func changed(_ uuid: UUID, outgoing: Bool, ended: Bool, now: Int) {
         expire(at: now)
-        guard !discarded, endedMs == nil else { return }
+        guard !discarded else { return }
         if let id {
-            if id == uuid && ended { endedMs = now }
+            guard uuid == id, outgoing else { discarded = true; return }
+            if ended && endedMs == nil { endedMs = now }
+            if !ended && endedMs != nil { discarded = true }
             return
         }
-        // Never attach to a call already over, or guess through an interruption.
         guard outgoing, !ended else { discarded = true; return }
         id = uuid
     }
 
     mutating func returned(active: Set<UUID>, now: Int) {
         expire(at: now)
-        guard !discarded, endedMs == nil else { return }
-        guard let id else {
-            // A cancelled confirmation must not arm the next outgoing call.
+        guard let id, active == (endedMs == nil ? [id] : []) else {
+            // A disappearance, cancellation or second line is inconclusive.
             discarded = true
             return
         }
-        // The app may have been suspended between the start and end callbacks.
-        if !active.contains(id) { endedMs = now }
     }
 
-    var result: [String: Any]? {
-        guard accepted, !discarded, let endedMs else { return nil }
-        // The page asks the seller for the outcome. No estimate of talk time.
-        return ["leadId": lead, "startedMs": startedMs, "endedMs": endedMs,
-                "result": "unknown", "final": true]
-    }
+    var ready: Bool { accepted && !discarded && endedMs != nil }
 }

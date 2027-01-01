@@ -18,19 +18,70 @@ enum CompanyPhone {
         const { at, choices } = JSON.parse(localStorage.getItem("sx.last-access"));
         const age = Date.now() - at;
         if (!Number.isSafeInteger(at) || age < -60000 || age >= 86400000) return null;
-        const { person_id: person, selected_tenant_id: tenant, workspaces } = choices;
+        const { person_id: person, session_id: session, selected_tenant_id: tenant, workspaces } = choices;
         if (typeof person !== 'string' || !person || typeof tenant !== 'string' || !tenant ||
-            !Array.isArray(workspaces) ||
-            !workspaces.some(w => w.tenant_id === tenant && w.kind === 'organisation')) return null;
-        return JSON.stringify([person, tenant]);
+            typeof session !== 'string' || !session || !Array.isArray(workspaces) ||
+            !workspaces.some(w => w.tenant_id === tenant && w.kind === 'organisation' && w.sales_xray_enabled === true)) return null;
+        return JSON.stringify([person, tenant, session]);
       } catch { return null; }
     })()
     """
 
+    static let explanation = "After you tap Call, Sales XRay watches for a call to start and end so it can ask how it went."
+
+    // Keep only a reference to the manual form's button in this document.
+    // Its removal on navigation or a lead switch invalidates the handoff.
+    static let prepareCall = """
+    (() => {
+      const owner = \(callScope);
+      const buttons = document.querySelectorAll('[data-sx-feature="lead_log_call"]');
+      if (!owner || buttons.length !== 1 || !buttons[0].getClientRects().length) return null;
+      window.sxReturnButton = buttons[0];
+      return owner;
+    })()
+    """
+
     static let dispatchCall = """
-    if ((\(callScope)) !== owner) return false;
-    window.dispatchEvent(new CustomEvent("sx-iphone", { detail: { call } }));
+    const button = window.sxReturnButton;
+    delete window.sxReturnButton;
+    if (!button?.isConnected || !button.getClientRects().length || (\(callScope)) !== owner) return false;
+    button.click();
     return true;
+    """
+
+    static let settings = """
+    (() => {
+      if (location.origin !== "https://app.salesxray.in") return;
+      const channel = window.webkit.messageHandlers.SXChoice;
+      const update = async () => {
+        const old = document.getElementById('sx-call-question');
+        const title = document.querySelector('main h1');
+        if (location.pathname.replace(/[/]$/, '') !== '/settings' || !title) {
+          old?.remove();
+          return;
+        }
+        if (old) return;
+        const label = document.createElement('label');
+        label.id = 'sx-call-question';
+        label.style.cssText = 'display:flex;gap:12px;align-items:center;padding:12px 0;line-height:1.5';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.setAttribute('role', 'switch');
+        input.style.cssText = 'flex:none;width:28px;height:28px;accent-color:var(--sx-accent-ink)';
+        input.disabled = true;
+        label.append(input, document.createTextNode('\(explanation)'));
+        title.after(label);
+        const show = value => { input.checked = value === true; input.disabled = value == null; };
+        input.onchange = async event => {
+          if (!event.isTrusted) return;
+          input.disabled = true;
+          show(await channel.postMessage({method:'question', enabled:input.checked}));
+        };
+        show(await channel.postMessage({method:'question'}));
+      };
+      new MutationObserver(update).observe(document, {childList:true, subtree:true});
+      window.addEventListener('pageshow', update);
+    })();
     """
 
     // No general message channel. The state is constant, so there are no change events.

@@ -1,31 +1,50 @@
 import CallKit
+import CryptoKit
 import UIKit
 import WebKit
 
-/// The lead sheet uses SXTools for call, lastCall and forgetCall. No audio methods.
 final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserverDelegate {
     private weak var web: WKWebView?
     private var observer: CXCallObserver?
     private var pending: CallReturn?
     private var owner: String?
     private var document = UUID()
-    private var sent = false
+    private var busy = false
+    private weak var prompt: UIAlertController?
     private var now: Int { Int(Date().timeIntervalSince1970 * 1000) }
 
     func install(on web: WKWebView) {
         self.web = web
         web.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "SXTools")
+        web.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .defaultClient, name: "SXChoice")
         NotificationCenter.default.addObserver(self, selector: #selector(resumed),
             name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     func reset() {
+        prompt?.dismiss(animated: false)
         observer?.setDelegate(nil, queue: nil)
         observer = nil
         pending = nil
         owner = nil
         document = UUID()
-        sent = false
+        busy = false
+    }
+
+    // Persist only the choice, scoped to this seller and company across sessions.
+    private func preference(_ owner: String, set enabled: Bool? = nil) -> Bool? {
+        guard let ids = try? JSONDecoder().decode([String].self, from: Data(owner.utf8)), ids.count == 3,
+              let key = try? JSONEncoder().encode(Array(ids.prefix(2))),
+              let dir = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: true) else { return nil }
+        let digest = SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
+        let file = dir.appendingPathComponent("call-question-" + digest)
+        if let enabled {
+            do { try Data([enabled ? 1 : 0]).write(to: file, options: [.atomic, .completeFileProtection]) }
+            catch { return nil }
+        }
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return data == Data([1])
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
@@ -34,66 +53,101 @@ final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserve
         guard let web, message.webView === web,
               CallReturn.trusted(main: message.frameInfo.isMainFrame, scheme: origin.protocol,
                                  host: origin.host, port: origin.port),
-              let body = message.body as? [String: Any], let method = body["method"] as? String
+              let body = message.body as? [String: Any], let method = body["method"] as? String,
+              (method == "question") == (message.name == "SXChoice")
         else { replyHandler(nil, "unavailable"); return }
         pending?.expire(at: now)
         if pending?.discarded == true { reset() }
-        let lead = body["lead"] as? String
+        let current = document
         switch method {
         case "call":
-            guard let lead, !lead.isEmpty, lead.utf8.count <= 256,
+            // Consume duplicates and cancellations. An unhandled reply would retry via tel.
+            replyHandler(["opened": true], nil)
+            guard let lead = body["lead"] as? String, !lead.isEmpty, lead.utf8.count <= 256,
                   let number = body["number"] as? String, let target = CallReturn.destination(number),
-                  UIApplication.shared.applicationState == .active,
-                  pending == nil || pending?.endedMs != nil else {
-                // The web client retries an unhandled request with a tel link. Consume
-                // invalid and duplicate requests here so they can never dial twice.
-                replyHandler(["opened": true], nil)
-                return
-            }
-            let current = document
-            web.evaluateJavaScript(CompanyPhone.callScope) { [weak self] value, _ in
-                // The system dialler still works if the page has no saved scope.
-                if let self, self.document == current, UIApplication.shared.applicationState == .active {
-                    self.dial(target, lead: lead, owner: value as? String)
+                  UIApplication.shared.applicationState == .active, !busy, pending == nil else { return }
+            busy = true
+            web.evaluateJavaScript(CompanyPhone.prepareCall) { [weak self] value, _ in
+                guard let self, self.document == current else { return }
+                guard let scope = value as? String else {
+                    self.dial(target, lead: lead, owner: nil)
+                    return
                 }
-                replyHandler(["opened": true], nil)
+                if let enabled = self.preference(scope) {
+                    self.dial(target, lead: lead, owner: enabled ? scope : nil)
+                } else {
+                    self.ask(target, lead: lead, scope: scope)
+                }
             }
-        case "status":
-            replyHandler(["recorder": false], nil)
-        case "lastCall":
-            guard let owner, pending?.result != nil else { replyHandler(nil, nil); return }
-            let current = document
+        case "question":
+            let enabled = body["enabled"] as? Bool
+            if enabled == false { reset() }
+            let request = document
             web.evaluateJavaScript(CompanyPhone.callScope) { [weak self] value, _ in
-                guard let self, self.document == current else { replyHandler(nil, nil); return }
-                if value as? String != owner { self.reset() }
-                replyHandler(self.pending?.result, nil)
+                guard let self, self.document == request, let scope = value as? String else {
+                    replyHandler(nil, nil)
+                    return
+                }
+                let choice = self.preference(scope, set: enabled)
+                replyHandler(choice ?? false, nil)
             }
+        case "status": replyHandler(["recorder": false], nil)
         case "recordStop":
-            // The web app already sends this on logout (leaveIPhone).
             reset()
             replyHandler(nil, nil)
-        case "forgetCall":
-            if let lead, pending?.lead == lead, pending?.result != nil { reset() }
-            replyHandler(nil, nil)
         default:
+            // No saved call or timestamps for the page to retrieve.
             replyHandler(nil, nil)
         }
     }
 
-    private func dial(_ url: URL, lead: String, owner: String?) {
-        reset()
-        let calls = CXCallObserver()
-        // Let the system handle a second line, without attributing either call.
-        if let owner, calls.calls.isEmpty {
-            self.owner = owner
-            pending = CallReturn(lead: lead, now: now)
-            observer = calls
-            calls.setDelegate(self, queue: .main)
-            expire(after: CallReturn.matchWindow + 1, for: calls)
-            expire(after: CallReturn.maxAge + 1, for: calls)
+    private func ask(_ url: URL, lead: String, scope: String) {
+        guard let root = web?.window?.rootViewController, root.presentedViewController == nil else {
+            reset()
+            return
         }
-        UIApplication.shared.open(url, options: [:]) { [weak self, weak calls] success in
-            guard let self, let calls, self.observer === calls else { return }
+        let current = document
+        let sheet = UIAlertController(title: "Ask after calls?", message: CompanyPhone.explanation, preferredStyle: .alert)
+        for (name, enabled) in [("Call and ask", true), ("Call without asking", false)] {
+            sheet.addAction(UIAlertAction(title: name, style: .default) { [weak self] _ in
+                self?.web?.evaluateJavaScript(CompanyPhone.callScope) { [weak self] value, _ in
+                    guard let self, self.document == current else { return }
+                    guard value as? String == scope else { self.reset(); return }
+                    let allowed = self.preference(scope, set: enabled) == true
+                    self.dial(url, lead: lead, owner: allowed ? scope : nil)
+                }
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.reset() })
+        prompt = sheet
+        root.present(sheet, animated: true)
+    }
+
+    private func dial(_ url: URL, lead: String, owner: String?) {
+        guard UIApplication.shared.applicationState == .active else { reset(); return }
+        let current = document
+        if let owner {
+            let calls = CXCallObserver()
+            if calls.calls.isEmpty {
+                self.owner = owner
+                pending = CallReturn(lead: lead, now: now)
+                observer = calls
+                calls.setDelegate(self, queue: .main)
+                expire(after: CallReturn.matchWindow + 1, for: calls)
+                expire(after: CallReturn.maxAge + 1, for: calls)
+            }
+        }
+        UIApplication.shared.open(url, options: [:]) { [weak self] success in
+            guard let self, self.document == current else { return }
+            self.busy = false
+            if !success {
+                self.reset()
+                let alert = UIAlertController(title: "Phone is unavailable",
+                    message: "You can still choose Log a call on this lead.", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                self.web?.window?.rootViewController?.present(alert, animated: true)
+                return
+            }
             self.pending?.opened(success)
             self.deliver()
         }
@@ -121,20 +175,12 @@ final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserve
     private func deliver() {
         pending?.expire(at: now)
         if pending?.discarded == true { reset(); return }
-        guard let call = pending?.result, !sent, UIApplication.shared.applicationState == .active,
+        guard pending?.ready == true, UIApplication.shared.applicationState == .active,
               let owner, let web, let observer else { return }
-        observer.setDelegate(nil, queue: nil)
-        sent = true
-        expire(after: CallReturn.freshness + 1, for: observer)
-        // Bind data as an argument. The page can also retrieve it until acknowledged.
-        let current = document
-        web.callAsyncJavaScript(CompanyPhone.dispatchCall, arguments: ["owner": owner, "call": call],
-                                in: nil, in: .page) { [weak self] result in
-            guard let self, self.document == current else { return }
-            guard case .success(let delivered) = result, delivered as? Bool == true else {
-                self.reset()
-                return
-            }
-        }
+        let clear = !observer.calls.contains { !$0.hasEnded }
+        reset()
+        guard clear else { return }
+        web.callAsyncJavaScript(CompanyPhone.dispatchCall, arguments: ["owner": owner],
+                                in: nil, in: .page) { _ in }
     }
 }
