@@ -56,6 +56,28 @@ final class CallLogHealth {
         return result;
     }
 
+    /** Account and usage metadata stay native. An unverified page sees no prior account's history. */
+    static JSONObject page(Context c, String verified, boolean health) {
+        if (BuildConfig.DIRECT) return health ? read(c) : CallLogSync.status(c);
+        SharedPreferences p = CallLogSync.prefs(c);
+        boolean on = CallLogSync.isOn(c);
+        boolean own = on && !verified.isEmpty() && verified.equals(p.getString("workspace_identity", ""));
+        JSONObject result = own ? (health ? read(c) : CallLogSync.status(c)) : new JSONObject();
+        try {
+            result.put("sims", new org.json.JSONArray());
+            if (!health) result.put("sim", "");
+            if (!own) {
+                String reason = !on ? "off" : verified.isEmpty() ? "signed_out" : "other_company";
+                if (health) result.put("v", 1).put("state", state(CallLogSync.supported(c), on, true, reason))
+                    .put("lastCheckedAt", JSONObject.NULL).put("lastLoggedAt", JSONObject.NULL).put("waiting", 0).put("sim", "single");
+                else result.put("on", on).put("supported", CallLogSync.supported(c)).put("access", CallLogSync.hasAccess(c))
+                    .put("state", reason).put("message", message(reason)).put("pending", 0)
+                    .put("lastLogged", 0).put("lastSyncMs", JSONObject.NULL);
+            }
+        } catch (JSONException ignored) {}
+        return result;
+    }
+
     static JSONObject heartbeat(JSONObject health, String version) throws JSONException {
         return new JSONObject().put("state", health.getString("state"))
             .put("lastCheckedAt", health.get("lastCheckedAt")).put("waiting", health.getInt("waiting"))

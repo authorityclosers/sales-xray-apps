@@ -334,6 +334,10 @@ final class CallLogSync {
     }
 
     static boolean chooseSim(Context c, String id) {
+        return BuildConfig.DIRECT && chooseSim(c, id, "");
+    }
+
+    static boolean chooseSim(Context c, String id, String verified) {
         synchronized (SCOPE_LOCK) {
             SharedPreferences p = prefs(c);
             if (!isOn(c) || id.isEmpty()) return false;
@@ -345,7 +349,13 @@ final class CallLogSync {
                 if (!valid) return false;
                 edit.putString(SIM, id).putString(SIM_ALT, subscriptionOf(c, id));
             } else {
-                if (WorkSim.lookup(WorkSim.stored(p), id).isEmpty()) return false;
+                if (verified.isEmpty() || !verified.equals(p.getString("workspace_identity", "")) || p.getBoolean(CHANGED, false)
+                        || WorkSim.lookup(WorkSim.stored(p), id).isEmpty()) return false;
+                String previous = p.getString(WorkSim.CHOICE, "");
+                if (!previous.isEmpty() && !previous.equals(id)) {
+                    long now = System.currentTimeMillis();
+                    edit.putLong(READ_FROM, now).putLong(SINCE, now).putLong(SINCE_ID, -1).remove(DEEP_DONE);
+                }
                 edit.putString(WorkSim.CHOICE, id);
             }
             return edit.putString(WorkSim.MODE, "chosen").putLong(EPOCH, p.getLong(EPOCH, 0) + 1)

@@ -77,7 +77,11 @@
     notice.appendChild(close);
     document.body.appendChild(notice);
   }
-  window.addEventListener("sx:call-log-health", function (event) { explain(event.detail); });
+  window.addEventListener("sx:call-log-health", function () {
+    call("callLogStatus").then(function (status) {
+      explain({ reason: status.state, message: status.message });
+    }).catch(function () {});
+  });
   function catchUp() {
     if (!signInPaths.test(location.pathname)) call("checkCallsNow").catch(function () {});
   }

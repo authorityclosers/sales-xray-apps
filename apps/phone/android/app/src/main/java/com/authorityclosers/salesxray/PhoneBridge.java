@@ -165,6 +165,11 @@ final class PhoneBridge {
             if (url == null) return;
             Uri page = Uri.parse(url);
             if (!"https".equals(page.getScheme()) || !HOSTS.contains(page.getHost())) return;
+            if (!BuildConfig.DIRECT) {
+                if (CompanyConsent.sameOrigin(LeadAlerts.serverUrl(bridge.activity), page))
+                    bridge.webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('sx:call-log-health',{detail:{}}))", null);
+                return;
+            }
             try {
                 JSONObject detail = new JSONObject(health.toString()).put("reason", reason).put("message", words);
                 bridge.webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('sx:call-log-health',{detail:JSON.parse("
@@ -233,7 +238,7 @@ final class PhoneBridge {
                     return;
                 }
             } else if (CallLogSync.hasAccess(activity)) CallLogSync.setOn(activity, true, logSim);
-            reply(reply, id, CallLogSync.status(activity));
+            pageStatus(reply, id, false);
             return;
         }
         if (requestCode == REQUEST_PUSH && pushReply != null) {
@@ -637,7 +642,7 @@ final class PhoneBridge {
                     reply(reply, id, new JSONObject());
                     break;
                 case "callLogHealth":
-                    reply(reply, id, CallLogHealth.read(activity));
+                    pageStatus(reply, id, true);
                     break;
                 case "chooseSim":
                 case "checkCallsNow": {
@@ -653,12 +658,12 @@ final class PhoneBridge {
                             return;
                         }
                         CallLogSync.run(activity);
-                        reply(reply, asked, CallLogHealth.read(activity));
+                        pageStatus(reply, asked, true);
                     });
                     break;
                 }
                 case "callLogStatus":
-                    reply(reply, id, CallLogSync.status(activity));
+                    pageStatus(reply, id, false);
                     break;
                 case "callLogSetup":
                     callLogSetup(reply, id, args.optBoolean("on"), args.optString("sim", ""));
@@ -669,7 +674,7 @@ final class PhoneBridge {
                     // The whole history is also read again once a day by itself (CallLogSync DEEP_*).
                     String asked = id;
                     int days = Math.max(0, Math.min(CallLogRules.LOOK_BACK_DAYS, args.optInt("days", 0)));
-                    io.execute(() -> reply(reply, asked, CallLogSync.run(activity, days)));
+                    io.execute(() -> { CallLogSync.run(activity, days); pageStatus(reply, asked, false); });
                     break;
                 }
                 case "unknownCalls": {
@@ -1084,7 +1089,7 @@ final class PhoneBridge {
                 logReply = null;
             }
             CallLogSync.setOn(activity, false, sim);
-            reply(reply, id, CallLogSync.status(activity)); return;
+            pageStatus(reply, id, false); return;
         }
         // Verify corporate login off the UI thread BEFORE showing any permission prompt.
         io.execute(() -> {
@@ -1112,6 +1117,21 @@ final class PhoneBridge {
         });
     }
 
+    private void pageStatus(JavaScriptReplyProxy proxy, String id, boolean health) {
+        if (BuildConfig.DIRECT || !CallLogSync.isOn(activity)) {
+            reply(proxy, id, CallLogHealth.page(activity, "", health));
+            return;
+        }
+        final int generation = setupGeneration;
+        io.execute(() -> {
+            try {
+                CompanySession session = CompanySession.verify(activity, false);
+                main.post(() -> reply(proxy, id, CallLogHealth.page(activity,
+                    currentCompanyPage(generation, session) ? session.scope : "", health)));
+            } catch (Exception unavailable) { reply(proxy, id, CallLogHealth.page(activity, "", health)); }
+        });
+    }
+
     private boolean currentCompanyPage(int generation, CompanySession session) {
         String url = webView.getUrl();
         return generation == setupGeneration && !activity.isFinishing() && !activity.isDestroyed()
@@ -1132,21 +1152,21 @@ final class PhoneBridge {
                             fail(reply, id, "other_company"); return;
                         }
                         setupPage = CompanyConsent.choose(activity, session.name, WorkSim.stored(CallLogSync.prefs(activity)), choice -> {
-                            if (choice == null) { reply(reply, id, setup ? CallLogSync.status(activity) : CallLogHealth.read(activity)); return; }
+                            if (choice == null) { pageStatus(reply, id, !setup); return; }
                             io.execute(() -> {
                                 try {
                                     CompanySession fresh = CompanySession.verify(activity, false);
                                     if (!session.scope.equals(fresh.scope) || generation != setupGeneration
-                                            || !CallLogSync.chooseSim(activity, choice)) { fail(reply, id, "unknown_sim"); return; }
+                                            || !fresh.current() || !CallLogSync.chooseSim(activity, choice, fresh.scope)) { fail(reply, id, "unknown_sim"); return; }
                                     CallLogSync.run(activity);
-                                    reply(reply, id, setup ? CallLogSync.status(activity) : CallLogHealth.read(activity));
+                                    pageStatus(reply, id, !setup);
                                 } catch (Exception error) { fail(reply, id, "unavailable"); }
                             });
                         });
                         return;
                     }
                     setupPage = CompanyConsent.show(activity, session.name, session.scope, session.base, yes -> {
-                        if (yes == null) { reply(reply, id, CallLogSync.status(activity)); return; }
+                        if (yes == null) { pageStatus(reply, id, false); return; }
                         if (!currentCompanyPage(generation, session)) { fail(reply, id, "unavailable"); return; }
                         if (!CallLogSync.hasAccess(activity)) {
                             logReply = reply;
@@ -1170,7 +1190,7 @@ final class PhoneBridge {
                     }
                     if ("ask".equals(CallLogHealth.read(activity).optString("sim"))) {
                         companyPage(reply, id, generation, true, true);
-                    } else reply(reply, id, CallLogSync.status(activity));
+                    } else pageStatus(reply, id, false);
                 });
             } catch (Exception error) { fail(reply, id, "organisation_required"); }
         });
@@ -1189,7 +1209,7 @@ final class PhoneBridge {
             CallLogSync.requestAccess(activity, REQUEST_LOG);
         } else {
             CallLogSync.setOn(activity, true, sim);
-            reply(reply, id, CallLogSync.status(activity));
+            pageStatus(reply, id, false);
         }
     }
 

@@ -253,7 +253,7 @@ public class CompanyJourneyTest {
             JSONObject health = CallLogHealth.read(c);
             assertEquals("ask", health.getString("sim"));
             assertEquals(2, health.getJSONArray("sims").length());
-            assertFalse(CallLogSync.chooseSim(c, "unknown"));
+            assertFalse(CallLogSync.chooseSim(c, "unknown", SCOPE));
             assertEquals(0, health.getInt("waiting"));
             assertFalse(CallLogSync.prefs(c).contains("pending_rows_v1:" + SCOPE));
             assertEquals(0, f.scans);
@@ -262,7 +262,9 @@ public class CompanyJourneyTest {
         assertEquals(2, f.beats);
         assertTrue(f.received.isEmpty());
         String work = CallLogHealth.read(c).getJSONArray("sims").getJSONObject(1).getString("id");
-        assertTrue(CallLogSync.chooseSim(c, work));
+        assertFalse(CallLogSync.chooseSim(c, work, "workspace:second"));
+        assertEquals("ask", CallLogHealth.read(c).getString("sim"));
+        assertTrue(CallLogSync.chooseSim(c, work, SCOPE));
         CallLogSync.run(c, 0, f);
         assertEquals(1, f.scans);
         assertEquals(1, f.received.size());
@@ -277,9 +279,9 @@ public class CompanyJourneyTest {
         JSONObject health = CallLogHealth.read(c);
         assertEquals("ask", health.getString("sim"));
         assertEquals(0, f.posts);
-        assertFalse(CallLogSync.chooseSim(c, "unknown"));
+        assertFalse(CallLogSync.chooseSim(c, "unknown", SCOPE));
         String choice = health.getJSONArray("sims").getJSONObject(1).getString("id");
-        assertTrue(CallLogSync.chooseSim(c, choice));
+        assertTrue(CallLogSync.chooseSim(c, choice, SCOPE));
         for (int code : new int[]{503, 403, 401}) {
             f.sendCode = code;
             CallLogSync.run(c, 0, f);
@@ -297,6 +299,14 @@ public class CompanyJourneyTest {
         f.workspace = "another";
         CallLogSync.run(c, 0, f);
         assertEquals("paused_other_company", CallLogHealth.read(c).getString("state"));
+        for (String viewer : new String[]{"", "another:seller", "workspace:second"}) {
+            JSONObject safe = CallLogHealth.page(c, viewer, true);
+            assertTrue(safe.isNull("lastCheckedAt") && safe.isNull("lastLoggedAt"));
+            assertEquals(0, safe.getInt("waiting"));
+            assertEquals(0, safe.getJSONArray("sims").length());
+            assertEquals(0, CallLogHealth.page(c, viewer, false).getInt("pending"));
+            assertFalse(CallLogSync.chooseSim(c, choice, viewer));
+        }
         SystemClock.sleep(500);
         for (int n = 0; n < 50 && statusNotice() == 0; n++) SystemClock.sleep(100);
         long first = statusNotice();
