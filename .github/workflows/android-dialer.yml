@@ -1,0 +1,72 @@
+name: Android dialer
+on:
+  workflow_dispatch:
+    inputs:
+      web_ref:
+        type: string
+        description: Company web revision
+        required: true
+        default: cf40fc0d5e00077253efaffff81f3602b4d592ce
+  push:
+    branches: [feat/phone-without-call-history]
+    paths: [".github/workflows/android-dialer.yml", "apps/phone/**", "scripts/*dialer*", "scripts/*play*"]
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: apps/phone
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: authorityclosers/authority-closers-platform
+          ref: ${{ inputs.web_ref || 'cf40fc0d5e00077253efaffff81f3602b4d592ce' }}
+          path: platform
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Prepare phone
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx cap sync android
+      - name: Company web shell
+        run: |
+          node ../../scripts/dialer-web.mjs "$GITHUB_WORKSPACE/platform"
+          bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
+      - name: Unit tests and unsigned release
+        working-directory: apps/phone/android
+        env:
+          SX_VERSION_CODE: "100219"
+          SX_VERSION_NAME: "1.0.219"
+        run: |
+          ./gradlew --no-daemon -PsxNoCallLog testPlayDebugUnitTest bundlePlayRelease :app:assemblePlayDebugAndroidTest
+      - name: Verify bundle and derive installable test APK
+        working-directory: apps/phone/android
+        env:
+          BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
+        run: |
+          curl --retry 3 -fsSL -o "$BUNDLETOOL" https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo "2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  $BUNDLETOOL" | sha256sum -c -
+          mkdir -p ../proof
+          cp app/build/outputs/bundle/playRelease/app-play-release.aab ../proof/
+          bash ../../../scripts/check-play-bundle.sh ../proof/app-play-release.aab ../proof --no-call-log
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify ../proof/universal.apk
+          sed -n '1,/## bundletool/p' ../proof/permissions.txt
+          mv ../proof/universal.apk "../proof/sales-xray-android-play-${GITHUB_RUN_NUMBER}-test.apk"
+      - name: Keep checked release and universal APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sales-xray-android-${{ github.run_number }}-test
+          path: apps/phone/proof/
+          if-no-files-found: error
+          retention-days: 14
