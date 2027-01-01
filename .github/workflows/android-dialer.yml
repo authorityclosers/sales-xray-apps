@@ -2,6 +2,10 @@ name: Android dialer
 on:
   workflow_dispatch:
     inputs:
+      sign_dialer:
+        description: Sign the checked dialer bundle only (main, pinned web, no publishing)
+        type: boolean
+        default: false
       web_ref:
         type: string
         description: Integrated company web revision or the pinned Home revision
@@ -18,6 +22,8 @@ permissions:
 
 jobs:
   bundle:
+    outputs:
+      digest: ${{ steps.inspect.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -48,10 +54,10 @@ jobs:
         if: ${{ (inputs.web_ref || env.COMPANY_WEB) == '42a554615d8fbbff465b08425f275526c310b3b9' }}
         working-directory: platform
         run: |
-          git fetch --no-tags --depth=1 origin 9bdc884ba7a03e5e836e5ac7c3d4ff077a124090
+          git fetch --no-tags --depth=1 origin 9209b39b87d7c4d8b723950c117aaeaf3e090613
           git fetch --no-tags --depth=1 origin e992ee7c546dc7b12a426740e2ce5111c1afe8ce
           app=apps/sales-xray-web/app
-          door=9bdc884ba7a03e5e836e5ac7c3d4ff077a124090
+          door=9209b39b87d7c4d8b723950c117aaeaf3e090613
           git diff --exit-code HEAD "$door" -- "$app/company-app.ts" "$app/in-app.ts"
           git diff --binary FETCH_HEAD "$door" -- apps/sales-xray-web ":!$app/company-app*" ":!$app/in-app.ts" ":!$app/apps/play-move-card.tsx" ":!$app/leads/native-phone.ts" | git apply --3way --index
           git restore --source="$door" -- "$app/apps/play-move-card.tsx"
@@ -82,6 +88,7 @@ jobs:
         run: |
           ./gradlew --no-daemon -PsxDialer testPlayDebugUnitTest bundlePlayRelease
       - name: Verify bundle and derive installable test APK
+        id: inspect
         working-directory: apps/phone/android
         env:
           BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
@@ -92,6 +99,7 @@ jobs:
           cp app/build/outputs/bundle/playRelease/app-play-release.aab ../proof/
           bash ../../../scripts/check-play-bundle.sh ../proof/app-play-release.aab ../proof --no-call-log
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify ../proof/universal.apk
+          echo "digest=$(sha256sum ../proof/app-play-release.aab | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           sed -n '1,/## bundletool/p' ../proof/permissions.txt
           mv ../proof/universal.apk "../proof/sales-xray-android-play-${GITHUB_RUN_NUMBER}-test.apk"
       - name: Keep checked release and universal APK
@@ -140,4 +148,58 @@ jobs:
         with:
           name: dialer-update-${{ github.run_number }}
           path: apps/phone/evidence/
+          retention-days: 14
+
+  sign-dialer:
+    needs: bundle
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_dialer && !inputs.web_ref
+    environment: android-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sales-xray-android-${{ github.run_number }}-test
+          path: checked
+      - name: Match the tested bundle
+        env:
+          DIGEST: ${{ needs.bundle.outputs.digest }}
+        run: |
+          echo "$DIGEST  checked/app-play-release.aab" | sha256sum -c -
+          mkdir signed
+          cp checked/app-play-release.aab signed/company-dialer.aab
+      - name: Sign only the tested bundle
+        env:
+          STORE_BASE64: ${{ secrets.SX_PLAY_UPLOAD_STORE_BASE64 || secrets.SX_ANDROID_SIGNING_STORE_BASE64 }}
+          PASSWORD: ${{ secrets.SX_PLAY_UPLOAD_PASSWORD || secrets.SX_ANDROID_SIGNING_PASSWORD }}
+          ALIAS: ${{ secrets.SX_PLAY_UPLOAD_ALIAS || 'sales-xray' }}
+        run: |
+          set -eu
+          umask 077
+          key="$RUNNER_TEMP/upload.jks"
+          trap 'rm -f "$key"' EXIT
+          test -n "$STORE_BASE64" && test -n "$PASSWORD" || exit 1
+          printf '%s' "$STORE_BASE64" | base64 -d > "$key"
+          jarsigner -keystore "$key" -storepass:env PASSWORD -keypass:env PASSWORD signed/company-dialer.aab "$ALIAS"
+          jarsigner -verify -strict -keystore "$key" -storepass:env PASSWORD signed/company-dialer.aab "$ALIAS"
+      - name: Recheck the signed bundle and delivered permissions
+        env:
+          BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
+        run: |
+          curl --retry 3 -fsSL -o "$BUNDLETOOL" https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo "2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  $BUNDLETOOL" | sha256sum -c -
+          bash scripts/check-play-bundle.sh signed/company-dialer.aab signed --no-call-log --signed
+          cmp checked/classes.txt signed/classes.txt
+          cmp checked/apk-permissions.txt signed/apk-permissions.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: company-dialer-signed-${{ github.run_number }}
+          path: |
+            signed/company-dialer.aab
+            signed/*.txt
+            signed/bundle-manifest.xml
+          if-no-files-found: error
           retention-days: 14

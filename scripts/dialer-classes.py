@@ -1,4 +1,4 @@
-"""Inventory every defined DEX class directly in an unsigned Android bundle."""
+"""Inventory every defined DEX class directly in a checked Android bundle."""
 import re
 import struct
 import sys
@@ -25,12 +25,13 @@ def classes(data):
         yield data[start:data.index(0, start)].decode("utf-8", "replace")[1:-1].replace("/", ".")
 
 
-def inspect(bundle, out):
+def inspect(bundle, out, signed=False):
     names = set()
     with ZipFile(bundle) as archive:
+        signature = any(re.match(r"^META-INF/.*\.(RSA|DSA|EC|SF)$", name, re.I) for name in archive.namelist())
+        if signature != signed:
+            sys.exit("Unexpected bundle signature state")
         for path in archive.namelist():
-            if re.match(r"^META-INF/.*\.(RSA|DSA|EC|SF)$", path, re.I):
-                sys.exit("Expected an unsigned bundle")
             if path.endswith("/call_recorder_service.xml"):
                 sys.exit("Unexpected service resource")
             if path.endswith(".dex"):
@@ -68,4 +69,4 @@ def inspect(bundle, out):
 
 
 if __name__ == "__main__":
-    inspect(sys.argv[1], Path(sys.argv[2]))
+    inspect(sys.argv[1], Path(sys.argv[2]), sys.argv[3:] == ["--signed"])

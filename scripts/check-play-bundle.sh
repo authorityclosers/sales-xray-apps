@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Read permissions from the release bundle and independently from its installable APK.
-#   scripts/check-play-bundle.sh BUNDLE.aab OUT_DIR [--no-call-log]
+#   scripts/check-play-bundle.sh BUNDLE.aab OUT_DIR [--no-call-log [--signed]]
 #
 # Env: BUNDLETOOL (bundletool-all jar), AAPT2 (optional; else the newest in $ANDROID_HOME/build-tools).
 # Writes OUT_DIR/permissions.txt (bundletool's manifest, then aapt2's permissions of a universal APK built from
@@ -13,6 +13,10 @@ set -euo pipefail
 aab=${1:?bundle}
 out=${2:?output directory}
 mode=${3:-}
+case "$mode:${4:-}" in
+  :|--no-call-log:|--no-call-log:--signed) ;;
+  *) echo "Unknown bundle check mode"; exit 2 ;;
+esac
 : "${BUNDLETOOL:?BUNDLETOOL must name the bundletool-all jar}"
 if [ -z "${AAPT2:-}" ]; then
   AAPT2="$(ls -d "${ANDROID_HOME:?}"/build-tools/*/ | sort -V | tail -1)aapt2"
@@ -64,7 +68,7 @@ if [ -n "$found" ]; then echo "::error::The Play bundle declares: $found"; faile
 if [ "$mode" = "--no-call-log" ]; then
   found=$(declared | grep -E "$call_log_sms" || true)
   if [ -n "$found" ]; then echo "::error::The Play bundle without call history declares: $found"; failed=1; fi
-  python3 "$(dirname "$0")/dialer-classes.py" "$aab" "$out"
+  python3 "$(dirname "$0")/dialer-classes.py" "$aab" "$out" "${4:-}"
   python3 - "$aab" "$out" <<'PYTHON'
 import pathlib, re, sys, xml.etree.ElementTree as ET, zipfile
 bundle, out = sys.argv[1], pathlib.Path(sys.argv[2])

@@ -81,3 +81,19 @@ test("an unreadable local queue cannot strand a valid mirror and other drafts", 
   assert.equal(localStorage["sx-after-call-state:v1"], "draft");
   assert.deepEqual(mirror, [note]);
 });
+
+test("only an explicit main dispatch can sign the checked bundle after the journey", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/android-dialer.yml", import.meta.url), "utf8");
+  assert.match(workflow, /sign_dialer:\s+description: [^\n]+\s+type: boolean\s+default: false/);
+  const job = workflow.split("\n  sign-dialer:\n")[1];
+  assert.match(job, /needs: bundle\s+if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && inputs.sign_dialer && !inputs.web_ref\s+environment: android-release/);
+  const steps = ["needs.bundle.outputs.digest", "sha256sum -c -", "jarsigner -keystore",
+    "jarsigner -verify -strict", "check-play-bundle.sh signed/company-dialer.aab signed --no-call-log --signed",
+    "actions/upload-artifact@"];
+  let last = -1;
+  for (const step of steps) {
+    assert.ok(job.indexOf(step) > last, step);
+    last = job.indexOf(step);
+  }
+  assert.doesNotMatch(job, /gradlew|play-upload|id-token:/);
+});
