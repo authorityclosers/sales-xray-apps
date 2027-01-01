@@ -328,8 +328,16 @@ final class PhoneBridge {
                     break;
                 case "theme": {
                     // The seller's Light, Dark or System pick in Sales X-Ray (owner, 24 Oct 2026).
+                    boolean previous = NightMode.dark(activity);
                     String mode = NightMode.set(activity, args.optString("mode", "system"));
-                    reply(reply, id, new JSONObject().put("mode", mode).put("dark", NightMode.dark(activity)));
+                    boolean dark = NightMode.dark(activity);
+                    // AppCompat can update the activity in place without a system
+                    // configuration change reaching the existing WebView.
+                    if (dark != previous) {
+                        webView.dispatchConfigurationChanged(new android.content.res.Configuration(
+                            activity.getResources().getConfiguration()));
+                    }
+                    reply(reply, id, new JSONObject().put("mode", mode).put("dark", dark));
                     break;
                 }
                 case "bars":
