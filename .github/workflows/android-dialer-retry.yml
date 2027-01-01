@@ -1,0 +1,51 @@
+name: Android page retry
+on:
+  push:
+    branches: [feat/company-dialer-retry]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Prepare debug app and embedded pages
+        working-directory: apps/phone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SX_VERSION_CODE: "100219"
+          SX_VERSION_NAME: "1.0.219"
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx cap sync android
+          gh run download 53180909015 -R "$GITHUB_REPOSITORY" -n sales-xray-android-20-test -D previous
+          echo "e4761cb166ddbbb08ad279b59237ca3a492b351da8ff057ae7c05e5df5ec5ef1  previous/app-play-release.aab" | sha256sum -c -
+          unzip -q previous/app-play-release.aab 'base/assets/web/*'
+          mv base/assets/web android/app/src/main/assets/
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          (cd android && ./gradlew -PsxDialer :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest)
+          cp android/app/build/outputs/apk/play/debug/app-play-debug.apk updated.apk
+          cp android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk test.apk
+          (cd android && ./gradlew --stop)
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Exercise offline navigation
+        working-directory: apps/phone
+        run: bash ../../scripts/dialer-retry.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: offline-navigation
+          path: apps/phone/evidence/
+          if-no-files-found: error
+          retention-days: 7

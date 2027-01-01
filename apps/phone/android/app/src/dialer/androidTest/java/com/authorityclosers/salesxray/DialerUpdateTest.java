@@ -156,7 +156,12 @@ public class DialerUpdateTest {
         }
     }
 
-    @Test public void offlineNavigation() throws Exception {
+    @Test public void offlineNavigation() throws Exception { checkRetry(false); }
+
+    @Test public void offlineHttpNavigation() throws Exception { checkRetry(true); }
+
+    private void checkRetry(boolean http) throws Exception {
+        test.runOnMainSync(() -> NightMode.set(app, http ? "dark" : "light"));
         android.util.Log.i("OfflineProbe", "launch");
         launch();
         android.util.Log.i("OfflineProbe", "dashboard");
@@ -178,8 +183,20 @@ public class DialerUpdateTest {
             test.runOnMainSync(() -> {
                 assertTrue(web.isShown());
                 android.util.Log.i("OfflineProbe", "request network page");
-                web.getSettings().setBlockNetworkLoads(true);
-                web.loadUrl(SITE + "/auth/complete?auth_result=failed");
+                web.getViewTreeObserver().addOnPreDrawListener(() -> {
+                    if (web.isShown()) {
+                        String title = String.valueOf(web.getTitle());
+                        if (title.contains("Webpage not available") || title.contains("net::ERR_")) raw.set(true);
+                    }
+                    return true;
+                });
+                if (http) {
+                    // A direct main-frame request bypasses link handling and gets the local 403.
+                    web.loadUrl(SITE + "/growth/");
+                } else {
+                    web.getSettings().setBlockNetworkLoads(true);
+                    web.loadUrl(SITE + "/auth/complete?auth_result=failed");
+                }
             });
             android.util.Log.i("OfflineProbe", "waiting for retry");
             android.view.View[] retry = new android.view.View[1];
@@ -188,9 +205,14 @@ public class DialerUpdateTest {
                 test.runOnMainSync(() -> retry[0] = activity.findViewById(R.id.webview_retry));
             }
             android.util.Log.i("OfflineProbe", "retry present: " + (retry[0] != null));
+            if (retry[0] == null) android.util.Log.i("OfflineProbe", "document " + js("[location.pathname,document.title]"));
             assertNotNull("Native retry after a failed navigation", retry[0]);
             test.waitForIdleSync();
             android.util.Log.i("OfflineProbe", "check native screen");
+            test.runOnMainSync(() -> {
+                android.util.Log.i("OfflineProbe", "dark=" + NightMode.dark(activity));
+                assertEquals(http, NightMode.dark(activity));
+            });
             SystemClock.sleep(400);
             android.graphics.Bitmap frame = ui.takeScreenshot();
             assertNotNull(frame);
