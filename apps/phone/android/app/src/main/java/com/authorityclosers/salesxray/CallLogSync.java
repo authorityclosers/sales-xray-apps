@@ -53,7 +53,7 @@ final class CallLogSync {
 
     static final String WORK = "sx-call-log";
     private static final String PREFS = "sx_call_log";
-    private static final String DISCLOSURE = "company_history_disclosure_v1";
+    private static final String DISCLOSURE = "company_native_disclosure_v2";
     private static final String EPOCH = "consent_epoch";
     private static final String HEARTBEAT = "/v1/sales-xray/call-ai/capture-setup/call-log-health";
     private static final String ON = "on";
@@ -144,7 +144,8 @@ final class CallLogSync {
         // A worker can run before the package-replaced receiver or the first page.
         SharedPreferences p = prefs(context);
         return supported(context) && p.getBoolean(ON, false)
-            && (BuildConfig.DIRECT || (p.getBoolean(DISCLOSURE, false) && p.getLong(CONSENT_FROM, 0) > 0));
+            && (BuildConfig.DIRECT || (p.getBoolean(DISCLOSURE, false) && p.getLong(CONSENT_FROM, 0) > 0
+                && p.getString("consent_origin", "").equals(LeadAlerts.serverUrl(context))));
     }
 
     /** An existing Android grant is separate from agreeing to the company disclosure. */
@@ -189,7 +190,16 @@ final class CallLogSync {
 
     /** Opt-in starts now, also on first enable; repairs never read before that cutoff. */
     static boolean setOn(Context context, boolean on, String sim) {
+        if (on && !BuildConfig.DIRECT) return false;
         synchronized (SCOPE_LOCK) { return setOnLocked(context, on, sim); }
+    }
+
+    static boolean accept(Context c, CompanyConsent.Yes yes, String verified) {
+        synchronized (SCOPE_LOCK) {
+            if (yes == null || !yes.consume(verified, LeadAlerts.serverUrl(c)) || !hasAccess(c)) return false;
+            authorize(c, verified);
+            return setOnLocked(c, true, "");
+        }
     }
 
     private static boolean setOnLocked(Context context, boolean on, String sim) {
@@ -201,7 +211,8 @@ final class CallLogSync {
         if (on && !BuildConfig.DIRECT && !hasAccess(context)) return false;
         if (!prefs.getBoolean(ON, false) && !on) return false;
         SharedPreferences.Editor edit = prefs.edit().putBoolean(ON, on);
-        if (!BuildConfig.DIRECT) edit.putBoolean(DISCLOSURE, on);
+        if (!BuildConfig.DIRECT) edit.putBoolean(DISCLOSURE, on)
+            .putString("consent_origin", on ? LeadAlerts.serverUrl(context) : "");
         if (on) {
             long now = System.currentTimeMillis();
             if (!wasOn) {
@@ -495,6 +506,7 @@ final class CallLogSync {
                 checking = source;
             }
             try {
+                if (!BuildConfig.DIRECT && hasHistoryAccess(context)) AfterCallJob.restoreMissing(context);
                 Response book = source.book();
                 if (book.code != 200 || book.body == null) {
                     state(context, epoch, failure(book.code));

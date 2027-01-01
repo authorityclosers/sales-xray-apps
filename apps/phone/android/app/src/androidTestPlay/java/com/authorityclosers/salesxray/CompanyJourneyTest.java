@@ -18,6 +18,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.TimeUnit;
 import androidx.work.WorkInfo;
 import androidx.work.WorkManager;
@@ -124,6 +125,24 @@ public class CompanyJourneyTest {
         }
     }
 
+    private CompanyConsent.Yes tap(String scope) {
+        AtomicReference<CompanyConsent.Yes> answer = new AtomicReference<>();
+        try (ActivityScenario<HistoryPromptActivity> host = ActivityScenario.launch(HistoryPromptActivity.class)) {
+            host.onActivity(a -> {
+                android.app.Dialog page = CompanyConsent.show(a, "Team", scope, LeadAlerts.serverUrl(c), answer::set);
+                assertTrue(page.isShowing());
+                page.findViewById(android.R.id.button1).performClick();
+                assertFalse(page.isShowing());
+            });
+        }
+        return answer.get();
+    }
+
+    private void enable() {
+        assertFalse(CallLogSync.setOn(c, true, ""));
+        assertTrue(CallLogSync.accept(c, tap(SCOPE), SCOPE));
+    }
+
     @Test public void firstStart() throws Exception {
         assertTrue(BuildConfig.COMPANY);
         assertTrue(AppUserAgent.current().endsWith(" SalesXrayCompany/1"));
@@ -137,8 +156,18 @@ public class CompanyJourneyTest {
         CallLogSync.run(c, 0, off);
         assertEquals(0, off.checks);
         CallLogSync.authorize(c, SCOPE);
+        AtomicReference<CompanyConsent.Yes> answer = new AtomicReference<>();
         Instrumentation test = InstrumentationRegistry.getInstrumentation();
         try (ActivityScenario<HistoryPromptActivity> activity = ActivityScenario.launch(HistoryPromptActivity.class)) {
+            activity.onActivity(a -> {
+                android.app.Dialog page = CompanyConsent.show(a, "Team", SCOPE, LeadAlerts.serverUrl(c), yes -> {
+                    answer.set(yes);
+                    if (yes != null) CallLogSync.requestAccess(a, 1);
+                });
+                assertFalse(CallLogSync.isOn(c));
+                assertFalse(CallLogSync.hasAccess(c));
+                page.findViewById(android.R.id.button1).performClick();
+            });
             boolean clicked = false;
             for (int i = 0; i < 100 && !clicked; i++) {
                 SystemClock.sleep(150);
@@ -155,7 +184,8 @@ public class CompanyJourneyTest {
             for (int i = 0; i < 50 && !CallLogSync.hasAccess(c); i++) SystemClock.sleep(100);
             assertTrue(CallLogSync.hasAccess(c));
         }
-        assertTrue(CallLogSync.setOn(c, true, ""));
+        assertTrue(CallLogSync.accept(c, answer.get(), SCOPE));
+        assertFalse(CallLogSync.accept(c, answer.get(), SCOPE));
         Fixture f = new Fixture();
         SystemClock.sleep(100);
         CallLogSync.run(c, 0, f);
@@ -169,7 +199,7 @@ public class CompanyJourneyTest {
         CallLogSync.sendOff(c, SCOPE, f);
         assertEquals(2, f.beats);
         SystemClock.sleep(50);
-        assertTrue(CallLogSync.setOn(c, true, ""));
+        enable();
         assertTrue(CallLogSync.status(c).optLong("fromMs") > f.start);
     }
 
@@ -186,7 +216,7 @@ public class CompanyJourneyTest {
 
     @Test public void twoLinesWaitForChoice() throws Exception {
         CallLogSync.setOn(c, false, "");
-        assertTrue(CallLogSync.setOn(c, true, ""));
+        enable();
         Fixture f = new Fixture();
         f.slots = 2;
         SystemClock.sleep(50);
@@ -209,7 +239,7 @@ public class CompanyJourneyTest {
         assertEquals(1, f.scans);
         assertEquals(1, f.received.size());
         CallLogSync.setOn(c, false, "");
-        assertTrue(CallLogSync.setOn(c, true, ""));
+        enable();
     }
 
     @Test public void pausedAndTwoLines() throws Exception {
@@ -279,10 +309,24 @@ public class CompanyJourneyTest {
         assertEquals(SCOPE, CallLogSync.prefs(c).getString("workspace_identity", ""));
         assertFalse(CallLogSync.prefs(c).getBoolean("on", true));
         staysOff();
+        assertFalse(CallLogSync.accept(c, null, SCOPE));
+        assertFalse(CallLogSync.accept(c, tap(SCOPE), "workspace:other"));
+        assertFalse(CompanyConsent.sameOrigin(LeadAlerts.serverUrl(c), android.net.Uri.parse("https://example.invalid/")));
+        CountDownLatch declined = new CountDownLatch(1);
+        try (ActivityScenario<HistoryPromptActivity> host = ActivityScenario.launch(HistoryPromptActivity.class)) {
+            host.onActivity(a -> {
+                android.app.Dialog page = CompanyConsent.show(a, "Team", SCOPE, LeadAlerts.serverUrl(c), yes -> {
+                    if (yes == null) declined.countDown();
+                });
+                page.findViewById(android.R.id.button2).performClick();
+            });
+            assertTrue(declined.await(5, TimeUnit.SECONDS));
+        }
+        assertFalse(CallLogSync.isOn(c));
         // The disclosure page requests setup only after a positive answer. The grant remains.
         long answer = System.currentTimeMillis();
         CallLogSync.authorize(c, SCOPE);
-        assertTrue(CallLogSync.setOn(c, true, ""));
+        enable();
         Fixture f = new Fixture();
         assertTrue(f.start >= answer);
         assertTrue(CallLogSync.prefs(c).edit().putLong("test_accepted_at", f.start).commit());
@@ -347,7 +391,7 @@ public class CompanyJourneyTest {
                         if ("stopped".equals(title)) answered.countDown();
                     }
                 });
-                view.loadDataWithBaseURL("https://app-staging.salesxray.in/", "<script>"
+                view.loadDataWithBaseURL(LeadAlerts.serverUrl(c) + "/", "<script>"
                     + "SXPhone.addEventListener('message',e=>{const r=JSON.parse(e.data);"
                     + "if(r.id==='settings' && r.ok && r.result.on===false)document.title='stopped'});"
                     + "SXPhone.postMessage(JSON.stringify({id:'settings',method:'callLogSetup',args:{on:false,sim:''}}));"

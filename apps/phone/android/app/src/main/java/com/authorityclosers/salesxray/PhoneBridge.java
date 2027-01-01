@@ -91,7 +91,9 @@ final class PhoneBridge {
     private JavaScriptReplyProxy logReply;
     private String logId;
     private String logSim;
-    private int setupGeneration;
+    private volatile int setupGeneration;
+    private CompanyConsent.Yes approval;
+    private android.app.Dialog setupPage;
     /** "Choose your recordings folder" (S8): Android's folder picker, and the page waiting on it. */
     private final ActivityResultLauncher<Uri> folderPicker;
     private JavaScriptReplyProxy folderReply;
@@ -184,7 +186,7 @@ final class PhoneBridge {
         WebViewCompat.addWebMessageListener(webView, "SXPhone", origins, (view, message, origin, isMainFrame, reply) -> {
             if (!isMainFrame || message.getData() == null) return;
             events = reply;
-            handle(message.getData(), reply);
+            handle(message.getData(), reply, origin);
         });
     }
 
@@ -215,7 +217,14 @@ final class PhoneBridge {
             String id = logId;
             logReply = null;
             logId = null;
-            if (CallLogSync.hasAccess(activity)) CallLogSync.setOn(activity, true, logSim);
+            if (!BuildConfig.DIRECT) {
+                CompanyConsent.Yes yes = approval;
+                approval = null;
+                if (yes != null && CallLogSync.hasAccess(activity)) {
+                    confirmCompany(reply, id, yes, setupGeneration);
+                    return;
+                }
+            } else if (CallLogSync.hasAccess(activity)) CallLogSync.setOn(activity, true, logSim);
             reply(reply, id, CallLogSync.status(activity));
             return;
         }
@@ -251,7 +260,7 @@ final class PhoneBridge {
         }
     }
 
-    private void handle(String raw, JavaScriptReplyProxy reply) {
+    private void handle(String raw, JavaScriptReplyProxy reply, Uri origin) {
         String id = null;
         try {
             JSONObject message = new JSONObject(raw);
@@ -259,6 +268,11 @@ final class PhoneBridge {
             JSONObject args = message.optJSONObject("args");
             if (args == null) args = new JSONObject();
             String method = message.optString("method");
+            if (!BuildConfig.DIRECT && (method.startsWith("callLog") || Arrays.asList("chooseSim", "checkCallsNow",
+                    "pendingCalls", "lastCall", "forgetCall", "call").contains(method))
+                    && !CompanyConsent.sameOrigin(LeadAlerts.serverUrl(activity), origin)) {
+                fail(reply, id, "unavailable"); return;
+            }
             if (!BuildConfig.DIRECT && (method.startsWith("autoCapture") || method.startsWith("captureHealth")
                 || method.startsWith("record") || method.startsWith("callRecorder")
                 || Arrays.asList("requestAccess", "pickRecordingsFolder", "openAllFiles", "list", "read", "setWatch",
@@ -606,6 +620,10 @@ final class PhoneBridge {
                 case "chooseSim":
                 case "checkCallsNow": {
                     String asked = id;
+                    if (!BuildConfig.DIRECT && "chooseSim".equals(method)) {
+                        companyPage(reply, asked, ++setupGeneration, true, false);
+                        break;
+                    }
                     String choice = args.optString("id");
                     io.execute(() -> {
                         if ("chooseSim".equals(method) && !CallLogSync.chooseSim(activity, choice)) {
@@ -1032,6 +1050,12 @@ final class PhoneBridge {
     /** Work calls logged by themselves (UX study item 5): call history access is asked for once. */
     private void callLogSetup(JavaScriptReplyProxy reply, String id, boolean on, String sim) {
         final int generation = ++setupGeneration;
+        if (setupPage != null) setupPage.dismiss();
+        approval = null;
+        if (on && !BuildConfig.DIRECT) {
+            companyPage(reply, id, generation, CallLogSync.isOn(activity), true);
+            return;
+        }
         if (!on) {
             if (logReply != null) {
                 fail(logReply, logId, "cancelled");
@@ -1050,12 +1074,6 @@ final class PhoneBridge {
                     fail(reply, id, "other_company");
                     return;
                 }
-                // The company setup page already shows the disclosure and the seller's Allow action.
-                // Older direct pages still rely on this app's disclosure.
-                if (!BuildConfig.DIRECT) {
-                    main.post(() -> enableLog(reply, id, scope, sim, generation));
-                    return;
-                }
                 main.post(() -> new androidx.appcompat.app.AlertDialog.Builder(activity)
                     .setTitle("Log your company's lead calls").setMessage(AutoCapture.DISCLOSURE)
                     .setNegativeButton("Not now", (dialog, which) -> reply(reply, id, CallLogSync.status(activity)))
@@ -1069,6 +1087,70 @@ final class PhoneBridge {
                         } catch (Exception e) { fail(reply, id, "organisation_required"); }
                     })).show());
             } catch (Exception e) { fail(reply, id, "organisation_required"); }
+        });
+    }
+
+    private boolean currentCompanyPage(int generation, CompanySession session) {
+        String url = webView.getUrl();
+        return generation == setupGeneration && !activity.isFinishing() && !activity.isDestroyed()
+            && url != null && CompanyConsent.sameOrigin(session.base, Uri.parse(url)) && session.current();
+    }
+
+    private void companyPage(JavaScriptReplyProxy reply, String id, int generation, boolean choose, boolean setup) {
+        io.execute(() -> {
+            try {
+                CompanySession session = CompanySession.verify(activity, true);
+                if (choose) CallLogSync.run(activity);
+                main.post(() -> {
+                    if (!currentCompanyPage(generation, session) || logReply != null) {
+                        fail(reply, id, "unavailable"); return;
+                    }
+                    if (choose) {
+                        if (!CallLogSync.isOn(activity) || !session.scope.equals(CallLogSync.prefs(activity).getString("workspace_identity", ""))) {
+                            fail(reply, id, "other_company"); return;
+                        }
+                        setupPage = CompanyConsent.choose(activity, session.name, WorkSim.stored(CallLogSync.prefs(activity)), choice -> {
+                            if (choice == null) { reply(reply, id, setup ? CallLogSync.status(activity) : CallLogHealth.read(activity)); return; }
+                            io.execute(() -> {
+                                try {
+                                    CompanySession fresh = CompanySession.verify(activity, false);
+                                    if (!session.scope.equals(fresh.scope) || generation != setupGeneration
+                                            || !CallLogSync.chooseSim(activity, choice)) { fail(reply, id, "unknown_sim"); return; }
+                                    CallLogSync.run(activity);
+                                    reply(reply, id, setup ? CallLogSync.status(activity) : CallLogHealth.read(activity));
+                                } catch (Exception error) { fail(reply, id, "unavailable"); }
+                            });
+                        });
+                        return;
+                    }
+                    setupPage = CompanyConsent.show(activity, session.name, session.scope, session.base, yes -> {
+                        if (yes == null) { reply(reply, id, CallLogSync.status(activity)); return; }
+                        if (!currentCompanyPage(generation, session)) { fail(reply, id, "unavailable"); return; }
+                        if (!CallLogSync.hasAccess(activity)) {
+                            logReply = reply;
+                            logId = id;
+                            approval = yes;
+                            CallLogSync.requestAccess(activity, REQUEST_LOG);
+                        } else confirmCompany(reply, id, yes, generation);
+                    });
+                });
+            } catch (Exception error) { fail(reply, id, "organisation_required"); }
+        });
+    }
+
+    private void confirmCompany(JavaScriptReplyProxy reply, String id, CompanyConsent.Yes yes, int generation) {
+        io.execute(() -> {
+            try {
+                CompanySession fresh = CompanySession.verify(activity, false);
+                main.post(() -> {
+                    if (!currentCompanyPage(generation, fresh) || !CallLogSync.accept(activity, yes, fresh.scope)) {
+                        fail(reply, id, "unavailable"); return;
+                    }
+                    if ("ask".equals(CallLogHealth.read(activity).optString("sim"))) {
+                        companyPage(reply, id, generation, true, true);
+                    } else reply(reply, id, CallLogSync.status(activity));
+                });
+            } catch (Exception error) { fail(reply, id, "organisation_required"); }
         });
     }
 

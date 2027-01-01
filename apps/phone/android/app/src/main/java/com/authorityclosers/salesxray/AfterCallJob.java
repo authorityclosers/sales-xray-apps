@@ -34,6 +34,11 @@ public class AfterCallJob extends JobService {
 
     @Override public boolean onStopJob(JobParameters params) { return false; }
 
+    static synchronized void restoreMissing(Context c) {
+        JobScheduler jobs = c.getSystemService(JobScheduler.class);
+        if (jobs != null && jobs.getPendingJob(JOB_ID) == null && CallLogSync.isOn(c)) arm(c);
+    }
+
     /** Watch while logging is enabled or a dial is awaiting its outcome. */
     static synchronized void arm(Context c) {
         JobScheduler jobs = c.getSystemService(JobScheduler.class);
