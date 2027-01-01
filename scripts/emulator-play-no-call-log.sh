@@ -76,6 +76,7 @@ exercise routes
 adb shell pm clear "$package"
 exercise accountClosure
 adb shell pm clear "$package"
+exercise nativeActions
 exercise offlineNavigation
 adb shell pm clear "$package"
 exercise rendererLoss

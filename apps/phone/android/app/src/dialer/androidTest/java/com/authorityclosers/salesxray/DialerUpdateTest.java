@@ -12,11 +12,18 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.SystemClock;
+import android.view.ContextThemeWrapper;
 import android.view.InputDevice;
+import android.view.LayoutInflater;
 import android.view.MotionEvent;
+import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.WebView;
+import android.widget.Button;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.webkit.WebViewCompat;
@@ -202,6 +209,35 @@ public class DialerUpdateTest {
             focus.println("Android dark=" + NightMode.dark(activity));
             focus.println("WebView dark=" + js("matchMedia('(prefers-color-scheme: dark)').matches"));
         }
+    }
+
+    @Test public void nativeActions() {
+        test.runOnMainSync(() -> {
+            for (boolean dark : new boolean[]{false, true}) {
+                Configuration config = new Configuration(app.getResources().getConfiguration());
+                config.uiMode = (config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
+                    | (dark ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
+                config.fontScale = 1.3f;
+                Context theme = new ContextThemeWrapper(app.createConfigurationContext(config), R.style.AppTheme_NoActionBar);
+                View page = LayoutInflater.from(theme).inflate(R.layout.dialer_webview_update, null);
+                float dp = theme.getResources().getDisplayMetrics().density;
+                page.measure(View.MeasureSpec.makeMeasureSpec(Math.round(360 * dp), View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                for (int id : new int[]{R.id.webview_store, R.id.webview_retry}) {
+                    Button button = page.findViewById(id);
+                    assertTrue(button.getMeasuredHeight() >= Math.round(54 * dp));
+                    assertEquals(button.getText().toString(), button.getLayout().getText().toString());
+                    assertEquals(dark ? 0xff0b0c0e : 0xffffffff, button.getCurrentTextColor());
+                    assertNull(button.getBackgroundTintList());
+                    RippleDrawable ripple = (RippleDrawable) button.getBackground();
+                    GradientDrawable fill = (GradientDrawable) ripple.getDrawable(0);
+                    assertEquals(16 * dp, fill.getCornerRadius(), 1f);
+                    assertEquals(GradientDrawable.Orientation.TL_BR, fill.getOrientation());
+                    assertArrayEquals(dark ? new int[]{0xff2dd4bf, 0xff22d3ee} : new int[]{0xff097870, 0xff0e7490},
+                        fill.getColors());
+                }
+            }
+        });
     }
 
     @Test public void offlineNavigation() throws Exception {
