@@ -58,9 +58,20 @@ public class MainActivity extends BridgeActivity {
             && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
     }
 
+    static String providerName(String id) {
+        if ("com.android.chrome".equals(id)) return "Google Chrome";
+        if ("com.google.android.webview".equals(storePackage(id))) return "Android System WebView";
+        return id;
+    }
+
     private void updateWebView() {
         setContentView(R.layout.dialer_webview_update);
         SafeArea.apply(this);
+        findViewById(R.id.webview_title).setVisibility(android.view.View.VISIBLE);
+        android.widget.TextView component = findViewById(R.id.webview_component);
+        android.content.pm.PackageInfo active = WebViewCompat.getCurrentWebViewPackage(this);
+        component.setText(providerName(active == null ? null : active.packageName));
+        component.setVisibility(android.view.View.VISIBLE);
         findViewById(R.id.webview_store).setOnClickListener(button -> {
             android.content.pm.PackageInfo provider = null;
             try {
