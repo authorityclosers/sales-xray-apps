@@ -733,9 +733,9 @@ public class CompanyJourneyTest {
         assertEquals(1, f.posts);
     }
 
-    private void stopFromSettings() throws Exception { stopFromSettings(false); }
+    private void stopFromSettings() throws Exception { settingsReply("r.ok && r.result.on===false"); }
 
-    private void stopFromSettings(boolean failure) throws Exception {
+    private void settingsReply(String expected) throws Exception {
         CountDownLatch answered = new CountDownLatch(1);
         try (ActivityScenario<HistoryPromptActivity> scenario = ActivityScenario.launch(HistoryPromptActivity.class)) {
             scenario.onActivity(activity -> {
@@ -751,7 +751,7 @@ public class CompanyJourneyTest {
                 });
                 view.loadDataWithBaseURL(LeadAlerts.serverUrl(c) + "/", "<script>"
                     + "SXPhone.addEventListener('message',e=>{const r=JSON.parse(e.data);"
-                    + "if(r.id==='settings' && (" + (failure ? "!r.ok && r.error==='stop_not_saved'" : "r.ok && r.result.on===false")
+                    + "if(r.id==='settings' && (" + expected
                     + "))document.title='stopped'});"
                     + "SXPhone.postMessage(JSON.stringify({id:'settings',method:'callLogSetup',args:{on:false,sim:''}}));"
                     + "</script>", "text/html", "UTF-8", null);
@@ -766,6 +766,28 @@ public class CompanyJourneyTest {
         return false;
     }
 
+    @Test public void anotherSellerCanPause() throws Exception {
+        enable();
+        Fixture owner = new Fixture();
+        owner.sendCode = 503;
+        worker(owner);
+        assertEquals(1, owner.posts);
+        Fixture other = new Fixture();
+        other.person = "second";
+        worker(other);
+        settingsReply("r.ok && r.result.state==='other_company' && r.result.on");
+        assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+        assertFalse(CallLogSync.providerChanged(c, other));
+        owner.rows = false;
+        owner.sendCode = 200;
+        worker(owner);
+        assertEquals(1, owner.received.size());
+        owner.bookCode = 0;
+        worker(owner);
+        stopFromSettings();
+        assertFalse(CallLogSync.isOn(c));
+    }
+
     @Test public void settingsRetriesLocalStop() throws Exception {
         enable();
         Fixture f = new Fixture();
@@ -773,7 +795,7 @@ public class CompanyJourneyTest {
         assertEquals(1, f.posts);
         environment("refuseStop", true);
         try {
-            stopFromSettings(true);
+            settingsReply("!r.ok && r.error==='stop_not_saved'");
             assertTrue(CallLogSync.stopUnsaved());
             assertFalse(CallLogSync.isOn(c));
             worker(f);

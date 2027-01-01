@@ -1118,7 +1118,12 @@ final class PhoneBridge {
                 fail(logReply, logId, "cancelled");
                 logReply = null;
             }
-            if (!CallLogSync.setOn(activity, false, sim)) {
+            String result = CallLogSync.stopFromPage(activity);
+            if ("other_company".equals(result)) {
+                reply(reply, id, CallLogHealth.page(activity, "", false, result));
+                return;
+            }
+            if ("stop_not_saved".equals(result)) {
                 fail(reply, id, "stop_not_saved");
                 new androidx.appcompat.app.AlertDialog.Builder(activity).setTitle("Call logging paused")
                     .setMessage("Couldn’t save Off. Free some space and try again before closing the app.")

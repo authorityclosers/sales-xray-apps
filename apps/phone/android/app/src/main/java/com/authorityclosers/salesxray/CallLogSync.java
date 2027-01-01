@@ -280,6 +280,20 @@ final class CallLogSync {
         if (isOn(app)) IO.execute(() -> run(app));
     }
 
+    /** No HTTP during Off. An unchanged, verified owner may discard even offline. */
+    static String stopFromPage(Context c) {
+        synchronized (SCOPE_LOCK) {
+            if (!BuildConfig.DIRECT && isOn(c)) {
+                String token = CompanySession.token(c);
+                if (token.isEmpty() || !token.equals(prefs(c).getString(SESSION, ""))) {
+                    close(c, epoch(c), "other_company");
+                    return "other_company";
+                }
+            }
+            return setOnLocked(c, false, "") ? "off" : "stop_not_saved";
+        }
+    }
+
     static boolean setOn(Context context, boolean on, String sim) {
         if (on && !BuildConfig.DIRECT) return false;
         synchronized (SCOPE_LOCK) { return setOnLocked(context, on, sim); }
