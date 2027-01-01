@@ -42,30 +42,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Reuse matched test packages for clean installs
+      - name: Check for this run's clean install pair
         id: inputs
-        if: matrix.prior == 0
+        if: matrix.prior == 0 && matrix.id != 'a15-small'
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_RUN: "53171007859"
-          INPUT_SHA: "07ab7b22f05be951e797ac48d163cda38137a79c"
-          SCREEN: ${{ matrix.id }}
         run: |
-          # Any app or script edit, different page pin or expired input uses a fresh build.
-          if [[ "$HOME_REF" != 42a554615d8fbbff465b08425f275526c310b3b9 || "$DOOR_REF" != 9209b39b87d7c4d8b723950c117aaeaf3e090613 ]]; then exit 0; fi
-          test "$(gh run view "$INPUT_RUN" -R "$GITHUB_REPOSITORY" --json headSha --jq .headSha)" = "$INPUT_SHA" || exit 0
+          # Later matrix jobs reuse only the pair built by the same run and attempt.
           folder="$RUNNER_TEMP/screen-inputs"
-          gh run download "$INPUT_RUN" -R "$GITHUB_REPOSITORY" -n screen-inputs -D "$folder" || exit 0
-          git fetch --depth=1 --no-tags origin "$INPUT_SHA" || exit 0
-          git rev-parse HEAD:apps/phone "$INPUT_SHA:scripts" | cmp - "$folder/trees.txt" || exit 0
-          # Runner-only orchestration and report rendering aren't packaged in either APK.
-          git -C "$GITHUB_WORKSPACE" diff --quiet "$INPUT_SHA" HEAD -- scripts ':!scripts/dialer-matrix.sh' ':!scripts/dialer-results.py' || exit 0
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "screen-inputs-$GITHUB_RUN_ATTEMPT" -D "$folder" || exit 0
           (cd "$folder" && sha256sum -c SHA256SUMS)
-          if [[ "$SCREEN" == a15-small ]]; then
-            gh run download "$INPUT_RUN" -R "$GITHUB_REPOSITORY" -n device-inputs -D "$RUNNER_TEMP/device" || exit 0
-            (cd "$RUNNER_TEMP/device" && sha256sum -c SHA256SUMS)
-            mv "$RUNNER_TEMP/device" device
-          fi
           target=android/app/build/outputs/apk/androidTest/play/debug
           mkdir -p "$target" proof
           cp "$folder/test.apk" "$target/app-play-debug-androidTest.apk"
@@ -129,6 +115,21 @@ jobs:
           cp app/build/outputs/bundle/playRelease/app-play-release.aab ../proof/
           bash ../../../scripts/check-play-bundle.sh ../proof/app-play-release.aab ../proof --no-call-log
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify ../proof/universal.apk
+      - name: Prepare clean install pair
+        if: matrix.id == 'a15-small'
+        run: |
+          mkdir -p screen-inputs
+          cp android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk screen-inputs/test.apk
+          cp proof/universal.apk screen-inputs/
+          (cd screen-inputs && sha256sum *.apk > SHA256SUMS)
+      - name: Share clean install pair
+        if: matrix.id == 'a15-small'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: screen-inputs-${{ github.run_attempt }}
+          path: apps/phone/screen-inputs/
+          if-no-files-found: error
+          retention-days: 1
       - name: Prepare offline device pair
         if: steps.inputs.outputs.ready != 'yes' && matrix.id == 'a15-small'
         working-directory: apps/phone/android
