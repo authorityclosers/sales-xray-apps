@@ -207,6 +207,10 @@ public class DialerUpdateTest {
         js("const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
             + ".objectStore('queue').get('list');r.onsuccess=()=>window.mirror=r.result}");
         waitFor("window.mirror?.length===1 && mirror[0].body==='edit'");
+        String oldPage = new JSONArray(js("[SXPhone.page]")).getString(0);
+        test.runOnMainSync(() -> web.reload());
+        waitFor("window.SXPhone?.page && SXPhone.page!==" + JSONObject.quote(oldPage)
+            + " && typeof SXPhone.callLogHealth==='function'");
         js("window.replies={};SXPhone.addEventListener('message',e=>{let r=JSON.parse(e.data);replies[r.id]=r});"
             + "for(const method of ['status','callLogHealth','callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect','review','nativeSignIn','pendingCalls'])"
             + "SXPhone.postMessage(JSON.stringify({id:method,method,args:{identity:'fixture:member',on:true}}))");
@@ -215,6 +219,8 @@ public class DialerUpdateTest {
             + " && replies.status.result.callAccess && !replies.status.result.autoCapture"
             + " && !replies.status.result.inAppReview && replies.status.result.nativeSignIn.join() === 'google'"
             + " && ['callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect','review','nativeSignIn'].every(k=>replies[k].ok===false)");
+        js(PhoneBridge.delivery(SITE, oldPage, "{\"id\":\"stale\"}"));
+        assertEquals("true", js("!replies.stale"));
         confirmedMember("member");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
         waitFor("location.pathname.startsWith('/leads') && " + QUESTION + "===1");

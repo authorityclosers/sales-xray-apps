@@ -39,8 +39,40 @@ public class MainActivity extends BridgeActivity {
     private boolean firstPage = true;
     private volatile boolean preparing = true;
 
+    // The shell uses Array.findLast (97), Object.hasOwn and crypto.randomUUID.
+    static boolean supportedProvider(String version) {
+        if (version == null || !version.matches("[0-9]+(?:\\.[0-9]+)+")) return false;
+        try {
+            return Integer.parseInt(version.substring(0, version.indexOf('.'))) >= 97;
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
+    }
+
+    private boolean webAvailable() {
+        android.content.pm.PackageInfo provider = WebViewCompat.getCurrentWebViewPackage(this);
+        return provider != null && supportedProvider(provider.versionName)
+            && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+            && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+    }
+
+    private void updateWebView() {
+        setContentView(R.layout.dialer_webview_update);
+        SafeArea.apply(this);
+        findViewById(R.id.webview_store).setOnClickListener(button -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.webview")));
+            } catch (android.content.ActivityNotFoundException missingStore) {
+                findViewById(R.id.webview_help).setVisibility(android.view.View.VISIBLE);
+            }
+        });
+        findViewById(R.id.webview_retry).setOnClickListener(button -> recreate());
+        painted = true;
+    }
+
     @Override protected void load() {
-        if (((DialerApplication) getApplication()).ready() && config != null
+        if (((DialerApplication) getApplication()).ready() && config != null && webAvailable()
                 && findViewById(com.getcapacitor.android.R.id.webview) instanceof DialerWebView) super.load();
     }
 
@@ -58,6 +90,10 @@ public class MainActivity extends BridgeActivity {
         splash.setKeepOnScreenCondition(() -> !painted && SystemClock.uptimeMillis() - start < 6000);
         config = AppUserAgent.capConfig(this);
         super.onCreate(savedInstanceState);
+        if (!webAvailable()) {
+            updateWebView();
+            return;
+        }
         if (getBridge() == null) {
             unavailable();
             return;
@@ -66,7 +102,7 @@ public class MainActivity extends BridgeActivity {
         String site = LeadAlerts.serverUrl(this);
         BundledWeb bundled = BundledWeb.load(this, site);
         DialerWebView webView = (DialerWebView) getBridge().getWebView();
-        if (!bundled.on() || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+        if (!bundled.on()) {
             unavailable();
             return;
         }
