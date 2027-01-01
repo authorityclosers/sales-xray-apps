@@ -156,7 +156,7 @@ public class ScreenMatrixTest {
         step(prompt, PROMPT + "===1");
     }
 
-    @Test public void journey() throws Exception {
+    private void throughSignOut() throws Exception {
         start(false);
         step("01-sign-in", "window.writes && " + LOGIN);
         phone.js(LOGIN + ".value='seller';document.getElementById('company-password').value=crypto.randomUUID()");
@@ -196,6 +196,15 @@ public class ScreenMatrixTest {
         feature("shell_settings_menu_sign_out");
         step("18-signed-out", "!sessionStorage.getItem('picture-session') && " + LOGIN);
 
+    }
+
+    @Test public void demoWalk() throws Exception {
+        assertTrue(app.getPackageName().endsWith(".demo"));
+        throughSignOut();
+    }
+
+    @Test public void journey() throws Exception {
+        throughSignOut();
         phone.js(LOGIN + ".value='alternate';document.getElementById('company-password').value=crypto.randomUUID()");
         feature("company_sign_in");
         String isolated = "sessionStorage.getItem('picture-session')==='alternate' && " + PROMPT + "===0"
