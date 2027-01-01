@@ -1,0 +1,80 @@
+name: Android installed checks
+on:
+  push:
+    branches: [feat/company-dialer-upgrade]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: apps/phone
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Prepare phone
+        run: |
+          node --test ../../scripts/dialer.test.mjs
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx cap sync android
+          (cd android && JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew -PsxDialer testPlayDebugUnitTest :app:assemblePlayDebugAndroidTest)
+      - name: Reuse the existing unsigned bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
+        run: |
+          gh run download 53170433535 -R "$GITHUB_REPOSITORY" -n sales-xray-android-17-test -D checked
+          echo '064961934089b3abbc855f2d5ad2fdc20236962ce02dae0bcaffc4c5fec91660  checked/app-play-release.aab' | sha256sum -c -
+          mkdir proof
+          curl --retry 3 -fsSL -o "$BUNDLETOOL" https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo "2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  $BUNDLETOOL" | sha256sum -c -
+          bash ../../scripts/check-play-bundle.sh checked/app-play-release.aab proof --no-call-log
+          mv proof/universal.apk proof/sales-xray-android-play-17-test.apk
+      - name: Build the 1.0.154 update fixture from its original run revision
+        run: |
+          git fetch --no-tags --depth=1 origin d3f7c75f0b3ac9613a148c5e0937c3554622e0d1
+          git worktree add --detach "$RUNNER_TEMP/older" FETCH_HEAD
+          mkdir -p upgrade
+          (cd "$RUNNER_TEMP/older/apps/phone" && npm ci --ignore-scripts --no-audit --no-fund && npx cap sync android)
+          (cd "$RUNNER_TEMP/older/apps/phone/android" && SX_VERSION_CODE=100154 SX_VERSION_NAME=1.0.154 ./gradlew --no-daemon :app:assemblePlayDebug)
+          cp "$RUNNER_TEMP/older/apps/phone/android/app/build/outputs/apk/play/debug/app-play-debug.apk" upgrade/154.apk
+      - name: Derive previous APK from the 1.0.218 bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p upgrade
+          gh run download 51766770312 -R "$GITHUB_REPOSITORY" -n sales-xray-play-218 -D "$RUNNER_TEMP/previous"
+          previous=$(find "$RUNNER_TEMP/previous" -name '*.aab' -print -quit)
+          test -s "$previous"
+          debug=$(find "$HOME" -maxdepth 4 -name debug.keystore -type f -print -quit)
+          test -s "$debug"
+          java -jar "$RUNNER_TEMP/bundletool.jar" build-apks --bundle="$previous" --mode=universal \
+            --ks="$debug" --ks-pass=pass:android --ks-key-alias=androiddebugkey --key-pass=pass:android \
+            --output="$RUNNER_TEMP/previous.apks"
+          unzip -p "$RUNNER_TEMP/previous.apks" universal.apk > upgrade/218.apk
+          cp android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk upgrade/instrumentation.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Update in place on Android 14
+        run: |
+          (cd android && ./gradlew --stop)
+          cp proof/*.apk upgrade/
+          bash ../../scripts/emulator-play-no-call-log.sh upgrade evidence
+      - name: Keep emulator evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dialer-update-${{ github.run_number }}
+          path: apps/phone/evidence/
+          retention-days: 14
