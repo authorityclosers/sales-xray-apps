@@ -55,7 +55,7 @@ permissions:
 
 # Change this immutable source only by review on main. No input selects arbitrary app code.
 env:
-  DIRECT_SOURCE: 30a3163f10f0b3ff6c2074f510cf178e1555b5bb
+  DIRECT_SOURCE: 782d54a436c125a4efb7a4cfda11b3ea58a90a7f
   DIRECT_BASE_APK: 42ec4074502ffad82b113c44f94bc35b6b8564f1dc9cde3b14c864756bcda41f
 
 # A publish run is never cancelled, so a release update can't stop half way.
