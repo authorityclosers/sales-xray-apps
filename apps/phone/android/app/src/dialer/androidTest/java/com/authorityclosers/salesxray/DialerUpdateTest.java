@@ -47,7 +47,7 @@ import org.junit.runner.RunWith;
 public class DialerUpdateTest {
     private static final String SITE = "https://app.salesxray.in";
     private static final String PREVIOUS = "https://salesxray.authorityclosers.com";
-    private static final String NOTICE = "Some unsent items from the old version could not be kept";
+    private static final String NOTICE = "Some items from the old version can't be sent or opened in this version.";
     private static final String SCOPE = "fixture:member";
     private static final String LEAD = "11111111-1111-4111-8111-111111111111";
     private static final String CALL_ID = "22222222-2222-4222-8222-222222222222";
@@ -186,7 +186,11 @@ public class DialerUpdateTest {
         assertEquals(JobScheduler.RESULT_SUCCESS, scheduler.schedule(new JobInfo.Builder(716, service)
             .setMinimumLatency(3600000).build()));
         assertNotNull(scheduler.getPendingJob(716));
-        SystemClock.sleep(1600);
+        // localStorage has no flush API. Give the old WebView time to write,
+        // then verify from another process before replacing the package.
+        waitFor("location.origin===" + JSONObject.quote(SITE)
+            + " && JSON.parse(localStorage['sx.last-access']).choices.selected_tenant_id==='fixture'");
+        SystemClock.sleep(6000);
         NotificationManager notices = app.getSystemService(NotificationManager.class);
         notices.createNotificationChannel(new NotificationChannel("call_outcomes", "Outcomes", NotificationManager.IMPORTANCE_LOW));
         notices.notify(7480, new Notification.Builder(app, "call_outcomes")
@@ -195,27 +199,71 @@ public class DialerUpdateTest {
         seedFiles();
     }
 
+    @Test public void verifySeed() throws Exception {
+        boolean older = version().equals("1.0.154");
+        assertTrue(older || version().equals("1.0.218"));
+        test.runOnMainSync(() -> {
+            web = new WebView(app);
+            web.getSettings().setJavaScriptEnabled(true);
+            web.getSettings().setDomStorageEnabled(true);
+            web.loadDataWithBaseURL(SITE + "/", "<body id=stored>", "text/html", "UTF-8", null);
+        });
+        waitFor("document.getElementById('stored')");
+        assertEquals("true", js("location.origin===" + JSONObject.quote(SITE)
+            + " && JSON.parse(localStorage['sx.last-access']).choices.selected_tenant_id==='fixture'"));
+        if (older) {
+            assertEquals("true", js("!localStorage['sx-writes:v1']"));
+            test.runOnMainSync(() -> web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=source>", "text/html", "UTF-8", null));
+            waitFor("document.getElementById('source')");
+        }
+        assertEquals("true", js("location.origin===" + JSONObject.quote(older ? PREVIOUS : SITE)
+            + " && JSON.parse(localStorage['sx-writes:v1']).length===4 && localStorage['sx-draft:lead']==='unfinished'"));
+    }
+
     private Intent open() {
         return new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
 
-    private void launch() throws Exception {
+    void launch() throws Exception {
         activity = (MainActivity) test.startActivitySync(open());
         test.runOnMainSync(() -> web = activity.getBridge().getWebView());
-        waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function' || document.body?.innerText.includes('Check available storage')");
-        if ("true".equals(js("document.body.innerText.includes('Check available storage')"))) {
-            String phase = js("[location.origin===" + JSONObject.quote(PREVIOUS)
-                + ",prepare.toString().includes('phase=\"read\"'),prepare.toString().includes('phase=\"clear\"'),"
-                + "Boolean(localStorage['sx-writes:v1']),localStorage['sx.dialer.notice']]");
-            js("window.point='entry';const fn=prepare.toString().replace('.catch(()=>{',"
-                + "'.catch(e=>{window.problem=[point,e?.name,e?.type,e?.target?.error?.name,(e?.stack||String()).match(/:[0-9]+:[0-9]+/g)];')"
-                + ".replace('const available = await','window.point=1;const available = await')"
-                + ".replace('const count = await','window.point=2;const count = await')"
-                + ".replace('const deletion =','window.point=3;const deletion =')"
-                + ".replace('if (clearing) {','if (clearing) {window.point=4;');eval('('+fn+')()')");
-            SystemClock.sleep(2000);
-            fail("First preparation " + phase + " retry " + js("[location.pathname,window.problem]"));
-        }
+        waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function'");
+    }
+
+    private void measure(String stage) throws Exception {
+        String page = js("[document.documentElement.dataset.theme,document.documentElement.style.colorScheme,"
+            + "matchMedia('(prefers-color-scheme: dark)').matches, localStorage['sales-xray:theme'],"
+            + "typeof window.SXPhone,document.documentElement.dataset.themePreference]");
+        android.util.TypedValue light = new android.util.TypedValue();
+        test.runOnMainSync(() -> activity.getTheme().resolveAttribute(android.R.attr.isLightTheme, light, true));
+        String line = stage + " page=" + page + " pref=" + NightMode.saved(activity)
+            + " nativeDark=" + NightMode.dark(activity) + " lightAttr=" + light.data;
+        try (java.io.PrintWriter out = new java.io.PrintWriter(new FileOutputStream(
+                 new File(app.getExternalFilesDir(null), "modes.txt"), true))) { out.println(line); }
+    }
+
+    @Test public void measureModes() throws Exception {
+        launch();
+        waitFor("document.body.innerText.includes('Check your internet connection')");
+        measure("initial");
+        js("localStorage.setItem('sales-xray:theme','dark');window.dispatchEvent(new Event('sales-xray:theme-change'))");
+        SystemClock.sleep(2000);
+        measure("changed");
+        String old = js("SXPhone.page");
+        test.runOnMainSync(() -> web.reload());
+        waitFor("window.SXPhone?.page && SXPhone.page!==" + old + " && document.body.innerText.includes('Check your internet connection')");
+        SystemClock.sleep(2000);
+        measure("reloaded");
+        js("SXPhone.postMessage(JSON.stringify({id:'pick',method:'theme',args:{mode:'dark'}}))");
+        SystemClock.sleep(2000);
+        measure("explicit");
+        Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
+        test.runOnMainSync(() -> activity.recreate());
+        activity = (MainActivity) test.waitForMonitorWithTimeout(monitor, 15000);
+        assertNotNull(activity);
+        test.runOnMainSync(() -> web = activity.getBridge().getWebView());
+        waitFor("document.body.innerText.includes('Check your internet connection')");
+        measure("newActivity");
     }
 
     @Test public void offlineStart() throws Exception {
@@ -286,9 +334,9 @@ public class DialerUpdateTest {
     @Test public void offlineNavigation() throws Exception {
         launch();
         waitFor("document.body.innerText.includes('Check your internet connection')");
-        js("Promise.all(['GET','POST'].map(method=>fetch('/v1/bug-reports',{method}).then(r=>r.status)))"
+        js("Promise.all(['/v1/bug-reports','/v1/lead-desk/phone-log','/v1/lead-desk/%70hone-log/?a=1'].flatMap(url=>['GET','POST'].map(method=>fetch(url,{method}).then(r=>r.status))))"
             + ".then(status=>window.reportStatus=status.join())");
-        waitFor("window.reportStatus==='403,403'");
+        waitFor("window.reportStatus==='403,403,403,403,403,403'");
         // Failed API calls and blocked links must leave the embedded page usable.
         js("location.assign('/growth/')");
         SystemClock.sleep(500);
@@ -384,62 +432,74 @@ public class DialerUpdateTest {
         }
     }
 
-    private void blockedCleanup() throws Exception {
-        // Hold an actual deletion open. Neither a shortcut nor a second intent may bypass it.
+    private void awaitNative() {
+        for (int i = 0; i < 200 && !prefs("sx_lead_dials").getBoolean("clean", false); i++) SystemClock.sleep(25);
+        assertTrue(prefs("sx_lead_dials").getBoolean("clean", false));
+    }
+
+    // Hold an actual old-origin transaction until 9 s, 11 s or indefinitely.
+    // Inspect the source from a second document, without a phone channel.
+    private void delayed(int release) throws Exception {
+        awaitNative();
         test.runOnMainSync(() -> {
             web = new WebView(app);
             web.getSettings().setJavaScriptEnabled(true);
             web.getSettings().setDomStorageEnabled(true);
-            web.loadDataWithBaseURL(SITE + "/", "<body id=seed>", "text/html", "UTF-8", null);
+            web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=seed>", "text/html", "UTF-8", null);
         });
         waitFor("document.getElementById('seed')");
-        js("const blocked=indexedDB.open('sx-outbox',1);blocked.onsuccess=()=>{window.hold=blocked.result;window.seeded=true}");
+        js("localStorage.setItem('sx-writes:v1',JSON.stringify([{id:'a',identity:'other:team',method:'POST',"
+            + "state:'waiting',at:1,nextAt:2,url:'/v1/lead-desk/leads/test/notes',body:JSON.stringify({command_id:'a'})}]));"
+            // Queue a version change ahead of the read, holding the first connection open.
+            + "const first=indexedDB.open('sx-writes',1);first.onupgradeneeded=()=>first.result.createObjectStore('queue');"
+            + "first.onsuccess=()=>{window.hold=first.result;const next=indexedDB.open('sx-writes',2);"
+            + "next.onblocked=()=>window.seeded=true;next.onsuccess=()=>next.result.close()}");
         waitFor("window.seeded");
         WebView held = web;
-        activity = (MainActivity) test.startActivitySync(open().putExtra("sx_open", "/leads"));
-        test.runOnMainSync(() -> web = activity.getBridge().getWebView());
-        waitFor("document.body.innerText.includes('Check available storage')");
-        test.runOnMainSync(() -> { held.evaluateJavascript("window.hold.close()", null); held.destroy(); });
-        assertEquals("true", js("location.origin === " + JSONObject.quote(SITE)
-            + " && performance.getEntriesByType('resource').every(r=>r.name.endsWith('/favicon.ico'))"));
+        long deadline = ((DialerApplication) app.getApplicationContext()).deadline();
+        long target = deadline - 10000 + release;
+        if (release > 0) new android.os.Handler(android.os.Looper.getMainLooper()).postAtTime(
+            () -> held.evaluateJavascript("window.hold.close()", null), target);
+        launch();
+        assertEquals("true", js("!window.SXUpgrade && typeof window.SXPhone.callLogHealth==='function'"));
+        if (release > 10000) SystemClock.sleep(Math.max(0, target + 400 - SystemClock.uptimeMillis()));
+        assertEquals(release == 9000, prefs("sx_local_copies").contains("previousOrigin"));
+        assertEquals(release == 9000, "true".equals(js("localStorage['sx-company-writes:v1']?.includes('other:team')")));
+        WebView home = web;
+        web = held;
+        assertEquals("true", js("localStorage['sx-writes:v1'].includes('other:team')"));
+        test.runOnMainSync(() -> { held.destroy(); web = home; });
         resume();
-        SystemClock.sleep(750);
-        assertEquals("true", js("location.pathname==='/' && !window.SXPhone && !window.__sxPhone"
-            + " && !localStorage.getItem('sx.dialer.migrated.v2') && document.body.innerText.includes('Try again')"));
+        waitFor("location.pathname==='/dashboard/' && !window.SXUpgrade");
+        test.runOnMainSync(() -> assertNull(activity.findViewById(R.id.webview_retry)));
+        if (release == 0) {
+            confirmedMember("member");
+            test.runOnMainSync(() -> web.reload());
+            String title = "Some older work has not come over yet.";
+            for (int i = 0; i < 80 && LocalChoiceTest.find(test, title) == null; i++) SystemClock.sleep(150);
+            assertNotNull(LocalChoiceTest.find(test, title));
+            LocalChoiceTest.press(test, "OK");
+            test.waitForIdleSync();
+            assertFalse(((DialerApplication) app.getApplicationContext()).takeNotice());
+        }
     }
 
-    @Test public void stalledCleanup() throws Exception { delayed(false); }
-    @Test public void lateCleanup() throws Exception { delayed(true); }
-
-    private void delayed(boolean complete) throws Exception {
-        blockedCleanup();
-        js("const original=indexedDB.open.bind(indexedDB);indexedDB.open=(...args)=>{"
-            + "const waiting={};window.finish=()=>{indexedDB.open=original;const actual=original(...args);"
-            + "actual.onsuccess=()=>{waiting.result=actual.result;waiting.onsuccess()}};return waiting};"
-            + "document.querySelector('button').click()");
-        waitFor("document.body.innerText.includes('Getting ready…') && !window.SXPhone");
-        android.view.View[] retry = new android.view.View[1];
-        for (int i = 0; i < 200 && retry[0] == null; i++) {
-            SystemClock.sleep(100);
-            test.runOnMainSync(() -> retry[0] = activity.findViewById(R.id.webview_retry));
+    @Test public void emptyUpdate() throws Exception {
+        awaitNative();
+        launch();
+        DialerApplication application = (DialerApplication) app.getApplicationContext();
+        assertTrue(prefs("sx_local_copies").contains("previousOrigin"));
+        // Exclude time spent starting instrumentation and constructing the Activity.
+        long elapsed = application.nativeMillis() + activity.preparationMillis;
+        try (java.io.PrintWriter out = new java.io.PrintWriter(new File(app.getExternalFilesDir(null), "empty.txt"))) {
+            out.println("native=" + application.nativeMillis() + " web=" + activity.preparationMillis + " total=" + elapsed);
         }
-        assertNotNull("Retry after stalled storage", retry[0]);
-        js("SXUpgrade.postMessage('complete')");
-        SystemClock.sleep(250);
-        assertEquals("true", js("location.pathname==='/' && !window.SXPhone"));
-        if (complete) {
-            js("window.finish()");
-            waitFor("location.pathname.startsWith('/leads') && typeof window.SXPhone?.callLogHealth==='function'");
-            test.runOnMainSync(() -> assertFalse(retry[0].isShown()));
-            return;
-        }
-        Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
-        test.runOnMainSync(() -> assertTrue(retry[0].isShown() && retry[0].performClick()));
-        MainActivity again = (MainActivity) test.waitForMonitorWithTimeout(monitor, 15000);
-        assertNotNull(again);
-        test.runOnMainSync(() -> web = again.getBridge().getWebView());
-        waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function'");
+        assertTrue("Empty update took " + elapsed + " ms", elapsed < 1000);
     }
+
+    @Test public void stalledCleanup() throws Exception { delayed(0); }
+    @Test public void lateCleanup() throws Exception { delayed(11000); }
+    @Test public void withinDeadline() throws Exception { delayed(9000); }
 
     @Test public void incompatibleMirror() throws Exception {
         test.runOnMainSync(() -> {
@@ -454,20 +514,86 @@ public class DialerUpdateTest {
         waitFor("window.seeded");
         test.runOnMainSync(() -> web.destroy());
         launch();
-        waitFor("localStorage['sx.dialer.mirror-off']==='1' && !localStorage['sx-writes:v1']");
+        waitFor("!localStorage['sx.dialer.mirror-off'] && !localStorage['sx-company-writes:v1'] && !window.SXUpgrade");
         js("const probe=indexedDB.open('sx-writes',1);probe.onerror=()=>window.denied=probe.error.name");
         waitFor("window.denied==='VersionError'");
     }
 
     @Test public void failedCleanup() throws Exception {
-        blockedCleanup();
-        js("document.querySelector('button').click()");
-        waitFor("location.pathname.startsWith('/leads') && typeof window.SXPhone?.callLogHealth==='function'");
+        // Three real cold starts fail on the same damaged source. The fourth skips it.
+        test.runOnMainSync(() -> {
+            web = new WebView(app);
+            web.getSettings().setJavaScriptEnabled(true);
+            web.getSettings().setDomStorageEnabled(true);
+            web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=seed>", "text/html", "UTF-8", null);
+        });
+        waitFor("document.getElementById('seed')");
+        js("localStorage.setItem('sx-writes:v1','[')");
+        WebView held = web;
+        int previous = prefs("sx_preparation").getInt("failures", 0);
+        long last = prefs("sx_preparation").getLong("last", 0);
+        launch();
+        assertEquals(Math.min(3, previous + 1), prefs("sx_preparation").getInt("failures", 0));
+        if (previous >= 3) assertEquals(last, prefs("sx_preparation").getLong("last", 0));
+        WebView home = web;
+        web = held;
+        assertEquals("true", js("localStorage['sx-writes:v1']==='['"));
+        test.runOnMainSync(() -> { held.destroy(); web = home; });
+        confirmedMember("member");
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/leads/?lead=" + LEAD));
+        waitFor("location.pathname.startsWith('/leads') && window.writes && typeof window.SXPhone?.callLogHealth==='function'");
+    }
+
+    private void inspectEarlier(boolean tracked, boolean retired) throws Exception {
+        WebView current = web;
+        if (!tracked) {
+            test.runOnMainSync(() -> {
+                web = new WebView(app);
+                web.getSettings().setJavaScriptEnabled(true);
+                web.getSettings().setDomStorageEnabled(true);
+                web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=original>", "text/html", "UTF-8", null);
+            });
+            waitFor("document.getElementById('original')");
+        }
+        assertEquals("true", js("localStorage['sx-draft:lead']==='unfinished' && localStorage['sx.chats.out:one']==='pending'"));
+        if (retired) {
+            waitFor("!localStorage['sx-writes:v1'] && !localStorage['sx.recordingLine.today']");
+            js("window.probe=()=>indexedDB.databases().then(list=>{if(list.some(d=>['sx-writes','sx-outbox'].includes(d.name)))"
+                + "setTimeout(probe,100);else window.retired=true});probe()");
+            waitFor("window.retired");
+        } else {
+            assertEquals("true", js("localStorage['sx-writes:v1'].includes('duration_seconds')"));
+            js("indexedDB.databases().then(list=>window.hasOutbox=list.some(d=>d.name==='sx-outbox'));"
+                + "const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
+                + ".objectStore('queue').get('list');r.onsuccess=()=>{window.originalRows=r.result;db.result.close()}}");
+            waitFor("window.hasOutbox && window.originalRows?.length===4 && originalRows.some(r=>r.body.includes('duration_seconds'))");
+        }
+        if (!tracked) test.runOnMainSync(() -> {web.destroy();web=current;});
+    }
+
+    @Test public void verifyRetired() throws Exception {
+        launch();
+        boolean tracked = "218".equals(InstrumentationRegistry.getArguments().getString("fixture"));
+        inspectEarlier(tracked, true);
+        boolean sent = tracked || queuedLegacy();
+        assertEquals(!sent, "true".equals(js("!!localStorage['sx-company-writes:v1']")));
+        js("const db=indexedDB.open('sx-company-writes',1);db.onsuccess=()=>{const q=db.result.transaction('queue').objectStore('queue');"
+            + "const ids=q.get('imported'),rows=q.get('list');rows.onsuccess=()=>{window.receipts=ids.result;window.remaining=rows.result;db.result.close()}}");
+        waitFor("window.receipts?.length===2 && window.remaining?.length===" + (sent ? 0 : 2));
     }
 
     @Test public void verifyUpdate() throws Exception {
         assertEquals("1.0.219", version());
         // Application has started, but no Activity or WebView of the candidate has opened yet.
+        awaitNative();
+        try {
+            app.getPackageManager().getServiceInfo(new ComponentName(app,
+                "androidx.work.impl.background.systemjob.SystemJobService"), 0);
+            fail("The old job cannot bind after updating");
+        } catch (android.content.pm.PackageManager.NameNotFoundException absent) {
+            assertNull(app.getPackageManager().resolveService(new Intent().setComponent(new ComponentName(app,
+                "androidx.work.impl.background.systemjob.SystemJobService")), 0));
+        }
         assertTrue(prefs("sx_lead_dials").getBoolean("clean", false));
         NotificationManager notices = app.getSystemService(NotificationManager.class);
         assertNull(notices.getNotificationChannel("call_outcomes"));
@@ -493,62 +619,22 @@ public class DialerUpdateTest {
         }
         String cookie = CookieManager.getInstance().getCookie(SITE + "/");
         assertTrue("session persisted", cookie != null && cookie.contains("sx_fixture=present"));
-        test.runOnMainSync(() -> {
-            web = new WebView(app);
-            web.getSettings().setJavaScriptEnabled(true);
-            web.getSettings().setDomStorageEnabled(true);
-            web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=probe>", "text/html", "UTF-8", null);
-        });
-        waitFor("document.getElementById('probe')");
-        String source;
-        try (InputStream input = app.getAssets().open("upgrade.js")) {
-            source = new Scanner(input, "UTF-8").useDelimiter("\\A").next();
-        }
-        String probe = source.replace("deletion.onblocked = reject;", "deletion.onblocked = e=>{events.push(e.type);reject(e)};")
-            .replace("deletion.onsuccess = resolve;", "deletion.onsuccess = e=>{events.push('deleted');resolve(e)};")
-            .replace("request.onsuccess = () => resolve(request.result);",
-                "request.transaction.oncomplete=()=>events.push('complete');request.onsuccess=()=>{events.push('count');resolve(request.result)};");
-        js("window.events=[];const phase='read',closedPerson='',previous=null;" + probe
-            + ".then(result=>events.push('ok')).catch(e=>events.push(e?.name||e?.type||'error'))");
-        SystemClock.sleep(2000);
-        String events = js("window.events");
-        test.runOnMainSync(() -> web.destroy());
-        assertEquals("First read events", "[\"count\",\"complete\",\"deleted\",\"ok\"]", events);
         launch();
         waitFor("navigator.userAgent.includes('SalesXrayApp/1.0.219 SalesXrayCompany/1')");
-        js("indexedDB.databases().then(list=>window.outboxGone=!list.some(d=>d.name==='sx-outbox'))");
-        waitFor("window.outboxGone");
         assertTrue(prefs("sx_local_copies").contains("previousOrigin"));
         assertEquals(7L, prefs("sx_local_copies").getLong("notice", 0));
-        assertEquals("true", js("!localStorage['sx-draft:lead'] && !window.SXUpgrade"));
-        if (tracked) {
-            assertEquals("true", js("localStorage['sx.dialer.locked:sx-draft:lead']==='unfinished' && localStorage['sx.chats.out:one']==='pending'"));
-        } else {
-            WebView current = web;
-            test.runOnMainSync(() -> {
-                web = new WebView(app);
-                web.getSettings().setJavaScriptEnabled(true);
-                web.getSettings().setDomStorageEnabled(true);
-                web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=original>", "text/html", "UTF-8", null);
-            });
-            waitFor("document.getElementById('original')");
-            assertEquals("true", js("!localStorage['sx-writes:v1'] && localStorage['sx-draft:lead']==='unfinished' && localStorage['sx.chats.out:one']==='pending'"));
-            js("indexedDB.databases().then(list=>window.outboxGone=!list.some(d=>d.name==='sx-outbox'));"
-                + "const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
-                + ".objectStore('queue').get('list');r.onsuccess=()=>{window.empty=r.result===undefined;db.result.close()}}");
-            waitFor("window.outboxGone && window.empty");
-            test.runOnMainSync(() -> {web.destroy();web=current;});
-        }
+        assertEquals("true", js("!window.SXUpgrade && !localStorage['sx-company:member:fixture:draft:lead']"));
+        inspectEarlier(tracked, false);
         waitFor("SXPhone.callLogHealth().state==='unsupported'");
         waitFor("JSON.parse(localStorage.getItem('sx.last-access')).choices.selected_tenant_id==='fixture'");
-        waitFor("!localStorage.getItem('sx.recordingLine.today') && !localStorage.getItem('sx-writes:v1').includes('old')");
-        js("const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
+        waitFor("!localStorage.getItem('sx-company-recordingLine.today') && !localStorage.getItem('sx-company-writes:v1').includes('old')");
+        js("const db=indexedDB.open('sx-company-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
             + ".objectStore('queue').get('list');r.onsuccess=()=>window.mirror=r.result}");
         js("window.intact=rows=>rows?.length===2 && rows[0].id==='" + CALL_ID + "'"
             + " && rows[0].url.endsWith('/calls/phone') && JSON.parse(rows[0].body).command_id===rows[0].id"
             + " && !('duration_seconds' in JSON.parse(rows[0].body)) && rows[1].url.endsWith('/notes')"
             + " && JSON.parse(rows[1].body).note==='edit'");
-        waitFor("intact(JSON.parse(localStorage.getItem('sx-writes:v1'))) && intact(window.mirror)");
+        waitFor("intact(JSON.parse(localStorage.getItem('sx-company-writes:v1'))) && intact(window.mirror)");
         assertFalse(prefs("sx_lead_dials").contains("legacy"));
         if (!tracked) assertEquals("[]", prefs("sx_lead_dials").getString("rows", ""));
         String oldPage = new JSONArray(js("[SXPhone.page]")).getString(0);
@@ -567,11 +653,19 @@ public class DialerUpdateTest {
         js(PhoneBridge.delivery(SITE, oldPage, "{\"id\":\"stale\"}"));
         assertEquals("true", js("!replies.stale"));
         assertNull(LocalChoiceTest.find(test, "1 recording may not have been sent"));
-        // Each new document restores the seller's page preference before painting.
+        // Wait for the page's initial settings before using its own preference
+        // notification. A direct Android change can race the first page effect.
+        waitFor("document.body.innerText.includes('Check your internet connection')");
         String theme = queuedLegacy() ? "dark" : "light";
-        js("localStorage.setItem('sales-xray:theme','" + theme + "')");
-        test.runOnMainSync(() -> NightMode.set(activity, theme));
-        waitFor("matchMedia('(prefers-color-scheme: dark)').matches===" + queuedLegacy());
+        js("localStorage.setItem('sales-xray:theme','" + theme + "');"
+            + "window.dispatchEvent(new Event('sales-xray:theme-change'))");
+        SystemClock.sleep(2000);
+        measure("update");
+        waitFor("document.documentElement.dataset.theme==='" + theme + "'"
+            + " && matchMedia('(prefers-color-scheme: dark)').matches===" + queuedLegacy());
+        for (int i = 0; i < 100 && !theme.equals(NightMode.saved(activity)); i++) SystemClock.sleep(50);
+        assertEquals(theme, NightMode.saved(activity));
+        assertEquals(queuedLegacy(), NightMode.dark(activity));
         confirmedMember("member");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
         if (!tracked) {
@@ -595,7 +689,7 @@ public class DialerUpdateTest {
             assertEquals("true", js("!sessionStorage.callRequests && !sessionStorage.savedNote"));
             return;
         }
-        waitFor("sessionStorage.savedNote==='edit' && sessionStorage.callCount==='1' && !localStorage.getItem('sx-writes:v1')");
+        waitFor("sessionStorage.savedNote==='edit' && sessionStorage.callCount==='1' && !localStorage.getItem('sx-company-writes:v1')");
         if (tracked) {
             // The queued write already went. The pending question must reuse its command.
             js("document.querySelector('[data-sx-feature=wrap_up_no_answer]').click()");
@@ -636,6 +730,7 @@ public class DialerUpdateTest {
     }
 
     @Test public void choices() throws Exception {
+        awaitNative();
         LocalChoiceTest fixture = new LocalChoiceTest();
         assertTrue(prefs("sx_local_copies").edit().clear().commit());
         File first = fixture.seed("first", "team:member", "waiting");
@@ -693,9 +788,9 @@ public class DialerUpdateTest {
         test.runOnMainSync(session::remove);
         confirmedMember("b");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/dashboard/"));
-        for (int i = 0; i < 80 && LocalChoiceTest.find(test, "1 more recording will not be uploaded") == null; i++)
+        for (int i = 0; i < 80 && LocalChoiceTest.find(test, "1 more recording may not have been uploaded") == null; i++)
             SystemClock.sleep(150);
-        assertNotNull(LocalChoiceTest.find(test, "1 more recording will not be uploaded"));
+        assertNotNull(LocalChoiceTest.find(test, "1 more recording may not have been uploaded"));
         assertNull(LocalChoiceTest.find(test, lockedTitle));
         LocalChoiceTest.press(test, "OK");
         LocalChoiceTest.press(test, "Delete");
@@ -746,10 +841,10 @@ public class DialerUpdateTest {
         }
         assertTrue(prefs("sx_local_copies").edit().putString("items", copies.toString())
             .putLong("later:member", Long.MAX_VALUE).commit());
-        js("const rows=['member:fixture','member:second','member2:fixture'].map(identity=>({identity,body:'note'}));"
-            + "localStorage.setItem('sx-draft:sample','draft');localStorage.setItem('sx.recents:fixture','recent');"
-            + "localStorage.setItem('sx-writes:v1',JSON.stringify(rows));"
-            + "const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const tx=db.result.transaction('queue','readwrite');"
+        js("const rows=['member:fixture','member:second','member2:fixture'].map(identity=>({id:identity,identity,body:'note'}));"
+            + "localStorage.setItem('sx-company:member:fixture:draft:sample','draft');localStorage.setItem('sx-company:member:second:recents','recent');"
+            + "localStorage.setItem('sx-company-writes:v1',JSON.stringify(rows));"
+            + "const db=indexedDB.open('sx-company-writes',1);db.onupgradeneeded=()=>db.result.createObjectStore('queue');db.onsuccess=()=>{const tx=db.result.transaction('queue','readwrite');"
             + "tx.objectStore('queue').put(rows,'list');tx.oncomplete=()=>{db.result.close();window.seeded=true}};"
             + "const field=document.querySelector('[data-sx-feature=account_delete_typed]');"
             + "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'DELETE');"
@@ -761,9 +856,9 @@ public class DialerUpdateTest {
         waitFor("window.deleteAttempts===1 && !" + submit + ".disabled");
         assertTrue(new File(folder, "member").exists());
         assertNotNull(LeadAlerts.token(app));
-        assertEquals("true", js("localStorage['sx-draft:sample']==='draft' && localStorage['sx.recents:fixture']==='recent'"));
+        assertEquals("true", js("localStorage['sx-company:member:fixture:draft:sample']==='draft' && localStorage['sx-company:member:second:recents']==='recent'"));
         assertEquals(starts.toString(), prefs("sx_lead_dials").getString("rows", ""));
-        assertEquals("3", js("JSON.parse(localStorage.getItem('sx-writes:v1')).length"));
+        assertEquals("3", js("JSON.parse(localStorage.getItem('sx-company-writes:v1')).length"));
         Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
         js("window.acceptDeletion=true;" + submit + ".click()");
         MainActivity again = (MainActivity) test.waitForMonitorWithTimeout(monitor, 15000);
@@ -774,15 +869,16 @@ public class DialerUpdateTest {
         assertFalse(new File(folder, "member").exists());
         assertNull(LeadAlerts.token(app));
         assertTrue(LeadAlertService.signedOut(app));
-        assertEquals("true", js("!localStorage['sx-draft:sample'] && !localStorage['sx.recents:fixture']"));
+        assertEquals("true", js("!localStorage['sx-company:member:fixture:draft:sample'] && !localStorage['sx-company:member:second:recents']"
+            + " && !localStorage['sx-company-close:member']"));
         assertTrue(new File(folder, "member2").exists());
         assertEquals(1, new JSONArray(prefs("sx_local_copies").getString("items", "")).length());
         JSONArray kept = new JSONArray(prefs("sx_lead_dials").getString("rows", ""));
         assertEquals(1, kept.length());
         assertEquals("fixture:member2", kept.getJSONObject(0).getString("identity"));
-        js("const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
+        js("const db=indexedDB.open('sx-company-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
             + ".objectStore('queue').get('list');r.onsuccess=()=>{window.mirror=r.result;db.result.close()}}");
-        waitFor("window.mirror && [mirror,JSON.parse(localStorage.getItem('sx-writes:v1'))]"
+        waitFor("window.mirror && [mirror,JSON.parse(localStorage.getItem('sx-company-writes:v1'))]"
             + ".every(rows=>rows.length===1 && rows[0].identity==='member2:fixture')");
     }
 

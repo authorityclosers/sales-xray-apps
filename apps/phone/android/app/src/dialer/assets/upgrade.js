@@ -1,201 +1,198 @@
-// Only served in the empty preparation documents, before either queue reader starts.
+// Runs only in the two empty, origin-bound preparation documents.
 (async () => {
+  function checkTime() {
+    if (Date.now() >= expiresAt) throw Error("deferred");
+  }
+  checkTime();
   const store = localStorage;
-  const key = "sx-writes:v1", closed = key + ":closed";
-  const done = "sx.dialer.migrated.v2", isolated = "sx.dialer.mirror-off";
-  const reading = typeof phase === "string" && phase === "read";
-  const clearing = typeof phase === "string" && phase === "clear";
-  const incoming = typeof previous === "object" && previous;
-  const removed = typeof closedPerson === "string" && closedPerson;
-  const migrated = !reading && !clearing && store.getItem(done) === "1";
-  const noticeKey = "sx.dialer.notice";
-  let notice = Number(store.getItem(noticeKey)) || 0;
-  if (migrated && !removed && !incoming) return {notice};
-  function flag(bit) {
-    notice |= bit;
-    store.setItem(noticeKey, String(notice));
+  const reading = phase === "read";
+  const old = "sx-writes", current = "sx-company-writes";
+  const people = new Set(closedPerson.split(",").filter(Boolean));
+  const keys = Object.keys(store);
+  const names = new Set((await indexedDB.databases()).map(db => db.name));
+  checkTime();
+  const belongs = identity => typeof identity === "string" && people.has(identity.split(":")[0]);
+  const pending = "sx-company-close:";
+  if (!reading) {
+    const missing = keys.filter(k => k.startsWith(pending)).map(k => k.slice(pending.length))
+      .filter(id => /^[a-zA-Z0-9_-]+$/.test(id) && !people.has(id));
+    // A bridge request was interrupted. Record it on the phone first, then
+    // visit both addresses with the complete list of closed accounts.
+    if (missing.length) return {retry: missing};
   }
-  function list(name) {
-    try {
-      const value = JSON.parse(store.getItem(name));
-      if (Array.isArray(value)) return value;
-    } catch {}
-    return [];
+
+  function list(key) {
+    const value = JSON.parse(store.getItem(key) ?? "[]");
+    if (!Array.isArray(value)) throw Error("invalid queue");
+    return value;
   }
-  const keep = rows => rows.filter(row => {
-    if (removed && typeof row?.identity === "string" && row.identity.startsWith(removed + ":")) return false;
-    if (migrated) return true;
-    const path = typeof row?.url === "string" ? row.url.split(/[?#]/, 1)[0] : "";
-    if (/\/phone-log\/?$/.test(path)) return false;
-    if (!/\/calls\/phone\/?$/.test(path)) return true;
-    if (typeof row.body !== "string") return false;
-    let body;
-    try { body = JSON.parse(row.body); } catch { return false; }
-    if (!body || typeof body !== "object" || Array.isArray(body)) return false;
-    if ("duration_seconds" in body) {
-      delete body.duration_seconds;
-      row.body = JSON.stringify(body);
-    }
-    return true;
-  });
-  const unavailable = error => ["SecurityError", "InvalidStateError", "NotFoundError", "VersionError", "NotAllowedError"]
-    .includes(error?.name);
-  // A missing or incompatible mirror cannot be used by the exported queue either.
-  // Refused writes to a working store still fail preparation and leave the source intact.
-  function mirror(change) {
+  function save(key, rows) {
+    const value = rows.length ? JSON.stringify(rows) : null;
+    if (value === null) store.removeItem(key);
+    else store.setItem(key, value);
+    if (store.getItem(key) !== value) throw Error("storage unavailable");
+  }
+
+  // Neither an open request nor a successful read is a durable commit.
+  function database(name, table, write, operation) {
     return new Promise((resolve, reject) => {
-      let open;
-      try {
-        if (!globalThis.indexedDB) return resolve(false);
-        open = indexedDB.open("sx-writes", 1);
-      } catch (error) { return unavailable(error) ? resolve(false) : reject(error); }
-      open.onerror = () => unavailable(open.error) ? resolve(false) : reject(open.error);
-      open.onblocked = reject;
-      open.onupgradeneeded = () => open.result.createObjectStore("queue");
+      const open = indexedDB.open(name);
+      open.onerror = () => reject(open.error);
+      open.onupgradeneeded = () => {
+        if (name !== current) open.transaction.abort();
+        else open.result.createObjectStore(table);
+      };
       open.onsuccess = () => {
         const db = open.result;
-        let tx;
         try {
-          tx = db.transaction("queue", reading ? "readonly" : "readwrite", { durability: "strict" });
-          tx.oncomplete = () => { db.close(); resolve(true); };
-          tx.onabort = tx.onerror = () => { db.close(); reject(new Error("queue cleanup failed")); };
-          const queue = tx.objectStore("queue");
-          const read = queue.get("list");
+          checkTime();
+          if (!db.objectStoreNames.contains(table)) throw Error("missing store");
+          const tx = db.transaction(table, write ? "readwrite" : "readonly", {durability:"strict"});
+          tx.onabort = () => reject(tx.error ?? Error("aborted"));
+          tx.oncomplete = () => resolve();
+          const target = tx.objectStore(table);
+          const receipt = name === current ? target.get("imported") : null;
+          const read = name === "sx-outbox" ? target.count() : target.get("list");
           read.onsuccess = () => {
             try {
-              const next = change(Array.isArray(read.result) ? read.result : []);
-              if (reading) return;
-              if (next.length || Array.isArray(read.result) && !clearing) queue.put(next, "list");
-              else if (read.result !== undefined) queue.delete("list");
+              checkTime();
+              operation(read.result, target, receipt?.result);
             } catch (error) {
-              reject(error);
               tx.abort();
+              reject(error);
             }
           };
-        } catch (error) {
-          db.close();
-          if (unavailable(error)) resolve(false);
-          else reject(error);
-        }
+        } catch (error) { reject(error); }
+        finally { db.close(); }
       };
     });
   }
-  function merge(rows, additions, closedIds) {
-    const ids = new Set(closedIds.keys());
-    return [...rows, ...additions].filter(row => {
-      if (!row?.id) return true;
-      if (ids.has(row.id)) return false;
-      ids.add(row.id);
-      return true;
-    });
-  }
-  const closedIds = new Map(list(closed).filter(pair =>
-    Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "number"));
-  if (clearing) {
-    // Called only after the destination committed its strict transaction.
-    if (!await mirror(() => [])) return {deferred: true};
-    store.removeItem(key);
-    store.removeItem(closed);
-    return {};
-  }
 
-  // Keep unassigned text outside all keys the page can claim, even across a restart.
-  if (!migrated) for (const name of Object.keys(store)) {
-    if (name.startsWith("sx.chats.out:") && store.getItem(name)) flag(4);
-    if (name.startsWith("sx-draft:") || name === "sx:task-titles") {
-      if (reading || !store.getItem("sx:typed-by")?.trim()) {
-        flag(2);
-        if (!reading) {
-          const hidden = "sx.dialer.locked:" + name;
-          store.setItem(hidden, store.getItem(name));
-          if (store.getItem(hidden) !== store.getItem(name)) throw Error("draft not stored");
-          store.removeItem(name);
-        }
-      }
+  let notice = 0;
+  const legacyKey = old + ":v1";
+  const freshKey = current + ":v1";
+  const outbox = "sx-outbox";
+  // Retirement is requested only on a later cold start, after Android saved
+  // both the notice and the transaction result. A blocked delete can finish
+  // asynchronously. Failure leaves an isolated database for a later attempt.
+  if (retire) {
+    for (const db of [old, outbox]) if (names.has(db)) {
+      try { indexedDB.deleteDatabase(db); } catch {}
     }
-    if (!reading && (/^(?:sx-capture-setup:|sx-recordings-later:|sx\.capture:|sx\.recording-terms\.)/.test(name)
-        || ["sx.recordingLine.today", "sx-fix-recording", "sx-phone-onboarded", "sx:leads-cache:v1",
-            "sx-after-call-dialled", "sx-leads-app-call", "sx-leads-pending-call", "sx-leads-asked-calls"].includes(name)))
-      store.removeItem(name);
-  }
-
-  // An empty old address is the common case. Do not create either database there.
-  if (reading && !store.getItem(key) && !closedIds.size) {
-    try {
-      if (globalThis.indexedDB?.databases && !(await indexedDB.databases())
-          .some(db => db.name === "sx-writes" || db.name === "sx-outbox"))
-        return {rows: [], closed: [], notice, clear: false};
-    } catch { /* The individual stores may still be available. */ }
-  }
-  let rows = keep(list(key));
-  if (!reading && store.getItem(key)) {
-    if (rows.length) store.setItem(key, JSON.stringify(rows));
-    else store.removeItem(key);
-  }
-  if (incoming && !incoming.deferred) {
-    for (const [id, at] of incoming.closed) closedIds.set(id, Math.max(at, closedIds.get(id) || 0));
-    if (closedIds.size) store.setItem(closed, JSON.stringify([...closedIds]));
-  }
-  const transferring = incoming && !incoming.deferred && (incoming.rows.length || incoming.closed.length);
-  const available = await mirror(copy => {
-    const other = keep(copy);
-    if (reading) rows = merge(rows, other, closedIds);
-    if (!transferring) return other;
-    rows = merge(merge(rows, other, closedIds), keep(incoming.rows), closedIds);
-    return rows;
-  });
-  // Leave the old address intact if the destination cannot make a durable copy.
-  if (transferring && available) {
-    const written = JSON.stringify(rows);
-    store.setItem(key, written);
-    if (store.getItem(key) !== written) throw Error("queue not stored");
-  }
-  if (!reading && !available) store.setItem(isolated, "1");
-
-  // Read counts only. Persist the explanation before discarding any attachment.
-  if (!migrated) {
-    try {
-      if (globalThis.indexedDB) {
-        const count = await new Promise((resolve, reject) => {
-          const open = indexedDB.open("sx-outbox");
-          open.onerror = () => reject(open.error);
-          open.onblocked = reject;
-          open.onsuccess = () => {
-            const db = open.result;
-            try {
-              if (!db.objectStoreNames.contains("items")) return resolve(0);
-              const request = db.transaction("items").objectStore("items").count();
-              request.onsuccess = () => resolve(request.result);
-              request.onerror = () => reject(request.error);
-            } catch (error) { reject(error); }
-            finally { db.close(); }
-          };
-        });
-        if (count) flag(1);
-        await new Promise((resolve, reject) => {
-          const deletion = indexedDB.deleteDatabase("sx-outbox");
-          deletion.onerror = () => reject(deletion.error);
-          deletion.onblocked = reject;
-          deletion.onsuccess = resolve;
-        });
-      }
-    } catch (error) {
-      if (!unavailable(error)) throw error;
+    const oldSettings = keys.filter(key => /^(?:sx-capture-setup:|sx-recordings-later:|sx\.capture:|sx\.recording-terms\.)/.test(key)
+      || ["sx.recordingLine.today","sx-fix-recording","sx-phone-onboarded","sx:leads-cache:v1",
+          "sx-after-call-dialled","sx-leads-app-call","sx-leads-pending-call","sx-leads-asked-calls"].includes(key));
+    for (const key of [legacyKey, legacyKey + ":closed", ...oldSettings]) {
+      try { store.removeItem(key); } catch {}
     }
   }
-  if (reading) {
-    const scoped = rows.filter(row => {
-      if (typeof row?.identity === "string" && /^[^:\s]+:[^:\s]+$/.test(row.identity)
-          && typeof row.id === "string" && row.id && typeof row.body === "string"
-          && typeof row.url === "string" && row.url.startsWith("/v1/lead-desk/")
-          && ["POST", "PATCH"].includes(row.method)) return true;
-      flag(2);
-      return false;
+  const rows = [];
+  let discarded = [];
+  let damaged = false;
+  if (!retire) {
+    if (names.has(outbox)) await database(outbox, "items", false, count => { if (count) notice |= 1; });
+    try {
+      discarded = list(legacyKey + ":closed");
+      const local = list(legacyKey);
+      const kept = local.filter(row => !belongs(row?.identity));
+      if (kept.length !== local.length) save(legacyKey, kept);
+      rows.push(...kept);
+    } catch {
+      // A good mirror can still supply the row. Never retire a damaged source.
+      damaged = true;
+    }
+    if (names.has(old)) await database(old, "queue", people.size > 0, (copy = [], target) => {
+      if (!Array.isArray(copy)) { damaged = true; return; }
+      const kept = copy.filter(row => !belongs(row?.identity));
+      if (kept.length !== copy.length) target.put(kept, "list");
+      rows.push(...kept);
     });
-    return {rows: scoped, closed: [...closedIds], notice, deferred: !available,
-      clear: available && !!(rows.length || closedIds.size || store.getItem(key))};
   }
-  store.setItem(done, "1");
-  if (store.getItem(done) !== "1") throw new Error("migration marker missing");
-  return {notice, committed: available, deferred: !!transferring && !available};
+  for (const key of keys) {
+    if (key.startsWith("sx-draft:") || key === "sx-after-call-state:v1") notice |= 2;
+    if (key.startsWith("sx.chats.out:") && store.getItem(key)) {
+      let entry;
+      try { entry = JSON.parse(store.getItem(key)); } catch {}
+      if (belongs(entry?.who)) store.removeItem(key);
+      else notice |= 4;
+    }
+    if (!people.size) continue;
+    if (key.startsWith("sx-company:") && people.has(key.split(":")[1])) store.removeItem(key);
+    if (key === "sx-after-call-pending" || key === "sx-after-call-state:v1") {
+      let value;
+      try { value = JSON.parse(store.getItem(key)); } catch { continue; }
+      const removed = scope => typeof scope === "string" && people.has(scope.split(":")[1]);
+      if (removed(value?.account)) store.removeItem(key);
+      if (Array.isArray(value)) {
+        const kept = value.filter(item => !removed(item?.identity));
+        if (kept.length !== value.length) save(key, kept);
+      }
+    }
+  }
+  if (reading) return {rows, discarded, notice, damaged};
+
+  // Validate each copy before comparing IDs. Ignore transport bookkeeping
+  // when comparing content, and never choose between different authors.
+  const closed = new Set([...discarded, ...previous.discarded, ...list(freshKey + ":closed")]
+    .filter(pair => Array.isArray(pair) && typeof pair[0] === "string" && Number.isFinite(pair[1]))
+    .map(pair => pair[0]));
+  const commands = new Map(), conflicts = new Set();
+  const canonical = (_, value) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value;
+  function valid(row) {
+    if (typeof row?.id !== "string" || !row.id || typeof row.identity !== "string" ||
+        !/^[^:\s]+:[^:\s]+$/.test(row.identity) || typeof row.url !== "string" ||
+        !row.url.startsWith("/v1/lead-desk/") || !["POST","PATCH"].includes(row.method) ||
+        typeof row.body !== "string" || !Number.isFinite(row.at) || !Number.isFinite(row.nextAt) ||
+        !["waiting","check"].includes(row.state)) return null;
+    try {
+      const path = decodeURIComponent(new URL(row.url, "https://localhost").pathname);
+      if (!path.startsWith("/v1/lead-desk/") || /\/phone-log(?:\/|$)/.test(path)) return null;
+      const body = JSON.parse(row.body);
+      if (!body || Array.isArray(body) || typeof body !== "object" ||
+          (body.command_id ?? body.commandId) !== row.id) return null;
+      if (/\/calls\/phone\/*$/.test(path)) delete body.duration_seconds;
+      return {...row, body: JSON.stringify(body, canonical)};
+    } catch { return null; }
+  }
+  for (const candidate of [...rows, ...previous.rows]) {
+    const row = valid(candidate);
+    if (!row) {
+      if (candidate?.url && !String(candidate.url).includes("/phone-log") &&
+          !String(candidate.url).includes("/calls/phone")) notice |= 8;
+      continue;
+    }
+    if (closed.has(row.id) || belongs(row.identity)) continue;
+    const prior = commands.get(row.id);
+    if (prior && ["identity","method","url","body"].some(k => prior[k] !== row[k])) conflicts.add(row.id);
+    else if (!prior || row.state === "check") commands.set(row.id, row);
+  }
+  if (conflicts.size) notice |= 8;
+  const local = list(freshKey);
+  let next;
+  if (commands.size || people.size || (names.has(current) && !retire)) {
+    await database(current, "queue", true, (copy = [], queue, receipt = []) => {
+      if (!Array.isArray(copy) || !Array.isArray(receipt)) throw Error("invalid destination");
+      const imported = new Set(receipt);
+      const live = new Map();
+      for (const item of [...local, ...copy]) {
+        if (belongs(item?.identity) || closed.has(item?.id)) continue;
+        const earlier = live.get(item?.id);
+        if (!earlier || !valid(earlier)) live.set(item?.id, item);
+      }
+      for (const [id, row] of commands) {
+        if (conflicts.has(id) || imported.has(id)) continue;
+        // A damaged destination entry is not proof that a command arrived.
+        if (!valid(live.get(id))) live.set(id, row);
+        imported.add(id);
+      }
+      next = [...live.values()];
+      queue.put(next, "list");
+      queue.put([...imported], "imported");
+    });
+    checkTime();
+    save(freshKey, next);
+  }
+  for (const person of people) store.removeItem(pending + person);
+  return {notice, conflicts: conflicts.size, committed: true, deferred: damaged || previous.damaged};
 })()

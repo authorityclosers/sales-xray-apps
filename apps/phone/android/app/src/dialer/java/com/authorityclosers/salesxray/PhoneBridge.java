@@ -64,7 +64,7 @@ final class PhoneBridge {
     private void localPage(String scope) throws JSONException {
         String person = LeadDials.scoped(scope) ? scope.substring(scope.indexOf(':') + 1) : "";
         if (localChoice != null && !localChoice.forPerson(person)) retireChoice();
-        if (person.isEmpty() || localChoice != null || calls.pending(scope).length() != 0) return;
+        if (person.isEmpty() || calls.isClosed(person) || localChoice != null || calls.pending(scope).length() != 0) return;
         localChoice = new LocalChoice(activity, person);
         localChoice.show();
     }
@@ -266,7 +266,7 @@ final class PhoneBridge {
                     break;
                 case "accountClosed":
                     if (args.optBoolean("ready")) {
-                        if (calls.closedPerson().isEmpty() || !calls.closedPerson().equals(args.getString("person"))) {
+                        if (!calls.isClosed(args.getString("person"))) {
                             fail(reply, id, "failed");
                             break;
                         }
@@ -274,10 +274,10 @@ final class PhoneBridge {
                         resumeClosure();
                         break;
                     }
-                    retireChoice();
-                    pushReset();
                     try {
                         calls.accountClosed(args.getString("person"));
+                        retireChoice();
+                        pushReset();
                     } catch (RuntimeException unavailable) {
                         saveFailed();
                         fail(reply, id, "failed");

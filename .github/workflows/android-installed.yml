@@ -31,13 +31,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
         run: |
-          gh run download 53208003790 -R "$GITHUB_REPOSITORY" -n sales-xray-android-24-test -D checked
-          echo 'f0672e73e58f80446662c90be0e3b6434cb3849e08ba139dec55a05874f8efc0  checked/app-play-release.aab' | sha256sum -c -
+          gh run download 53215362489 -R "$GITHUB_REPOSITORY" -n sales-xray-android-29-test -D checked
+          echo 'ba2a0f60135aede5c394ac9d55c3422cf62237bca84a6d1630551705d27780d0  checked/app-play-release.aab' | sha256sum -c -
           mkdir proof
           curl --retry 3 -fsSL -o "$BUNDLETOOL" https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
           echo "2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  $BUNDLETOOL" | sha256sum -c -
           bash ../../scripts/check-play-bundle.sh checked/app-play-release.aab proof --no-call-log
-          mv proof/universal.apk proof/sales-xray-android-play-24-test.apk
+          mv proof/universal.apk proof/sales-xray-android-play-29-test.apk
       - name: Build the 1.0.154 update fixture from its original run revision
         run: |
           git fetch --no-tags --depth=1 origin d3f7c75f0b3ac9613a148c5e0937c3554622e0d1

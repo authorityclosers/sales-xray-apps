@@ -25,6 +25,7 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 
+adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
 adb shell svc data disable
 # A 360 dp wide phone without host Vulkan rendering during repeated WebView restarts.
@@ -35,16 +36,21 @@ adb logcat -b crash -c
 requested() { adb shell dumpsys package "$package" | sed -n '/requested permissions:/,/install permissions:/p'; }
 exercise() {
   local suite=${2:-DialerUpdateTest}
+  # A signed-out response correctly clears the last workspace. These fixtures
+  # require a disconnected phone until they supply their own company replies.
+  adb shell dumpsys connectivity | grep 'Active default network' > "$out/$version-$1-network.txt"
+  grep -q 'Active default network: none' "$out/$version-$1-network.txt"
   if ! adb shell am instrument -w -e fixture "$version" -e class "$package.$suite#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" |
       tee "$out/$version-$1.txt" || ! grep -q '^OK (1 test)' "$out/$version-$1.txt"; then
+    adb pull "/sdcard/Android/data/$package/files/modes.txt" "$out/update-modes.txt" || true
     adb get-state || true
     timeout 8 adb exec-out screencap -p > "$out/$version-$1.png" || true
     timeout 8 adb logcat -d -b crash | grep -E 'FATAL EXCEPTION|Process: com.authorityclosers.salesxray|at com.authorityclosers.salesxray' | tail -30 || true
     exit 1
   fi
 }
-for version in 154 154-queued 218; do
-  adb install "$dir/${version%-queued}.apk"
+upgrade() {
+  adb install "$dir/${version%%-*}.apk"
   adb install -r "$dir/instrumentation.apk"
   requested > "$out/before-$version.txt"
   grep -q 'android.permission.READ_CALL_LOG' "$out/before-$version.txt"
@@ -52,6 +58,7 @@ for version in 154 154-queued 218; do
   if [ "$version" = 218 ]; then adb shell pm grant "$package" android.permission.RECORD_AUDIO; fi
   adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
   exercise seed
+  exercise verifySeed
   adb install -r "$dir"/sales-xray-android-play-*-test.apk
   requested > "$out/after-$version.txt"
   if grep -Eq 'android.permission.(READ_CALL_LOG|WRITE_CALL_LOG|PROCESS_OUTGOING_CALLS|READ_PHONE_STATE|READ_MEDIA_AUDIO|RECORD_AUDIO|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_SMS|WRITE_SMS|SEND_SMS|RECEIVE_SMS|RECEIVE_MMS|RECEIVE_WAP_PUSH|READ_CELL_BROADCASTS)' "$out/after-$version.txt"; then
@@ -60,13 +67,29 @@ for version in 154 154-queued 218; do
   for permission in READ_CALL_LOG RECORD_AUDIO; do
     if adb shell dumpsys package "$package" | grep "android.permission.$permission: granted=true"; then exit 1; fi
   done
+  # Try the old scheduled job before starting our Activity. Its service must
+  # be absent even when Android kept a scheduler entry across replacement.
+  adb shell cmd jobscheduler run -f "$package" 716 > "$out/job-$version.txt" 2>&1 || true
+  if adb logcat -d -b crash | grep -F "Process: $package"; then exit 1; fi
   exercise verifyUpdate
   adb pull "/sdcard/Android/data/$package/files/choice.png" "$out/choice-$version.png"
   test -s "$out/choice-$version.png"
+  adb shell am force-stop "$package"
+  exercise verifyRetired
   if [ "$version" != 218 ]; then adb uninstall "$package"; fi
-done
+}
+adb install "$dir"/sales-xray-android-play-*-test.apk
+adb install -r "$dir/instrumentation.apk"
+version=probe
+exercise measureModes
+adb pull "/sdcard/Android/data/$package/files/modes.txt" "$out/modes.txt"
+adb uninstall "$package"
+for version in 154 154-queued 218; do upgrade; done
 adb shell pm clear "$package"
 version=journey
+exercise emptyUpdate
+adb pull "/sdcard/Android/data/$package/files/empty.txt" "$out/empty.txt"
+adb shell pm clear "$package"
 exercise failedNativeSave NativeSaveTest
 exercise failedDialSave NativeSaveTest
 exercise failedStart NativeSaveTest
@@ -75,7 +98,13 @@ exercise restartAndOwners LocalChoiceTest
 adb shell pm clear "$package"
 exercise choices
 adb shell pm clear "$package"
-exercise failedCleanup
+for attempt in 1 2 3 4; do
+  version="journey-$attempt"
+  exercise failedCleanup
+done
+version=journey
+adb shell pm clear "$package"
+exercise withinDeadline
 adb shell pm clear "$package"
 exercise stalledCleanup
 adb shell pm clear "$package"
@@ -122,4 +151,7 @@ for theme in no yes; do
   test -s "$out/first-screen-$theme.png"
 done
 if adb logcat -d -b crash | grep -F "Process: $package"; then exit 1; fi
+# Also repeat the earlier-origin update on twenty independent installations.
+adb uninstall "$package"
+for version in 154-{01..20}; do upgrade; done
 echo "PASS: 154 and 218 updates, session, company, scoped lead, dialer, outcome, follow-up, cancellation and restart"

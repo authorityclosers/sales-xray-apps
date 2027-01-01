@@ -66,12 +66,17 @@ final class LocalChoice {
         display();
     }
 
+    static String sharedDay(long modified) {
+        return DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(modified));
+    }
+
     void show() {
         if (retired || activity.isFinishing() || activity.isDestroyed()) return;
+        boolean delayed = ((DialerApplication) activity.getApplication()).takeNotice();
         List<Long> locked = copies.lockedTimes();
         long count = copies.folderCount(person);
         long notice = copies.notice();
-        if (rows.isEmpty() && locked.isEmpty() && count == 0 && notice == 0) return;
+        if (!delayed && rows.isEmpty() && locked.isEmpty() && count == 0 && notice == 0) return;
         dialog = new Dialog(activity, NightMode.dark(activity)
             ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -85,18 +90,24 @@ final class LocalChoice {
         TextView later = dialog.findViewById(R.id.local_later);
         View save = dialog.findViewById(R.id.local_save);
         DateFormat date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT);
+        if (delayed) {
+            notice("Some older work has not come over yet.",
+                "It is still on this phone. We'll try again when you reopen the app.", () -> {});
+            return;
+        }
         if (notice != 0) {
             List<String> kinds = new java.util.ArrayList<>();
             if ((notice & 1) != 0) kinds.add("unsent problem reports or feedback");
             if ((notice & 2) != 0) kinds.add("unfinished notes");
             if ((notice & 4) != 0) kinds.add("unsent chat messages");
-            notice("Some unsent items from the old version could not be kept",
-                android.text.TextUtils.join(", ", kinds) + ".", () -> copies.acknowledge("noticeSeen"));
+            if ((notice & 8) != 0) kinds.add("waiting changes");
+            notice("Some items from the old version can't be sent or opened in this version.",
+                android.text.TextUtils.join(", ", kinds) + ".", () -> copies.acknowledgeKinds(notice));
             return;
         }
         if (!locked.isEmpty()) {
             StringBuilder datesOnly = new StringBuilder();
-            for (long time : locked) datesOnly.append("Shared on ").append(date.format(new Date(time))).append("\n");
+            for (long time : locked) datesOnly.append("Shared on ").append(sharedDay(time)).append("\n");
             notice(locked.size() == 1 ? "1 recording from the old version stays locked in this app"
                 : locked.size() + " recordings from the old version stay locked in this app",
                 datesOnly + "\nWe can't tell which seller shared it. It may still be in this phone's own recordings. "
@@ -104,8 +115,8 @@ final class LocalChoice {
             return;
         }
         if (count > 0) {
-            notice(count == 1 ? "1 more recording will not be uploaded" : count + " more recordings will not be uploaded",
-                (count == 1 ? "It is" : "They are") + " still in your phone's recordings folder.",
+            notice(count == 1 ? "1 more recording may not have been uploaded" : count + " more recordings may not have been uploaded",
+                "This version won't upload them. Check your phone's recordings folder.",
                 () -> copies.clearFolderCount(person));
             return;
         }
