@@ -300,6 +300,18 @@ public class DialerUpdateTest {
         test.runOnMainSync(() -> activity.startActivity(open()));
     }
 
+    @Test public void backFromManualEntry() throws Exception {
+        lead("member");
+        waitFor("document.querySelector('[data-sx-feature=lead_log_call]')");
+        js("document.querySelector('[data-sx-feature=lead_log_call]').click()");
+        waitFor(QUESTION + "===1");
+        SystemClock.sleep(500);
+        assertTrue(test.getUiAutomation().performGlobalAction(
+            android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK));
+        waitFor(QUESTION + "===0 && document.querySelector('[aria-label=\"Call Sample\"]')");
+        assertEquals("0", js("writes.length"));
+    }
+
     @Test public void answer() throws Exception {
         lead("member");
         dial();

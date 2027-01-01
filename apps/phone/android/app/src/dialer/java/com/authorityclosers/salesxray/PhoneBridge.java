@@ -6,6 +6,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebView;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -41,6 +43,7 @@ final class PhoneBridge {
     private Consumer<String> pushReply;
     private String pushId;
     private String script;
+    private WebMessagePort requests;
 
     PhoneBridge(AppCompatActivity activity, WebView webView) {
         this.activity = activity;
@@ -67,18 +70,34 @@ final class PhoneBridge {
         String site = LeadAlerts.serverUrl(activity);
         if (site == null) return;
         Set<String> origins = java.util.Collections.singleton(site);
-        // Keep the origin and top-frame checks on requests. Chromium can retire the
-        // reply proxy even before the listener runs, so never send through that proxy.
-        WebViewCompat.addWebMessageListener(webView, "SXRequest", origins, (view, message, origin, isMainFrame, ignored) -> {
-            if (!isMainFrame || message.getData() == null) return;
-            String data = message.getData();
-            if (data.length() < 38 || data.charAt(36) != ':') return;
-            String page = data.substring(0, 36);
-            if (!page.matches("[0-9a-f-]{36}")) return;
-            handle(data.substring(37), replies.bind(text ->
-                view.evaluateJavascript(delivery(site, page, text), null)));
-        });
         WebViewCompat.addDocumentStartJavaScript(webView, asset("dialer-channel.js"), origins);
+    }
+
+    // Deliver a private port only to the top frame on the exact application
+    // origin. A queued message from a retired frame cannot address its successor.
+    private void connect(WebView view, String site) {
+        if (requests != null) return;
+        WebMessagePort[] ports = view.createWebMessageChannel();
+        WebMessagePort receiver = ports[0];
+        requests = receiver;
+        receiver.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override public void onMessage(WebMessagePort port, WebMessage message) {
+                if (receiver != requests || message.getData() == null) return;
+                String data = message.getData();
+                if (data.length() < 38 || data.charAt(36) != ':') return;
+                String page = data.substring(0, 36);
+                if (!page.matches("[0-9a-f-]{36}")) return;
+                handle(data.substring(37), replies.bind(text ->
+                    view.evaluateJavascript(delivery(site, page, text), null)));
+            }
+        });
+        view.postWebMessage(new WebMessage("sx-phone-port", new WebMessagePort[]{ports[1]}), Uri.parse(site));
+    }
+
+    private void disconnect() {
+        WebMessagePort previous = requests;
+        requests = null;
+        if (previous != null) previous.close();
     }
 
     // Check again inside the renderer. The next document can commit after the UI
@@ -109,18 +128,24 @@ final class PhoneBridge {
 
     void navigate() {
         replies.navigate();
+        disconnect();
         pushReply = null;
         pushId = null;
     }
 
     void close() {
         replies.close();
+        disconnect();
         if (current.get() == this) current.clear();
     }
 
     void inject(WebView view, String url) {
         Uri uri = Uri.parse(url);
         if (!"https".equals(uri.getScheme()) || !HOSTS.contains(uri.getHost())) return;
+        String site = LeadAlerts.serverUrl(activity);
+        String currentUrl = view.getUrl();
+        if (site == null || !url.startsWith(site + "/") || currentUrl == null || !currentUrl.startsWith(site + "/")) return;
+        connect(view, site);
         // window.SXHaptics for a WebView that couldn't add it before the page's own scripts (Haptics.install).
         view.evaluateJavascript(HapticRules.script(), null);
         if (script == null) script = asset("sx-phone.js");
