@@ -175,7 +175,9 @@ jobs:
         working-directory: apps/phone/android
         env:
           SX_BUILD_NUMBER: ${{ github.run_number }}
-        run: ./gradlew --no-daemon --stacktrace assembleDirectDebug -PsxDev
+        run: |
+          ./gradlew --no-daemon --stacktrace assembleDirectDebug assemblePlayDebug -PsxDev
+          cp app/build/outputs/apk/play/debug/app-play-debug.apk "../dist/sales-xray-company-dev-0.3.${{ github.run_number }}-test.apk"
       - name: The Play flavour retains corporate CRM call history only; restricted recorder permissions stay absent
         working-directory: apps/phone/android
         run: |
