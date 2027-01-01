@@ -56,6 +56,7 @@ public final class DialerApplication extends Application {
 
     private void migrate() {
         SharedPreferences target = prefs("sx_lead_dials");
+        new LocalCopies(this).prepare(this);
         if (target.getBoolean("clean", false)) return;
         // These releases only scheduled phone work. No WorkManager runtime in this build.
         JobScheduler scheduler = getSystemService(JobScheduler.class);
@@ -92,7 +93,6 @@ public final class DialerApplication extends Application {
         }
         File files = getFilesDir();
         if (files == null) throw new IllegalStateException("files_cleanup");
-        removeTree(new File(files, "shared"));
         removeTree(new File(files, "live-web"));
         // If interrupted after this commit, don't overwrite the saved starts on retry.
         if (!target.contains("rows")) {

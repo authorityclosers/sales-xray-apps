@@ -53,7 +53,7 @@ def inspect(bundle, out, signed=False):
     reviewed = set("""
         AlertRules AppLinkRules AppUserAgent BuildConfig BundledWeb BundledWebRules DialerRoutes
         ConnectRules DialerApplication DialerWebView Ed25519 FontScale FontScaleRules GoogleSignIn HapticRules Haptics
-        LeadAlertService LeadAlerts LeadDials LiveWebRules MainActivity NativeSignIn NativeSignInRules
+        LeadAlertService LeadAlerts LeadDials LiveWebRules LocalCopies MainActivity NativeSignIn NativeSignInRules
         NightMode PhoneBridge R ReviewAlertRules SafeArea SessionCookies SignInRules StoreReview
         StoreUpdateRules StoreUpdates SystemBarColors ThemeRules UserAgentRules WebViewStart
     """.split())

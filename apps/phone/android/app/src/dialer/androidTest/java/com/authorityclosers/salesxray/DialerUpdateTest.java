@@ -78,7 +78,7 @@ public class DialerUpdateTest {
     }
 
     private void seedFiles() throws Exception {
-        for (String path : new String[]{"shared/fixture.m4a", "live-web/bundles/fixture/index.html", "keep.txt"}) {
+        for (String path : new String[]{"shared/fixture.m4a", "shared/done.m4a", "live-web/bundles/fixture/index.html", "keep.txt"}) {
             File file = new File(app.getFilesDir(), path);
             File parent = file.getParentFile();
             assertTrue(parent.isDirectory() || parent.mkdirs());
@@ -87,10 +87,25 @@ public class DialerUpdateTest {
             }
             assertEquals(3, file.length());
         }
+        for (String name : new String[]{"fixture.m4a","done.m4a"}) {
+            File file = new File(app.getFilesDir(), "shared/" + name);
+            JSONObject job = new JSONObject().put("source", android.net.Uri.fromFile(file).toString())
+                .put("identity", SCOPE).put("stamp", 1700000000000L).put("shared", true)
+                .put("number", "unused").put("state", name.equals("done.m4a") ? "received" : "waiting");
+            assertTrue(prefs("sx_auto_capture").edit().putString("job:" + name, job.toString()).commit());
+        }
     }
 
-    private void verifyFiles() {
-        assertFalse("Shared copy", new File(app.getFilesDir(), "shared").exists());
+    private void verifyFiles() throws Exception {
+        assertEquals(3, new File(app.getFilesDir(), "shared/fixture.m4a").length());
+        assertFalse(new File(app.getFilesDir(), "shared/done.m4a").exists());
+        JSONArray files = new JSONArray(prefs("sx_local_copies").getString("items", ""));
+        assertEquals(1, files.length());
+        JSONObject row = files.getJSONObject(0);
+        assertEquals(3, row.length());
+        assertEquals("fixture.m4a", row.getString("name"));
+        assertEquals(SCOPE, row.getString("identity"));
+        assertEquals(1700000000000L, row.getLong("at"));
         assertFalse("Downloaded pages", new File(app.getFilesDir(), "live-web").exists());
         assertEquals(3, new File(app.getFilesDir(), "keep.txt").length());
     }
