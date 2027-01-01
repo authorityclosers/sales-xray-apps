@@ -288,3 +288,10 @@ test("the next seller cannot resume an old attachment outbox, even after interru
   assert.equal(localStorage["sx.dialer.migrated.v2"], "1");
   assert.deepEqual(sent, []);
 });
+
+test("the Gradle wrapper verifies the selected distribution", () => {
+  const properties = readFileSync(new URL(
+    "../apps/phone/android/gradle/wrapper/gradle-wrapper.properties", import.meta.url), "utf8");
+  assert.match(properties, /^distributionUrl=.*\/gradle-8\.14\.3-all\.zip$/m);
+  assert.match(properties, /^distributionSha256Sum=ed1a8d686605fd7c23bdf62c7fc7add1c5b23b2bbc3721e661934ef4a4911d7c$/m);
+});
