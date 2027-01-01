@@ -58,6 +58,11 @@ public class NativeSaveTest {
 
     @Test public void failedNativeSave() throws Exception {
         // Exercise Application startup without filling the device or changing the real instance.
+        // The real Application also runs during instrumentation. Finish its
+        // independent cleanup before seeding the failing Application's input.
+        DialerApplication real = (DialerApplication) app.getApplicationContext();
+        for (int i = 0; i < 200 && !real.finished(); i++) android.os.SystemClock.sleep(25);
+        assertTrue(real.ready() && real.finished());
         SharedPreferences target = failingPreferences();
         Context failingStore = new ContextWrapper(app) {
             @Override public SharedPreferences getSharedPreferences(String name, int mode) {
