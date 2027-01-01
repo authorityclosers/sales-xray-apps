@@ -41,11 +41,6 @@ edit("policy-content.tsx", android[0], `title: "Android app: calling leads", par
 
 const sheet = "leads/lead-sheet.tsx";
 edit(sheet, 'reportExpected={wrapDone.saved.call_mode === "phone"}', 'reportExpected={false}');
-edit(sheet, "function heardLine(call: NativeCall): string {", `function heardLine(call: NativeCall): string {
-  if (call.confirmation === "dialer" && call.endedMs !== null) {
-    const elapsed = Math.max(0, Math.floor((call.endedMs - call.startedMs) / 1000));
-    return "Time away from the app: " + Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
-  }`);
 edit(sheet, "function talkSeconds(call: NativeCall): number | null {", `function isDial(call: NativeCall | null | undefined): boolean {
   return call?.confirmation === "dialer" || call?.confirmation === "lead_start";
 }
@@ -56,12 +51,12 @@ edit(sheet, '  "Call logged automatically from call history. Add notes (optional
 edit(sheet, 'if (!found || silent || warning || askedFor.current === found.name) return;', 'if (!found || silent || warning || askedFor.current === found.name || inPhoneApp()) return;');
 
 // ACTION_DIAL can be cancelled. No call write until the seller actually answers.
-// Reuse the same command id on retries and never put time away in duration_seconds.
+// Reuse the same command id on retries and send only the command ID.
 edit(sheet, "if (company.ready) {", "if (!inPhoneApp() && company.ready) {", 2);
 edit(sheet, 'company.ready ? " from the company number"', '!inPhoneApp() && company.ready ? " from the company number"');
 edit(sheet, "if (logged.current !== key) {", "if (!isDial(call) && logged.current !== key) {", 2);
 edit(sheet, "current = await beforeSave().catch", `current = await (heard && isDial(heard)
-        ? logPhoneCall(heard.leadId, null, heard.appCallId, heard.startedMs)
+        ? logPhoneCall(heard.leadId, null, heard.appCallId)
         : beforeSave()).catch`);
 edit(sheet, "const mistake = placed && onMistake ? onMistake : null;", "const mistake = !isDial(heard) && placed && onMistake ? onMistake : null;");
 edit(sheet, "        mustAnswer\n          ? undefined", "        mustAnswer && !isDial(asked)\n          ? undefined");
@@ -213,8 +208,7 @@ edit(sheet, "<LeadBrief detail={detail} onChanged={onChanged} headSays />", "");
 edit(sheet, "<SuggestedStage detail={detail} onChanged={onChanged} />", "");
 edit(sheet, "onGenerate={recording && !recordingNow ? toRecording : undefined}", "");
 
-// The phone cannot distinguish backing out from placing a call. Show elapsed time only
-// after the seller says they talked. Never turn the interval into a call duration.
-edit(sheet, "{heard ? <PhoneCallEvidence", '{heard && (!isDial(heard) || talk === "talked") ? <PhoneCallEvidence');
+// The phone cannot distinguish backing out from placing a call.
+edit(sheet, "{heard ? <PhoneCallEvidence", "{heard && !isDial(heard) ? <PhoneCallEvidence");
 edit(sheet, "call={after?.heard && !unanswered(after.heard) ? after.heard : null}", "call={null}");
 edit("leads/wrap-up.tsx", "{asking && call ? <AfterCallRecording call={call} /> : null}", "");

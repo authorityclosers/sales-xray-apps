@@ -50,7 +50,7 @@
       } else {
         lead.calls++;
         lead.attempts++;
-        detail.events.unshift({ kind: "call", app_call_id: body.command_id, at: body.tracked_started_at, via: "phone" });
+        detail.events.unshift({ kind: "call", app_call_id: body.command_id, at: new Date().toISOString(), via: "phone" });
       }
       return json(detail);
     }

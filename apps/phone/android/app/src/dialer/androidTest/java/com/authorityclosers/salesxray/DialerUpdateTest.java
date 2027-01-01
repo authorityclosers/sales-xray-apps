@@ -262,8 +262,10 @@ public class DialerUpdateTest {
         waitFor(QUESTION + "===1 && document.body.innerText.includes('How did it go?')"
             + " && !document.body.innerText.includes('Time away from the app')");
         JSONObject trip = new JSONArray(prefs("sx_lead_dials").getString("rows", "")).getJSONObject(0);
-        assertTrue(trip.getLong("endedMs") > trip.getLong("startedMs"));
-        assertTrue(trip.isNull("durationSeconds"));
+        assertTrue(trip.getBoolean("returned"));
+        assertEquals(5, trip.length());
+        for (String key : new String[]{"tick", "boot", "endedMs", "durationSeconds", "ringSeconds"})
+            assertFalse(key, trip.has(key));
         assertEquals("0", js("writes.length"));
         assertEquals("false", js("/logged automatically|talked for|recordings folder|call logging|set up call|logged, with their recording/i.test(document.body.innerText)"));
         assertEquals("true", js("document.documentElement.scrollWidth<=innerWidth+1"));
@@ -282,13 +284,14 @@ public class DialerUpdateTest {
         SystemClock.sleep(800);
         question();
         js("document.querySelector('[data-sx-feature=wrap_up_talked]').click()");
-        waitFor("/Time away from the app: [0-9]+:[0-9]{2}/.test(document.body.innerText)");
+        waitFor("document.querySelector('[data-sx-feature=wrap_up_back_step]')");
+        assertEquals("false", js("/time away|talked for/i.test(document.body.innerText)"));
         js("document.querySelector('[data-sx-feature=wrap_up_back_step]').click()");
         question();
         js("document.querySelector('[data-sx-feature=wrap_up_no_answer]').click()");
         waitFor("writes.length===2 && Date.parse(window.savedFollowUp)>Date.now()");
         assertEquals("true", js("writes[0].path.endsWith('/calls/phone') && !('duration_seconds' in writes[0].body)"
-            + " && !!writes[0].body.tracked_started_at && writes[1].path.endsWith('/dispose') && writes[1].body.connected===false"));
+            + " && Object.keys(writes[0].body).join() === 'command_id' && writes[1].path.endsWith('/dispose') && writes[1].body.connected===false"));
         waitFor(QUESTION + "===0");
         js("window.__sxPhone.onNative('resume')");
         SystemClock.sleep(800);
@@ -300,7 +303,12 @@ public class DialerUpdateTest {
     @Test public void leaveInDialer() throws Exception {
         lead("member");
         dial();
-        assertTrue(prefs("sx_lead_dials").getString("rows", "").contains("tick"));
+        JSONObject start = new JSONArray(prefs("sx_lead_dials").getString("rows", "")).getJSONObject(0);
+        assertEquals(4, start.length());
+        assertEquals(SCOPE, start.getString("identity"));
+        assertEquals(LEAD, start.getString("leadId"));
+        assertTrue(start.getLong("startedMs") > 0);
+        assertFalse(start.getString("appCallId").isEmpty());
     }
 
     @Test public void differentSeller() throws Exception {
@@ -317,7 +325,7 @@ public class DialerUpdateTest {
         lead("member");
         android.util.Log.i("DialerJourney", "lead loaded");
         question();
-        android.util.Log.i("DialerJourney", "single timed question");
+        android.util.Log.i("DialerJourney", "single untimed question");
         waitFor("document.querySelector('[data-sx-feature=wrap_up_didnt_call]')");
         js("document.querySelector('[data-sx-feature=wrap_up_didnt_call]').click()");
         waitFor(QUESTION + "===0");

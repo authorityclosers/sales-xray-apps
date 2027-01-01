@@ -107,14 +107,14 @@ for archive, prefix in [(bundle, "base/"), (out / "universal.apk", "")]:
             sys.exit("Wrong phone channel")
         if not any(b"SalesXrayCompany/1" in z.read(name) for name in z.namelist() if name.endswith(".dex")):
             sys.exit("Missing company user agent")
-        required = {b"Usage analytics and crash reporting are off", b"Time away from the app", b"Call a lead, then save how it went.", b"How did it go?",
+        required = {b"Usage analytics and crash reporting are off", b"Call a lead, then save how it went.", b"How did it go?",
                     b"This version does not read your phone", b"open the lead and log the call by hand."}
         for name in z.namelist():
             if not name.startswith(prefix + "assets/web/") or not name.endswith((".js", ".html")):
                 continue
             content = z.read(name)
             required = {phrase for phrase in required if phrase not in content}
-            if any(phrase in content for phrase in [b"Save calls to leads automatically", b"Calls with leads are logged automatically",
+            if any(phrase in content for phrase in [b"Time away from the app", b"Save calls to leads automatically", b"Calls with leads are logged automatically",
                     b"Call logged automatically from call history", b"Log work calls by themselves",
                     b"Saved to leads automatically", b"log the call by itself", b"Calls made here are logged",
                     b"Calls and recordings log themselves", b"Tap Call on a lead; we log it", b"every call is logged",

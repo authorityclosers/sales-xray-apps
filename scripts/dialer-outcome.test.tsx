@@ -7,7 +7,7 @@ import type { LeadDetail } from "./leads-client";
 import { parseCall } from "./native-phone";
 
 vi.mock("next/link", () => ({ default: ({children}: {children: unknown}) => children }));
-it("shows one question on replay, timing the trip to the dialer without claiming a connection", async () => {
+it("shows one question on replay, without displaying a duration or claiming a connection", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", () => new Promise(() => undefined));
   Element.prototype.scrollIntoView = () => undefined;
@@ -18,10 +18,10 @@ it("shows one question on replay, timing the trip to the dialer without claiming
       lead: { lead_id: "fixture", name: "Lead", revision: 1, stage: "new", attempts: 1, calls: 1 },
       fields: [], source_fields: [], events: [], reps: [], can_edit: true, call_mode: "phone",
     } as unknown as LeadDetail;
-    const startedMs = Date.now() - 67000;
+    const startedMs = Date.now();
     const heard = parseCall({
-      appCallId: "one", leadId: "fixture", startedMs, endedMs: startedMs + 65000,
-      connected: null, confirmation: "dialer", durationSeconds: null, result: "unknown", final: true,
+      appCallId: "one", leadId: "fixture", startedMs, endedMs: startedMs,
+      connected: null, confirmation: "lead_start", durationSeconds: null, result: "unknown", final: true,
     });
     expect(heard).toBeTruthy();
     for (let i = 0; i < 2; i++) {
@@ -34,7 +34,7 @@ it("shows one question on replay, timing the trip to the dialer without claiming
     expect(host.textContent).toContain("How did it go?");
     expect(host.textContent).not.toContain("Time away");
     await act(async () => host.querySelector<HTMLButtonElement>("[data-sx-feature=wrap_up_talked]")!.click());
-    expect(host.textContent).toContain("Time away from the app: 1:05");
+    expect(host.textContent).not.toMatch(/time away|0:00/i);
     expect(host.textContent).not.toMatch(/talked for|automatically|call history|recordings folder/i);
   } finally {
     await act(async () => root.unmount());

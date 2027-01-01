@@ -5,8 +5,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import android.os.SystemClock;
-import android.provider.Settings;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -15,15 +13,9 @@ import org.json.JSONObject;
 /** Main thread only. Persist the lead before leaving. Never persist the dialled number. */
 final class LeadDials {
     private final SharedPreferences prefs;
-    private final Context context;
 
     LeadDials(Context context) {
-        this.context = context.getApplicationContext();
         prefs = context.getSharedPreferences("sx_lead_dials", Context.MODE_PRIVATE);
-    }
-
-    private int boot() {
-        return Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
     }
 
     private JSONArray read() throws JSONException {
@@ -51,8 +43,7 @@ final class LeadDials {
             throw new IllegalArgumentException("invalid_dial");
         JSONArray rows = read();
         String id = UUID.randomUUID().toString();
-        rows.put(start(scope, lead, id, System.currentTimeMillis())
-            .put("boot", boot()).put("tick", SystemClock.elapsedRealtime()));
+        rows.put(start(scope, lead, id, System.currentTimeMillis()));
         write(rows);
         try {
             activity.startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)));
@@ -68,17 +59,10 @@ final class LeadDials {
             boolean changed = false;
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject row = rows.getJSONObject(i);
-                if (row.has("endedMs")) continue;
-                long start = row.getLong("startedMs");
-                int boot = boot();
-                long elapsed = SystemClock.elapsedRealtime() - row.optLong("tick", Long.MAX_VALUE);
-                boolean timed = boot >= 0 && row.optInt("boot", -1) == boot && elapsed >= 0;
-                row.remove("tick");
-                row.remove("boot");
-                row.put("endedMs", start + (timed ? elapsed : 0))
-                    .put("confirmation", timed ? "dialer" : "lead_start")
-                    .put("connected", JSONObject.NULL).put("durationSeconds", JSONObject.NULL)
-                    .put("result", "unknown").put("final", true);
+                if (row.optBoolean("returned") && row.length() == 5) continue;
+                // Rebuild old rows too. A return says nothing about a call taking place.
+                rows.put(i, start(row.getString("identity"), row.getString("leadId"),
+                    row.getString("appCallId"), row.getLong("startedMs")).put("returned", true));
                 changed = true;
             }
             if (changed) write(rows);
@@ -93,7 +77,12 @@ final class LeadDials {
         JSONArray rows = read();
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.getJSONObject(i);
-            if (identity.equals(row.optString("identity")) && row.has("endedMs")) out.put(row);
+            if (!identity.equals(row.optString("identity")) || !row.optBoolean("returned")) continue;
+            // The shared question guard needs a non-null end marker. Reuse the local
+            // start key in the reply only. No clock read on return or stored end.
+            out.put(row.put("endedMs", row.getLong("startedMs")).put("confirmation", "lead_start")
+                .put("connected", JSONObject.NULL).put("durationSeconds", JSONObject.NULL)
+                .put("result", "unknown").put("final", true));
         }
         return out;
     }
