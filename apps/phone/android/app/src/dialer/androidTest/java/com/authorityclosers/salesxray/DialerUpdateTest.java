@@ -33,6 +33,7 @@ public class DialerUpdateTest {
     private static final String SITE = "https://app.salesxray.in";
     private static final String SCOPE = "fixture:member";
     private static final String LEAD = "11111111-1111-4111-8111-111111111111";
+    private static final String CALL_ID = "22222222-2222-4222-8222-222222222222";
     private static final String QUESTION = "document.querySelectorAll('section[data-after-call]').length";
     private final Instrumentation test = InstrumentationRegistry.getInstrumentation();
     private final Context app = test.getTargetContext();
@@ -61,6 +62,10 @@ public class DialerUpdateTest {
         return app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
     }
 
+    private boolean queuedLegacy() {
+        return "154-queued".equals(InstrumentationRegistry.getArguments().getString("fixture"));
+    }
+
     @Test public void seed() throws Exception {
         boolean older = version().equals("1.0.154");
         assertTrue(older || version().equals("1.0.218"));
@@ -71,11 +76,17 @@ public class DialerUpdateTest {
             web.loadDataWithBaseURL(SITE + "/", "<body id=seed>", "text/html", "UTF-8", null);
         });
         waitFor("document.getElementById('seed')");
+        String writer = older && !queuedLegacy() ? "other:fixture" : "member:fixture";
         js("localStorage.setItem('sx.last-access', JSON.stringify({at:Date.now(),choices:{person_id:'member',selected_tenant_id:'fixture',workspaces:[{tenant_id:'fixture',kind:'organisation'}]}}));"
             + "localStorage.setItem('sx.recordingLine.today','old');"
-            + "const base={identity:'fixture:member',method:'POST',at:Date.now(),nextAt:Date.now()+600000,state:'waiting'};"
-            + "const writes=[{...base,id:'auto',url:'/v1/lead-desk/leads/sample/calls/phone',body:'old'},"
-            + "{...base,id:'note',url:'/notes',body:'edit'}];"
+            + "const lead='" + LEAD + "', path='/v1/lead-desk/leads/'+lead, id='" + CALL_ID + "';"
+            + "const base={identity:'" + writer + "',lead,method:'POST',at:Date.now(),attempts:1,status:0,"
+            + "nextAt:Date.now()+600000,state:'waiting'};"
+            + "const note='33333333-3333-4333-8333-333333333333';"
+            + "const writes=[{...base,id:'auto',url:'/v1/lead-desk/phone-log',body:'old'},"
+            + "{...base,id:'broken',url:path+'/calls/phone',body:'old'},"
+            + "{...base,id,url:path+'/calls/phone',label:'A logged call',body:JSON.stringify({command_id:id,duration_seconds:47})},"
+            + "{...base,id:note,url:path+'/notes',label:'A note',body:JSON.stringify({command_id:note,note:'edit'})}];"
             + "localStorage.setItem('sx-writes:v1',JSON.stringify(writes));"
             + "const db=indexedDB.open('sx-writes',1); db.onupgradeneeded=()=>db.result.createObjectStore('queue');"
             + "db.onsuccess=()=>{const tx=db.result.transaction('queue','readwrite');tx.objectStore('queue').put(writes,'list');"
@@ -95,7 +106,7 @@ public class DialerUpdateTest {
             .put("durationSeconds", 47).put("endedMs", System.currentTimeMillis()).put("ringSeconds", 11)
             .put("connected", true).put("recording", "suggestion").put("logId", "old").put("number", "unused");
         if (!older) {
-            pin.put("identity", SCOPE).put("appCallId", "waiting");
+            pin.put("identity", SCOPE).put("appCallId", CALL_ID);
             JSONObject done = new JSONObject(pin.toString()).put("appCallId", "answered").put("handled", true);
             long old = System.currentTimeMillis() - 40L * 86_400_000;
             JSONObject missed = new JSONObject(pin.toString()).put("appCallId", "missed")
@@ -249,6 +260,8 @@ public class DialerUpdateTest {
         assertTrue(row.getLong("startedMs") > 0);
         assertFalse(row.getString("appCallId").isEmpty());
         assertNotEquals("missed", row.getString("appCallId"));
+        boolean tracked = "218".equals(InstrumentationRegistry.getArguments().getString("fixture"));
+        assertEquals(tracked, CALL_ID.equals(row.getString("appCallId")));
         String cookie = CookieManager.getInstance().getCookie(SITE + "/");
         assertTrue("session persisted", cookie != null && cookie.contains("sx_fixture=present"));
         launch();
@@ -258,7 +271,13 @@ public class DialerUpdateTest {
         waitFor("!localStorage.getItem('sx.recordingLine.today') && !localStorage.getItem('sx-writes:v1').includes('old')");
         js("const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
             + ".objectStore('queue').get('list');r.onsuccess=()=>window.mirror=r.result}");
-        waitFor("window.mirror?.length===1 && mirror[0].body==='edit'");
+        js("window.intact=rows=>rows?.length===2 && rows[0].id==='" + CALL_ID + "'"
+            + " && rows[0].url.endsWith('/calls/phone') && JSON.parse(rows[0].body).command_id===rows[0].id"
+            + " && !('duration_seconds' in JSON.parse(rows[0].body)) && rows[1].url.endsWith('/notes')"
+            + " && JSON.parse(rows[1].body).note==='edit'");
+        waitFor("intact(JSON.parse(localStorage.getItem('sx-writes:v1'))) && intact(window.mirror)");
+        assertFalse(prefs("sx_lead_dials").contains("legacy"));
+        if (queuedLegacy()) assertEquals("[]", prefs("sx_lead_dials").getString("rows", ""));
         String oldPage = new JSONArray(js("[SXPhone.page]")).getString(0);
         test.runOnMainSync(() -> web.reload());
         waitFor("window.SXPhone?.page && SXPhone.page!==" + JSONObject.quote(oldPage)
@@ -266,8 +285,9 @@ public class DialerUpdateTest {
         js("window.replies={};SXPhone.addEventListener('message',e=>{let r=JSON.parse(e.data);replies[r.id]=r});"
             + "for(const method of ['status','callLogHealth','callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect','review','nativeSignIn','pendingCalls'])"
             + "SXPhone.postMessage(JSON.stringify({id:method,method,args:{identity:'fixture:member',on:true}}))");
-        waitFor("replies.pendingCalls?.result.length===1 && replies.pendingCalls.result[0].confirmation==='lead_start'"
-            + " && replies.pendingCalls.result[0].durationSeconds===null && replies.callLogHealth.result.state==='unsupported'"
+        waitFor("replies.pendingCalls?.result.length===" + (queuedLegacy() ? 0 : 1)
+            + " && replies.pendingCalls.result.every(c=>c.confirmation==='lead_start' && c.durationSeconds===null)"
+            + " && replies.callLogHealth.result.state==='unsupported'"
             + " && replies.status.result.callAccess && !replies.status.result.autoCapture"
             + " && !replies.status.result.inAppReview && replies.status.result.nativeSignIn.join() === 'google'"
             + " && ['callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect','review','nativeSignIn'].every(k=>replies[k].ok===false)");
@@ -275,8 +295,26 @@ public class DialerUpdateTest {
         assertEquals("true", js("!replies.stale"));
         confirmedMember("member");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
-        waitFor("location.pathname.startsWith('/leads') && " + QUESTION + "===1");
+        if (queuedLegacy()) {
+            waitFor("location.pathname.startsWith('/settings') && sessionStorage.savedNote==='edit'");
+            assertEquals("0", js(QUESTION));
+        } else {
+            waitFor("location.pathname.startsWith('/leads') && " + QUESTION + "===1");
+        }
         assertEquals("true", js("!document.querySelector('#company-login') && !checks.some(p=>p.startsWith('/v1/auth/'))"));
+        if (!tracked && !queuedLegacy()) {
+            assertEquals("true", js("!sessionStorage.callRequests && !sessionStorage.savedNote"));
+            return;
+        }
+        waitFor("sessionStorage.savedNote==='edit' && sessionStorage.callCount==='1' && !localStorage.getItem('sx-writes:v1')");
+        if (tracked) {
+            // The queued write already went. The pending question must reuse its command.
+            js("document.querySelector('[data-sx-feature=wrap_up_no_answer]').click()");
+            waitFor(QUESTION + "===0 && window.savedFollowUp");
+        }
+        assertEquals("true", js("sessionStorage.callCount==='1' && JSON.parse(sessionStorage.callRequests).length>="
+            + (tracked ? 2 : 1) + " && JSON.parse(sessionStorage.callRequests).every(c=>c.command_id==='"
+            + CALL_ID + "' && !('duration_seconds' in c))"));
     }
 
     private void confirmedMember(String member) throws Exception {

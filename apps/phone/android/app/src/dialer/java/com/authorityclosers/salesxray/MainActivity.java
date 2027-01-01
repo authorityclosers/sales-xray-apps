@@ -174,8 +174,10 @@ public class MainActivity extends BridgeActivity {
             unavailable();
             return;
         }
+        DialerApplication app = (DialerApplication) getApplication();
         String html = "<!doctype html><meta name=viewport content='width=device-width'><body><script>"
-            + "function prepare(){" + cleanup + ".then(()=>SXUpgrade.postMessage('complete')).catch(()=>{"
+            + "function prepare(){const checkLegacy=" + app.checkLegacy() + ";" + cleanup
+            + ".then(calls=>SXUpgrade.postMessage('complete:'+JSON.stringify(calls))).catch(()=>{"
             + "document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
             + "<button onclick=prepare()>Try again</button>'})}prepare()</script>";
         byte[] preparation = html.getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -301,8 +303,13 @@ public class MainActivity extends BridgeActivity {
         );
         WebViewCompat.addWebMessageListener(webView, "SXUpgrade", java.util.Collections.singleton(site),
             (view, message, origin, main, reply) -> {
-                if (pageFailed || !preparing || !main || !"complete".equals(message.getData())) return;
+                String data = message.getData();
+                if (pageFailed || !preparing || !main || data == null || !data.startsWith("complete:")) return;
                 WebViewCompat.removeWebMessageListener(webView, "SXUpgrade");
+                if (!app.finishLegacy(data.substring("complete:".length()))) {
+                    unavailable();
+                    return;
+                }
                 preparing = false;
                 phone.attach(site, documentStart ? channel : null);
                 phone.onResume();

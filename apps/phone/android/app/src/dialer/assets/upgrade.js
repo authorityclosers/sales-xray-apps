@@ -2,11 +2,41 @@
 (async () => {
   const store = localStorage;
   const done = "sx.dialer.migrated.v1";
-  if (store.getItem(done) === "1") return true;
+  // A 154 start has no command id. Retry the comparison until the native commit succeeds.
+  const legacy = typeof checkLegacy !== "undefined" && checkLegacy;
+  if (store.getItem(done) === "1" && !legacy) return [];
 
-  const keep = (rows) => rows.filter((row) =>
-    !/\/(calls\/phone|phone-log)\/?(?:[?#]|$)/.test(row?.url ?? ""));
   const key = "sx-writes:v1";
+  const queued = new Map();
+  const closed = new Set();
+  if (legacy) {
+    let entries;
+    try { entries = JSON.parse(store.getItem(key + ":closed")); } catch {}
+    if (Array.isArray(entries)) for (const pair of entries)
+      if (Array.isArray(pair) && typeof pair[1] === "number") closed.add(pair[0]);
+  }
+  const keep = (rows, mirror = false) => rows.filter(row => {
+    const path = typeof row?.url === "string" ? row.url.split(/[?#]/, 1)[0] : "";
+    if (/\/phone-log\/?$/.test(path)) return false;
+    if (!/\/calls\/phone\/?$/.test(path)) return true;
+    if (typeof row.body !== "string") return false;
+    let body;
+    try { body = JSON.parse(row.body); } catch { return false; }
+    if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+    if ("duration_seconds" in body) {
+      delete body.duration_seconds;
+      row.body = JSON.stringify(body);
+    }
+    // Match the write queue's local-first merge. A dismissed mirror entry never replays.
+    const lead = /\/leads\/([^/]+)\/calls\/phone\/?$/.exec(path)?.[1];
+    if (legacy && lead && row.method === "POST" && typeof row.identity === "string"
+        && typeof row.at === "number" && typeof row.nextAt === "number"
+        && (row.state === "waiting" || row.state === "check")
+        && typeof row.id === "string" && row.id && row.id === body.command_id
+        && !queued.has(row.id) && !(mirror && closed.has(row.id)))
+      queued.set(row.id, [row.identity, lead]);
+    return true;
+  });
   const raw = store.getItem(key);
   if (raw) {
     // A truncated local copy must not strand a valid IndexedDB mirror behind the first screen.
@@ -43,7 +73,7 @@
       const read = queue.get("list");
       read.onsuccess = () => {
         try {
-          if (Array.isArray(read.result)) queue.put(keep(read.result), "list");
+          if (Array.isArray(read.result)) queue.put(keep(read.result, true), "list");
           else if (read.result !== undefined) queue.delete("list");
         } catch (error) {
           reject(error);
@@ -54,5 +84,5 @@
   });
   store.setItem(done, "1");
   if (store.getItem(done) !== "1") throw new Error("migration marker missing");
-  return true;
+  return [...queued.values()];
 })()

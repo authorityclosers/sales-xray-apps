@@ -35,7 +35,7 @@ adb logcat -b crash -c
 requested() { adb shell dumpsys package "$package" | sed -n '/requested permissions:/,/install permissions:/p'; }
 exercise() {
   local suite=${2:-DialerUpdateTest}
-  if ! adb shell am instrument -w -e class "$package.$suite#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" |
+  if ! adb shell am instrument -w -e fixture "$version" -e class "$package.$suite#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" |
       tee "$out/$version-$1.txt" || ! grep -q '^OK (1 test)' "$out/$version-$1.txt"; then
     adb get-state || true
     timeout 8 adb exec-out screencap -p > "$out/$version-$1.png" || true
@@ -43,8 +43,8 @@ exercise() {
     exit 1
   fi
 }
-for version in 154 218; do
-  adb install "$dir/$version.apk"
+for version in 154 154-queued 218; do
+  adb install "$dir/${version%-queued}.apk"
   adb install -r "$dir/instrumentation.apk"
   requested > "$out/before-$version.txt"
   grep -q 'android.permission.READ_CALL_LOG' "$out/before-$version.txt"
@@ -60,7 +60,7 @@ for version in 154 218; do
     if adb shell dumpsys package "$package" | grep "android.permission.$permission: granted=true"; then exit 1; fi
   done
   exercise verifyUpdate
-  if [ "$version" = 154 ]; then adb uninstall "$package"; fi
+  if [ "$version" != 218 ]; then adb uninstall "$package"; fi
 done
 adb shell pm clear "$package"
 version=journey

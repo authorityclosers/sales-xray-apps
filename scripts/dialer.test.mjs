@@ -62,6 +62,44 @@ test("cleanup waits for a durable mirror write and does not delete later edits",
   assert.match(localStorage["sx-writes:v1"], /new seller entry/);
 });
 
+test("logged calls survive both queues without measurements and identify only their own lead", async () => {
+  const call = { id: "waiting", identity: "seller:company", lead: "lead", method: "POST",
+    url: "/v1/lead-desk/leads/lead/calls/phone/?retry=1", state: "waiting", at: 101, nextAt: 102,
+    body: JSON.stringify({ command_id: "waiting", duration_seconds: 47, tracked_started_at: "start" }) };
+  const clean = { ...call, body: JSON.stringify({ command_id: "waiting", tracked_started_at: "start" }) };
+  const note = { url: "/leads/lead/notes", body: "edit" };
+  const bad = ["{", "[]", "null", '"text"', "1"].map(body => ({ ...call, body }));
+  const other = { ...call, id: "other", identity: "other:company", body: '{"command_id":"other"}' };
+  const rows = [call, ...bad, { ...call, url: "/v1/lead-desk/phone-log?retry=1" }, note];
+  const mine = [call.identity, call.lead], theirs = [other.identity, other.lead];
+  for (const [source, expected] of [
+    ["both", [mine]], ["local", [mine, theirs]], ["mirror", [theirs, mine]], ["closed", [theirs]],
+  ]) {
+    const mirrorOnly = source === "mirror" || source === "closed";
+    const localStorage = {
+      "sx-writes:v1": JSON.stringify(mirrorOnly ? [other] : rows),
+      "sx-writes:v1:closed": source === "closed" ? '[["waiting", 102]]' : "[]",
+      getItem(k) { return this[k]; }, setItem(k, v) { this[k] = v; }, removeItem(k) { delete this[k]; },
+    };
+    const read = { result: source === "local" ? [other] : structuredClone(rows) };
+    const tx = { objectStore: () => ({ get: () => read, put: value => { read.result = value; } }) };
+    const open = { result: { transaction: () => tx, close() {} } };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // The process can stop between the web marker and the native commit.
+      const pending = vm.runInNewContext(script("upgrade"), {
+        localStorage, indexedDB: { open: () => open }, checkLegacy: true,
+      });
+      open.onsuccess();
+      read.onsuccess();
+      tx.oncomplete();
+      const queued = await pending;
+      assert.deepEqual(JSON.parse(localStorage["sx-writes:v1"]), mirrorOnly ? [other] : [clean, note]);
+      assert.deepEqual(read.result, source === "local" ? [other] : [clean, note]);
+      assert.deepEqual(JSON.parse(JSON.stringify(queued)), expected);
+    }
+  }
+});
+
 test("an unreadable local queue cannot strand a valid mirror and other drafts", async () => {
   const localStorage = {
     "sx-writes:v1": "[", "sx-after-call-state:v1": "draft",

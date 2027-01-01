@@ -72,8 +72,11 @@ public final class DialerApplication extends Application {
             }
         }
         // If interrupted after this commit, don't overwrite the saved starts on retry.
-        if (!target.contains("rows") && !target.edit().putString("rows", starts().toString()).commit())
-            throw new IllegalStateException("dial_migration");
+        if (!target.contains("rows")) {
+            SharedPreferences.Editor migration = target.edit();
+            if (!migration.putString("rows", starts(migration).toString()).commit())
+                throw new IllegalStateException("dial_migration");
+        }
         for (String name : new String[] {
             "sx_calls", "sx_tracked_calls_v1", "sx_call_log", "sx_auto_capture", "sx_capture_scan",
             "sx_capture_health", "sx_recording_queue", "sx_recordings", "sx_recording_reason",
@@ -88,7 +91,7 @@ public final class DialerApplication extends Application {
             throw new IllegalStateException("cleanup_incomplete");
     }
 
-    private JSONArray starts() {
+    private JSONArray starts(SharedPreferences.Editor migration) {
         JSONArray kept = new JSONArray();
         long now = System.currentTimeMillis();
         SharedPreferences tracked = prefs("sx_tracked_calls_v1");
@@ -109,12 +112,42 @@ public final class DialerApplication extends Application {
                     JSONObject row = new JSONObject(raw);
                     if (!row.has("appCallId") && !row.has("identity"))
                         retain(kept, row, scope, java.util.UUID.randomUUID().toString(), now);
+                    if (kept.length() == 1) migration.putBoolean("legacy", true);
                 }
             }
         } catch (JSONException | ClassCastException unreadable) {
             // An unreadable old queue must never make the original measurements available.
         }
         return kept;
+    }
+
+    boolean checkLegacy() { return prefs("sx_lead_dials").getBoolean("legacy", false); }
+
+    boolean finishLegacy(String queued) {
+        if (!ready) return false;
+        if (!checkLegacy()) return true;
+        SharedPreferences target = prefs("sx_lead_dials");
+        try {
+            JSONArray rows = new JSONArray(target.getString("rows", "[]"));
+            SharedPreferences.Editor edit = target.edit().remove("legacy");
+            if (rows.length() == 1 && alreadyQueued(rows.getJSONObject(0), new JSONArray(queued)))
+                edit.putString("rows", "[]");
+            ready = edit.commit();
+        } catch (JSONException | RuntimeException failure) {
+            ready = false;
+        }
+        return ready;
+    }
+
+    static boolean alreadyQueued(JSONObject start, JSONArray queued) throws JSONException {
+        // Web writes use person:company, phone starts use company:person.
+        String[] scope = start.getString("identity").split(":");
+        String writer = scope[1] + ":" + scope[0];
+        for (int i = 0; i < queued.length(); i++) {
+            JSONArray call = queued.getJSONArray(i);
+            if (writer.equals(call.getString(0)) && start.getString("leadId").equals(call.getString(1))) return true;
+        }
+        return false;
     }
 
     static void retain(JSONArray kept, JSONObject row, String scope, String id, long now) throws JSONException {

@@ -41,6 +41,18 @@ public class DialerMigrationTest {
         assertFalse(kept(tracked.put("durationSeconds", 12).put("handled", true)));
     }
 
+    @Test public void legacyQueueMatchRequiresTheSameSellerCompanyAndLead() throws Exception {
+        JSONObject legacy = LeadDials.start("company:seller", "lead", "generated", NOW);
+        JSONArray writes = new JSONArray()
+            .put(new JSONArray().put("seller:other").put("lead"))
+            .put(new JSONArray().put("other:company").put("lead"))
+            .put(new JSONArray().put("company:seller").put("lead"))
+            .put(new JSONArray().put("seller:company").put("different"));
+        assertFalse(DialerApplication.alreadyQueued(legacy, writes));
+        writes.put(new JSONArray().put("seller:company").put("lead"));
+        assertTrue(DialerApplication.alreadyQueued(legacy, writes));
+    }
+
     @Test public void singleLegacyStartExpiresEvenWithoutAnOutcome() throws Exception {
         assertFalse(kept(start(NOW - 40L * 86_400_000)));
         assertFalse(kept(start(LIMIT - 1).put("connected", true)));
