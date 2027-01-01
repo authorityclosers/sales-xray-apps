@@ -103,6 +103,29 @@ check(!CallReturn.trusted(main: false, scheme: "https", host: "app.salesxray.in"
 check(!CallReturn.trusted(main: true, scheme: "http", host: "app.salesxray.in", port: 0), "no insecure dialing")
 check(!CallReturn.trusted(main: true, scheme: "https", host: "app.salesxray.in.example", port: 0), "exact host required")
 check(!CallReturn.trusted(main: true, scheme: "https", host: "app.salesxray.in", port: 8443), "no other port")
+// Use the same scope and dispatch source as WebKit. A workspace switch can
+// replace the page contents without navigating the web view.
+page.evaluateScript("""
+    var entry = { at: Date.now(), choices: { person_id: 'one', selected_tenant_id: 'a',
+        workspaces: [{tenant_id: 'a', kind: 'organisation'}, {tenant_id: 'b', kind: 'organisation'}] } };
+    var localStorage = { getItem: key => key === 'sx.last-access' ? JSON.stringify(entry) : null };
+    var called = 0;
+    function CustomEvent(name, detail) { this.name = name; this.detail = detail.detail; }
+    window.dispatchEvent = e => { if (e.name === 'sx-iphone' && e.detail.call.final) called++; };
+    const owner = \(CompanyPhone.callScope);
+    function giveBack(call) { \(CompanyPhone.dispatchCall) }
+    """)
+check(page.evaluateScript("owner && giveBack({final:true}) && called === 1")?.toBool() == true, "same seller and company receive the result")
+for change in ["entry.choices.selected_tenant_id = 'b'",
+               "entry.choices.selected_tenant_id = 'a'; entry.choices.person_id = 'two'",
+               "entry.choices.person_id = 'one'; entry.at -= 86400000",
+               "entry.at = Date.now(); entry.choices.workspaces = []",
+               "entry = null"] {
+    page.evaluateScript(change)
+    check(page.evaluateScript("giveBack({final:true}) === false && called === 1")?.toBool() == true,
+          "other company, seller, expired, removed or signed out receives nothing")
+}
+
 let digits = String(repeating: "0", count: 10)
 check(CallReturn.destination("+" + digits)?.scheme == "tel" && CallReturn.destination(digits) != nil, "international and local")
 for invalid in ["", "+", "++" + digits, digits + "#", "*" + digits, digits + ",", digits + digits, "tel:" + digits] {

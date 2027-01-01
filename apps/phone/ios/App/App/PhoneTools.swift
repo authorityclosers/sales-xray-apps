@@ -7,6 +7,8 @@ final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserve
     private weak var web: WKWebView?
     private var observer: CXCallObserver?
     private var pending: CallReturn?
+    private var owner: String?
+    private var document = UUID()
     private var sent = false
     private var now: Int { Int(Date().timeIntervalSince1970 * 1000) }
 
@@ -21,6 +23,8 @@ final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserve
         observer?.setDelegate(nil, queue: nil)
         observer = nil
         pending = nil
+        owner = nil
+        document = UUID()
         sent = false
     }
 
@@ -46,12 +50,28 @@ final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserve
                 replyHandler(["opened": true], nil)
                 return
             }
-            dial(target, lead: lead)
-            replyHandler(["opened": true], nil)
+            let current = document
+            web.evaluateJavaScript(CompanyPhone.callScope) { [weak self] value, _ in
+                // The system dialler still works if the page has no saved scope.
+                if let self, self.document == current, UIApplication.shared.applicationState == .active {
+                    self.dial(target, lead: lead, owner: value as? String)
+                }
+                replyHandler(["opened": true], nil)
+            }
         case "status":
             replyHandler(["recorder": false], nil)
         case "lastCall":
-            replyHandler(pending?.result, nil)
+            guard let owner, pending?.result != nil else { replyHandler(nil, nil); return }
+            let current = document
+            web.evaluateJavaScript(CompanyPhone.callScope) { [weak self] value, _ in
+                guard let self, self.document == current else { replyHandler(nil, nil); return }
+                if value as? String != owner { self.reset() }
+                replyHandler(self.pending?.result, nil)
+            }
+        case "recordStop":
+            // The web app already sends this on logout (leaveIPhone).
+            reset()
+            replyHandler(nil, nil)
         case "forgetCall":
             if let lead, pending?.lead == lead, pending?.result != nil { reset() }
             replyHandler(nil, nil)
@@ -60,11 +80,12 @@ final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserve
         }
     }
 
-    private func dial(_ url: URL, lead: String) {
+    private func dial(_ url: URL, lead: String, owner: String?) {
         reset()
         let calls = CXCallObserver()
         // Let the system handle a second line, without attributing either call.
-        if calls.calls.isEmpty {
+        if let owner, calls.calls.isEmpty {
+            self.owner = owner
             pending = CallReturn(lead: lead, now: now)
             observer = calls
             calls.setDelegate(self, queue: .main)
@@ -101,15 +122,19 @@ final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserve
         pending?.expire(at: now)
         if pending?.discarded == true { reset(); return }
         guard let call = pending?.result, !sent, UIApplication.shared.applicationState == .active,
-              let web, let observer else { return }
+              let owner, let web, let observer else { return }
         observer.setDelegate(nil, queue: nil)
         sent = true
         expire(after: CallReturn.freshness + 1, for: observer)
         // Bind data as an argument. The page can also retrieve it until acknowledged.
-        web.callAsyncJavaScript("""
-            if (location.origin === "https://app.salesxray.in") {
-                window.dispatchEvent(new CustomEvent("sx-iphone", { detail: { call } }));
+        let current = document
+        web.callAsyncJavaScript(CompanyPhone.dispatchCall, arguments: ["owner": owner, "call": call],
+                                in: nil, in: .page) { [weak self] result in
+            guard let self, self.document == current else { return }
+            guard case .success(let delivered) = result, delivered as? Bool == true else {
+                self.reset()
+                return
             }
-            """, arguments: ["call": call], in: nil, in: .page, completionHandler: nil)
+        }
     }
 }
