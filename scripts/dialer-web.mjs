@@ -206,6 +206,7 @@ edit("leads/native-phone.ts", "export async function forgetCall(", `export funct
 export async function forgetCall(`);
 edit("account-delete.tsx", 'import { forgetPerson } from "./shell/forget-device";', `import { forgetPerson } from "./shell/forget-device";
 import { accountClosed } from "./leads/native-phone";
+import { forgetTyped } from "./leads/typed-text";
 import { writesMirrored } from "./sync/write-queue";
 import { useWorkspaceAccess } from "./workspace-access";`);
 edit("account-delete.tsx", "  const [typed, setTyped]", `  const access = useWorkspaceAccess();
@@ -214,7 +215,8 @@ edit("account-delete.tsx", "  const [typed, setTyped]", `  const access = useWor
 edit("account-delete.tsx", 'if (step.state !== "ready" || sending) return;', 'if (step.state !== "ready" || sending || !person) return;');
 edit("account-delete.tsx", 'disabled={!matches || sending}', 'disabled={!matches || sending || !person}');
 edit("account-delete.tsx", "      if (response.ok) {", "      if (response.ok && (await response.clone().json()).closed === true) {");
-edit("account-delete.tsx", "        await forgetPerson();", `        await Promise.allSettled([forgetPerson(), writesMirrored()]);
+edit("account-delete.tsx", "        await forgetPerson();", `        forgetTyped();
+        await Promise.allSettled([forgetPerson(), writesMirrored()]);
         if (await accountClosed(person).then(() => true, () => false)) return;`);
 
 // This export uses the contact page for help. Neither shell loads the report

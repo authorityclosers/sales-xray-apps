@@ -626,6 +626,7 @@ public class DialerUpdateTest {
         assertTrue(prefs("sx_local_copies").edit().putString("items", copies.toString())
             .putLong("later:member", Long.MAX_VALUE).commit());
         js("const rows=['member:fixture','member:second','member2:fixture'].map(identity=>({identity,body:'note'}));"
+            + "localStorage.setItem('sx-draft:sample','draft');localStorage.setItem('sx.recents:fixture','recent');"
             + "localStorage.setItem('sx-writes:v1',JSON.stringify(rows));"
             + "const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const tx=db.result.transaction('queue','readwrite');"
             + "tx.objectStore('queue').put(rows,'list');tx.oncomplete=()=>{db.result.close();window.seeded=true}};"
@@ -637,6 +638,7 @@ public class DialerUpdateTest {
         js(submit + ".click()");
         waitFor("window.deleteAttempts===1 && !" + submit + ".disabled");
         assertTrue(new File(folder, "member").exists());
+        assertEquals("true", js("localStorage['sx-draft:sample']==='draft' && localStorage['sx.recents:fixture']==='recent'"));
         assertEquals(starts.toString(), prefs("sx_lead_dials").getString("rows", ""));
         assertEquals("3", js("JSON.parse(localStorage.getItem('sx-writes:v1')).length"));
         Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
@@ -647,6 +649,7 @@ public class DialerUpdateTest {
         waitFor("location.pathname.startsWith('/account-closed') && document.querySelector('[data-sx-feature=company_deletion_sign_in]')");
         assertFalse(prefs("sx_lead_dials").contains("closedPerson"));
         assertFalse(new File(folder, "member").exists());
+        assertEquals("true", js("!localStorage['sx-draft:sample'] && !localStorage['sx.recents:fixture']"));
         assertTrue(new File(folder, "member2").exists());
         assertEquals(1, new JSONArray(prefs("sx_local_copies").getString("items", "")).length());
         JSONArray kept = new JSONArray(prefs("sx_lead_dials").getString("rows", ""));
