@@ -11,7 +11,6 @@ import android.telecom.PhoneAccount;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
 import android.telephony.TelephonyManager;
-import android.webkit.CookieManager;
 import androidx.core.content.ContextCompat;
 import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
@@ -193,6 +192,7 @@ final class CallLogSync {
                     .remove(BACKFILL_UNTIL).remove(DEEP_AT).remove(DEEP_ID).putString(STATE, "never");
             }
             if (prefs.getString(DEVICE, null) == null) edit.putString(DEVICE, UUID.randomUUID().toString());
+            if (!BuildConfig.DIRECT && !wasOn && WorkSim.ready(context) == 1) edit.putString(WorkSim.MODE, "single");
             if (BuildConfig.DIRECT && (!wasOn || !chosen.isEmpty()))
                 edit.putString(SIM, chosen).putString(SIM_ALT, subscriptionOf(context, chosen));
         } else {
@@ -269,7 +269,7 @@ final class CallLogSync {
             status.put("message", CallLogHealth.message(status.optString("state")));
             status.put("fromMs", prefs.getLong(CONSENT_FROM, 0));
             String scope = prefs.getString("workspace_identity", "");
-            status.put("pending", new JSONArray(prefs.getString(OUTBOX + scope, "[]")).length());
+            status.put("pending", isOn(context) ? new JSONArray(prefs.getString(OUTBOX + scope, "[]")).length() : 0);
             // The read of the whole call history: going on (from where), and when it last finished.
             long deepAt = prefs.getLong(DEEP_AT, -1);
             status.put("deepAtMs", deepAt >= 0 ? deepAt : JSONObject.NULL);
@@ -645,6 +645,8 @@ final class CallLogSync {
                 boolean own = "outgoing".equals(direction) && CallLogRules.placedInApp(inApp, key, date)
                     && !TrackedCalls.nearPin(context, scope, number, date);
                 JSONObject call = new JSONObject();
+                // Stays in local storage only. Revalidate on replay after a line change.
+                call.put("localAccount", account);
                 call.put("log_id", String.valueOf(cursor.getLong(0)));
                 call.put("number", number);
                 call.put("started_at", CallLogRules.iso(date));
@@ -692,7 +694,7 @@ final class CallLogSync {
         // another workspace's queue never leaks through a retry. Ineligible rows stay on-device.
         calls.clear();
         try {
-            JSONArray eligible = PendingCallRules.eligible(outbox, numbers, floor);
+            JSONArray eligible = PendingCallRules.eligible(outbox, numbers, floor, BuildConfig.DIRECT ? null : line);
             for (int i = 0; i < eligible.length(); i++) {
                 JSONObject row = eligible.getJSONObject(i);
                 calls.add(row);
@@ -765,7 +767,7 @@ final class CallLogSync {
             done.remove(DEEP_AT).remove(DEEP_ID).putLong(DEEP_DONE, now);
         }
         if (!checkpoint(context, scope, epoch, done)) return state(context, "error");
-        if (rows == MAX_ROWS) enqueue(context);
+        if (rows == MAX_ROWS && CallLogRules.afterCursor(lastRow, lastRowId, from, fromId)) enqueue(context);
         return logged;
     }
 

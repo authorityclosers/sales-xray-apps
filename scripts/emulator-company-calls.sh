@@ -35,11 +35,14 @@ journey() {
 }
 journey firstStart
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+journey twoHundredLeadCallsAndOneHundredOthers
 journey pausedAndTwoLines
 adb shell pm revoke "$package" android.permission.READ_CALL_LOG
 journey revoked
-adb shell pm grant "$package" android.permission.READ_CALL_LOG
 adb reboot
 sleep 6
 wait_for_boot
+# The revoked state and outbox survive boot. Restore access on the running device.
+journey revoked
+adb shell pm grant "$package" android.permission.READ_CALL_LOG
 journey restored

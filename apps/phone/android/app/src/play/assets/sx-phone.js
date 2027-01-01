@@ -77,8 +77,14 @@
     document.body.appendChild(notice);
   }
   window.addEventListener("sx:call-log-health", function (event) { explain(event.detail); });
+  function catchUp() {
+    if (!signInPaths.test(location.pathname)) call("checkCallsNow").catch(function () {});
+  }
+  window.addEventListener("online", catchUp);
   call("callLogStatus").then(function (status) {
-    if (status.on) explain({ reason: status.state, message: status.message });
+    if (!status.on) return;
+    explain({ reason: status.state, message: status.message });
+    if (["signed_out", "other_company", "offline", "no_access"].includes(status.state)) catchUp();
   }).catch(function () {});
 
   // The status and navigation bars take the colours at the very top and bottom
@@ -153,8 +159,12 @@
 
   // A signed-out phone drops its lead-alert address, so no alert reaches it.
   var signInPaths = /^\/(login|register|auth)(\/|$)/;
+  var signingIn = false;
   function dropAlertsWhenSignedOut() {
-    if (signInPaths.test(location.pathname)) call("pushReset").catch(function () {});
+    var wasSigningIn = signingIn;
+    signingIn = signInPaths.test(location.pathname);
+    if (signingIn) call("pushReset").catch(function () {});
+    else if (wasSigningIn) catchUp();
   }
 
   window.__sxPhone = {

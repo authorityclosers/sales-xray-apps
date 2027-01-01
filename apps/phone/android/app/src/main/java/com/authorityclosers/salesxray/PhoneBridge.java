@@ -945,7 +945,7 @@ final class PhoneBridge {
     /**
      * The page shows a sign-in screen: this phone drops its alert address, so no alert reaches a signed-out phone.
      * Uploads and call logging ask the server who is signed in: without a session they wait, and they go on by
-     * themselves for the same person; for anyone else they turn off (AutoCapture.scan, CallLogSync.sync).
+     * themselves for the same person. A different company cannot claim pending calls.
      */
     private void pushReset() {
         if (BuildConfig.DIRECT) AutoCapture.signInShown(activity);

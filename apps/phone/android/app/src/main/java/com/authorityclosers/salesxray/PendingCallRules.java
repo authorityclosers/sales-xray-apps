@@ -58,10 +58,16 @@ final class PendingCallRules {
     }
 
     static JSONArray eligible(JSONArray saved, Map<String, String> numbers, long floor) throws JSONException {
+        return eligible(saved, numbers, floor, null);
+    }
+
+    static JSONArray eligible(JSONArray saved, Map<String, String> numbers, long floor, WorkSim line) throws JSONException {
         JSONArray selected = new JSONArray();
         for (int i = 0; i < saved.length(); i++) {
             JSONObject row = saved.getJSONObject(i);
             if (floor > 0 && CallLogRules.startedMs(row.optString("started_at")) < floor) continue;
+            // Older outboxes have no line evidence. A multi-line selection needs a fresh provider match.
+            if (line != null && !line.accepts(row.optString("localAccount"))) continue;
             String number = match(numbers, row.optString("number"));
             if (number == null) continue;
             JSONObject wire = new JSONObject().put("number", number);

@@ -74,7 +74,7 @@ final class CallLogHealth {
             case "battery": return "Battery limits may delay calls. Open the app to check now.";
             case "updated": return "App updated. Checking for calls you missed.";
             case "restarted": return "Phone restarted. Checking for calls you missed.";
-            case "choose_sim": return "Choose your work SIM. Make a call on it first if it isn’t listed.";
+            case "choose_sim": return "Make a call on your work SIM, then choose the most recently used line.";
             default: return "";
         }
     }

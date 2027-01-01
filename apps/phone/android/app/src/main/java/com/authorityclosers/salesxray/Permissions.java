@@ -7,11 +7,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
-/**
- * What this build declares. The Play build leaves out call history, direct
- * calling and all-files access (src/play/AndroidManifest.xml), so asking for
- * them would only fail; the features that need them are not offered there.
- */
+/** What the merged manifest actually declares for this install. */
 final class Permissions {
 
     private static volatile Set<String> declared;

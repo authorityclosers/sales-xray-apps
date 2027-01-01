@@ -4,10 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.os.Build;
-import android.provider.CallLog;
 import android.telephony.TelephonyManager;
-import java.text.DateFormat;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -17,7 +14,7 @@ import org.json.JSONObject;
 
 /** Read slot readiness without asking for phone state. Account ids stay in private storage.
  * Two slots do not mean two SIMs. When more than one line is possible the seller can
- * identify a line by making a call on it and selecting the time of that call. */
+ * identify the most recently used line without exposing any call time to the page. */
 final class WorkSim {
     static final String LINES = "lines_v1";
     static final String MODE = "line_mode";
@@ -88,7 +85,6 @@ final class WorkSim {
             JSONObject line = previous.getJSONObject(i);
             known.put(line.getString("account"), line);
         }
-        DateFormat clock = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
         while (cursor.moveToNext()) {
             String account = cursor.getString(0);
             long date = cursor.getLong(1);
@@ -98,7 +94,15 @@ final class WorkSim {
                 line = new JSONObject().put("account", account).put("id", UUID.randomUUID().toString());
                 known.put(account, line);
             }
-            if (date > line.optLong("date")) line.put("date", date).put("label", "Last call · " + clock.format(new Date(date)));
+            if (date > line.optLong("date")) line.put("date", date);
+        }
+        long recent = 0;
+        for (JSONObject line : known.values()) recent = Math.max(recent, line.optLong("date"));
+        int index = 0;
+        for (JSONObject line : known.values()) {
+            String label = "Line " + (++index);
+            if (line.optLong("date") == recent) label += " · Most recently used";
+            line.put("label", label);
         }
         return new WorkSim(ready, new JSONArray(known.values()), prefs.getString(CHOICE, ""));
     }

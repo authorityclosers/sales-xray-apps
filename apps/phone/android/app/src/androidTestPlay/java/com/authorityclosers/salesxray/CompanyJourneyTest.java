@@ -35,6 +35,7 @@ public class CompanyJourneyTest {
         final Set<String> received = new HashSet<>();
         long start;
         boolean rows = true;
+        boolean volume;
 
         Fixture() { super(c); start = CallLogSync.status(c).optLong("fromMs"); }
         @Override int ready() { return slots; }
@@ -47,7 +48,11 @@ public class CompanyJourneyTest {
         @Override Cursor history(String[] columns, long floor, long from, long id) {
             assertTrue(floor >= start);
             MatrixCursor result = new MatrixCursor(columns);
-            if (rows) {
+            if (volume) {
+                // In every group of three, two lead calls and one unrelated call share a timestamp.
+                for (int n = 0; n < 300; n++)
+                    result.addRow(new Object[]{100 + n, n % 3 == 2 ? OTHER : LEAD, start, 15, 1, "line-a"});
+            } else if (rows) {
                 result.addRow(new Object[]{1, LEAD, start - 1, 31, 2, "line-a"});
                 result.addRow(new Object[]{2, LEAD, start, 33, 2, "line-a"});
                 result.addRow(new Object[]{3, OTHER, start + 1, 35, 1, "line-a"});
@@ -82,6 +87,19 @@ public class CompanyJourneyTest {
                 assertEquals("/v1/lead-desk/phone-log", path);
                 posts++;
                 JSONArray calls = request.getJSONArray("calls");
+                if (volume) {
+                    assertEquals(100, calls.length());
+                    int added = 0;
+                    for (int i = 0; i < calls.length(); i++) {
+                        JSONObject call = calls.getJSONObject(i);
+                        assertTrue(LEAD.equals(call.getString("number")));
+                        assertFalse(call.has("localAccount"));
+                        assertTrue((call.getInt("log_id") - 100) % 3 != 2);
+                        if (received.add(PendingCallRules.key(call))) added++;
+                    }
+                    return new CallLogSync.Response(200, new JSONObject().put("logged", added)
+                        .put("already", calls.length() - added).put("skipped", 0).toString());
+                }
                 assertEquals(1, calls.length());
                 JSONObject call = calls.getJSONObject(0);
                 assertTrue(LEAD.equals(call.getString("number")));
@@ -143,6 +161,17 @@ public class CompanyJourneyTest {
         assertTrue(CallLogSync.status(c).optLong("fromMs") > f.start);
     }
 
+    @Test public void twoHundredLeadCallsAndOneHundredOthers() throws Exception {
+        Fixture f = new Fixture();
+        f.volume = true;
+        CallLogSync.run(c, 0, f);
+        assertEquals(2, f.posts);
+        assertEquals(200, f.received.size());
+        CallLogSync.run(c, 365, f);
+        assertEquals(200, f.received.size());
+        assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
+    }
+
     @Test public void pausedAndTwoLines() throws Exception {
         Fixture f = new Fixture();
         f.slots = 2;
@@ -174,8 +203,8 @@ public class CompanyJourneyTest {
         assertTrue(f.received.isEmpty());
         f.workspace = "workspace";
         f.rows = false;
-        CallLogSync.run(c, 0, f);
-        assertEquals(1, f.received.size());
+        JSONObject result = CallLogSync.run(c, 0, f);
+        assertEquals("State " + result.optString("state") + ", posts " + f.posts + ", beats " + f.beats, 1, f.received.size());
         assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
         f.rows = true;
         CallLogSync.run(c, 365, f);
@@ -195,14 +224,15 @@ public class CompanyJourneyTest {
     }
 
     @Test public void restored() throws Exception {
+        assertTrue("History permission restored", CallLogSync.hasHistoryAccess(c));
         assertTrue(CallLogSync.isOn(c));
         assertEquals("chosen", CallLogHealth.read(c).getString("sim"));
         assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
         Fixture f = new Fixture();
         f.slots = 2;
         f.rows = false;
-        CallLogSync.run(c, 0, f);
-        assertEquals(1, f.received.size());
+        JSONObject result = CallLogSync.run(c, 0, f);
+        assertEquals("State " + result.optString("state") + ", posts " + f.posts + ", beats " + f.beats, 1, f.received.size());
         assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
         CallLogSync.run(c, 0, f);
         assertEquals(1, f.posts);

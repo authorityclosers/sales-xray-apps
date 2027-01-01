@@ -69,6 +69,20 @@ public class CompanyCallsTest {
         assertEquals(0, PendingCallRules.eligible(rows, Collections.emptyMap(), 1001).length());
     }
 
+    @Test public void replayChecksTheCurrentLineAndStripsLocalMetadata() throws Exception {
+        JSONArray lines = new JSONArray().put(new JSONObject().put("id", "selected").put("account", "work"));
+        WorkSim line = new WorkSim(2, lines, "selected");
+        String lead = "6".repeat(10);
+        Map<String, String> book = Collections.singletonMap(lead, lead);
+        JSONArray rows = new JSONArray();
+        for (String id : new String[]{"work", "other", ""}) {
+            rows.put(new JSONObject().put("number", lead).put("localAccount", id).put("started_at", CallLogRules.iso(2)));
+        }
+        JSONArray wire = PendingCallRules.eligible(rows, book, 1, line);
+        assertEquals(1, wire.length());
+        assertFalse(wire.getJSONObject(0).has("localAccount"));
+    }
+
     @Test public void mixedAcknowledgementKeepsAnUnresolvedLead() throws Exception {
         JSONArray batch = new JSONArray();
         for (String id : new String[]{"a", "b"}) batch.put(new JSONObject().put("log_id", id).put("started_at", "now"));
