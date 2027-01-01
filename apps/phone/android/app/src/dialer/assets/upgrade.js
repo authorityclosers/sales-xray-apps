@@ -1,7 +1,7 @@
 // Run in an empty same-origin document, before the first company page or queue reader.
 (async () => {
   const store = localStorage;
-  const done = "sx.dialer.migrated.v1";
+  const done = "sx.dialer.migrated.v2";
   // A 154 start has no command id. Retry the comparison until the native commit succeeds.
   const legacy = typeof checkLegacy !== "undefined" && checkLegacy;
   const removed = typeof closedPerson === "string" && closedPerson;
@@ -85,6 +85,13 @@
         }
       };
     };
+  });
+  // Old attachments were not scoped to a seller. Do not open the app until
+  // deletion has finished, including on phones with the earlier migration marker.
+  if (!migrated) await new Promise((resolve, reject) => {
+    const deletion = indexedDB.deleteDatabase("sx-outbox");
+    deletion.onerror = deletion.onblocked = () => reject(new Error("outbox cleanup failed"));
+    deletion.onsuccess = resolve;
   });
   store.setItem(done, "1");
   if (store.getItem(done) !== "1") throw new Error("migration marker missing");

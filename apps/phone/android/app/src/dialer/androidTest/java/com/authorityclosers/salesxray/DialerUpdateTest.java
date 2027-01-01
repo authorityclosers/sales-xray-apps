@@ -111,6 +111,12 @@ public class DialerUpdateTest {
             + "db.onsuccess=()=>{const tx=db.result.transaction('queue','readwrite');tx.objectStore('queue').put(writes,'list');"
             + "tx.oncomplete=()=>{db.result.close();window.seeded=true}}");
         waitFor("window.seeded");
+        js("const outbox=indexedDB.open('sx-outbox',1);"
+            + "outbox.onupgradeneeded=()=>outbox.result.createObjectStore('items',{keyPath:'id'});"
+            + "outbox.onsuccess=()=>{const tx=outbox.result.transaction('items','readwrite');"
+            + "tx.objectStore('items').put({kind:'bug',at:Date.now(),id:'other',body:{screenshot:'image-A',voice:'audio-A'}});"
+            + "tx.oncomplete=()=>{outbox.result.close();window.outboxSeeded=true}}");
+        waitFor("window.outboxSeeded");
         CookieManager cookies = CookieManager.getInstance();
         cookies.setCookie(SITE + "/", "sx_fixture=present; Max-Age=3600; Path=/; Secure; HttpOnly");
         cookies.flush();
@@ -311,7 +317,7 @@ public class DialerUpdateTest {
         resume();
         SystemClock.sleep(750);
         assertEquals("true", js("location.pathname==='/' && !window.SXPhone && !window.__sxPhone"
-            + " && !localStorage.getItem('sx.dialer.migrated.v1') && document.body.innerText.includes('Try again')"));
+            + " && !localStorage.getItem('sx.dialer.migrated.v2') && document.body.innerText.includes('Try again')"));
     }
 
     @Test public void stalledCleanup() throws Exception {
@@ -369,6 +375,8 @@ public class DialerUpdateTest {
         assertTrue("session persisted", cookie != null && cookie.contains("sx_fixture=present"));
         launch();
         waitFor("navigator.userAgent.includes('SalesXrayApp/1.0.219 SalesXrayCompany/1')");
+        js("indexedDB.databases().then(list=>window.outboxGone=!list.some(d=>d.name==='sx-outbox'))");
+        waitFor("window.outboxGone");
         waitFor("SXPhone.callLogHealth().state==='unsupported'");
         waitFor("JSON.parse(localStorage.getItem('sx.last-access')).choices.selected_tenant_id==='fixture'");
         waitFor("!localStorage.getItem('sx.recordingLine.today') && !localStorage.getItem('sx-writes:v1').includes('old')");
@@ -405,6 +413,9 @@ public class DialerUpdateTest {
             waitFor("location.pathname.startsWith('/leads') && " + QUESTION + "===1");
         }
         assertEquals("true", js("!document.querySelector('#company-login') && !checks.some(p=>p.startsWith('/v1/auth/'))"));
+        js("window.dispatchEvent(new Event('online'));window.dispatchEvent(new CustomEvent('sales-xray:report-problem'))");
+        SystemClock.sleep(500);
+        assertEquals("true", js("!checks.some(p=>p.includes('bug-reports')||p.includes('feedback'))"));
         if (!tracked && !queuedLegacy()) {
             assertEquals("true", js("!sessionStorage.callRequests && !sessionStorage.savedNote"));
             return;

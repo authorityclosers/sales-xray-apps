@@ -30,6 +30,18 @@ test("the phone reports unsupported before and after a repeated page load", () =
   assert.deepEqual(events, ["resume"]);
 });
 
+function database(open) {
+  return {
+    open: () => open,
+    deleteDatabase(name) {
+      assert.equal(name, "sx-outbox");
+      const request = {};
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  };
+}
+
 test("cleanup waits for a durable mirror write and does not delete later edits", async () => {
   const old = [{url: "/v1/lead-desk/leads/id/calls/phone", body: "old duration"}, {url: "/v1/lead-desk/phone-log"}, {url: "/calls/phone/?retry=1"}];
   const edits = [{url: "/leads/id/dispose"}, {url: "/leads/id/notes"}];
@@ -43,12 +55,12 @@ test("cleanup waits for a durable mirror write and does not delete later edits",
   const read = { result: rows };
   const tx = { objectStore: () => ({ get: () => read, put: value => { mirror = value; } }) };
   const open = { result: { transaction: () => tx, close() {} } };
-  const indexedDB = { open: () => open };
+  const indexedDB = database(open);
   const run = () => vm.runInNewContext(script("upgrade"), { localStorage, indexedDB });
   const pending = run();
   open.onsuccess();
   read.onsuccess();
-  assert.equal(localStorage["sx.dialer.migrated.v1"], undefined);
+  assert.equal(localStorage["sx.dialer.migrated.v2"], undefined);
   tx.oncomplete();
   await pending;
   assert.deepEqual(mirror, edits);
@@ -87,7 +99,7 @@ test("logged calls survive both queues without measurements and identify only th
     for (let attempt = 0; attempt < 2; attempt++) {
       // The process can stop between the web marker and the native commit.
       const pending = vm.runInNewContext(script("upgrade"), {
-        localStorage, indexedDB: { open: () => open }, checkLegacy: true,
+        localStorage, indexedDB: database(open), checkLegacy: true,
       });
       open.onsuccess();
       read.onsuccess();
@@ -110,7 +122,7 @@ test("an unreadable local queue cannot strand a valid mirror and other drafts", 
   let mirror;
   const tx = {objectStore: () => ({get: () => read, put: rows => { mirror = rows; }})};
   const open = {result: {transaction: () => tx, close() {}}};
-  const migrated = vm.runInNewContext(script("upgrade"), {localStorage, indexedDB: {open: () => open}});
+  const migrated = vm.runInNewContext(script("upgrade"), {localStorage, indexedDB: database(open)});
   open.onsuccess();
   read.onsuccess();
   tx.oncomplete();
@@ -162,7 +174,7 @@ test("failed saves cannot open the first page and a retry finishes before openin
     }, close() {} } };
     let opened = 0;
     async function boot() {
-      const pending = vm.runInNewContext(script("upgrade"), {localStorage, indexedDB: {open: () => open}});
+      const pending = vm.runInNewContext(script("upgrade"), {localStorage, indexedDB: database(open)});
       if (!fail || failure !== "local") {
         open.onsuccess();
         if (!fail || failure !== "transaction") {
@@ -176,7 +188,7 @@ test("failed saves cannot open the first page and a retry finishes before openin
     }
     await assert.rejects(boot());
     assert.equal(opened, 0);
-    assert.equal(localStorage["sx.dialer.migrated.v1"], undefined);
+    assert.equal(localStorage["sx.dialer.migrated.v2"], undefined);
     fail = false;
     await boot();
     assert.deepEqual(mirror, [old[1]]);
@@ -216,7 +228,7 @@ test("account closure removes only that seller across companies in both queues, 
     identity, url: "/notes", body: identity, state: "waiting",
   }));
   const localStorage = {
-    "sx.dialer.migrated.v1": "1", "sx-writes:v1": JSON.stringify(rows),
+    "sx.dialer.migrated.v2": "1", "sx-writes:v1": JSON.stringify(rows),
     getItem(k) { return this[k]; }, setItem(k, v) { this[k] = v; },
   };
   const read = { result: [...rows, { identity: "another:one", body: "mirror only" }] };
@@ -225,7 +237,7 @@ test("account closure removes only that seller across companies in both queues, 
   const tx = { objectStore: () => ({ get: () => read, put: rows => { write = rows; } }) };
   const open = { result: { transaction: () => tx, close() {} } };
   const run = closedPerson => vm.runInNewContext(script("upgrade"), {
-    localStorage, indexedDB: { open: () => open }, closedPerson,
+    localStorage, indexedDB: database(open), closedPerson,
   });
   await run("");
   assert.equal(open.onsuccess, undefined);
@@ -247,4 +259,34 @@ test("account closure removes only that seller across companies in both queues, 
       assert.deepEqual(read.result, kept);
     }
   }
+});
+
+test("the next seller cannot resume an old attachment outbox, even after interruption", async () => {
+  const localStorage = {
+    "sx.dialer.migrated.v1": "1",
+    getItem(k) { return this[k]; }, setItem(k, v) { this[k] = v; },
+  };
+  const outbox = [{ kind: "bug", body: { screenshot: "image-A", voice: "audio-A" } }];
+  const sent = [];
+  for (const event of ["onblocked", "onerror", "onsuccess"]) {
+    const deletion = {};
+    const tx = { objectStore: () => ({ get: () => ({}) }) };
+    const open = { result: { transaction: () => tx, close() {} } };
+    const indexedDB = { open: () => open, deleteDatabase(name) {
+      assert.equal(name, "sx-outbox");
+      return deletion;
+    } };
+    const firstPage = vm.runInNewContext(script("upgrade"), { localStorage, indexedDB })
+      .then(() => sent.push(...outbox.map(item => ({ seller: "B", item }))));
+    if (open.onsuccess) { open.onsuccess(); tx.oncomplete(); }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sent, []);
+    assert.equal(localStorage["sx.dialer.migrated.v2"], undefined);
+    if (event === "onsuccess") outbox.length = 0;
+    deletion[event]();
+    if (event !== "onsuccess") await assert.rejects(firstPage);
+    else await firstPage;
+  }
+  assert.equal(localStorage["sx.dialer.migrated.v2"], "1");
+  assert.deepEqual(sent, []);
 });
