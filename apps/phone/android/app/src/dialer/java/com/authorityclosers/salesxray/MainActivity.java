@@ -266,6 +266,15 @@ public class MainActivity extends BridgeActivity {
                         if (preparing || pageFailed) return true;
                         Uri url = request.getUrl();
                         if (!request.isForMainFrame()) return true;
+                        if (DialerRoutes.appUpdate(url.toString(), request.hasGesture(), request.isRedirect(), request.getMethod())) {
+                            try {
+                                startActivity(new Intent(Intent.ACTION_VIEW, url).setPackage("com.android.vending"));
+                            } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                                android.widget.Toast.makeText(MainActivity.this, "Couldn’t open Google Play.",
+                                    android.widget.Toast.LENGTH_SHORT).show();
+                            }
+                            return true;
+                        }
                         if (supportEmail(url)) return true;
                         if (!url.toString().startsWith(site + "/")) return true;
                         if (google.intercept(url, view)) return true;

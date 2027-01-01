@@ -56,6 +56,19 @@ public class DialerRoutesTest {
         assertNull(DialerRoutes.withChannel(prefix + rest, "</ScRiPt>"));
     }
 
+    @Test public void appUpdateOnlyOpensOurListingFromATap() {
+        String listing = "https://play.google.com/store/apps/details?id=com.authorityclosers.salesxray";
+        assertTrue(DialerRoutes.appUpdate(listing, true, false, "GET"));
+        assertFalse(DialerRoutes.appUpdate(listing, false, false, "GET"));
+        assertFalse(DialerRoutes.appUpdate(listing, true, true, "GET"));
+        assertFalse(DialerRoutes.appUpdate(listing, true, false, "POST"));
+        assertNull(DialerRoutes.link(listing, SITE));
+        for (String url : new String[]{null, listing + ".dev", listing + "&id=other", listing + "#other",
+                listing.replace("play.google.com", "play.google.com.example"), listing.replace("https:", "http:"),
+                "market://details?id=com.authorityclosers.salesxray", "intent://open"})
+            assertFalse(url, DialerRoutes.appUpdate(url, true, false, "GET"));
+    }
+
     @Test public void noOtherPageOrActionIsDispatched() {
         for (String path : new String[]{"/chats", "/review", "/settings/apps", "/apps", "/analysis/new",
                 "/analysis/calls?view=reports", "/analysis/calls/" + ID, "/ask-dipak", "/coaching",

@@ -53,6 +53,11 @@ final class DialerRoutes {
         return html.substring(0, head + 6) + "<script>" + script + "</script>" + html.substring(head + 6);
     }
 
+    static boolean appUpdate(String url, boolean gesture, boolean redirect, String method) {
+        return gesture && !redirect && "GET".equals(method)
+            && "https://play.google.com/store/apps/details?id=com.authorityclosers.salesxray".equals(url);
+    }
+
     static boolean auth(String url, String site) {
         if (site == null || !url.startsWith(site + "/")) return false;
         try {
