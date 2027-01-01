@@ -575,7 +575,7 @@ final class CallLogSync {
         synchronized (SCOPE_LOCK) {
             SharedPreferences prefs = prefs(context);
             if (!BuildConfig.DIRECT && !isOn(context)) return;
-            String line = CallLogRules.inAppLine(number, startedMs);
+            String line = BuildConfig.DIRECT ? CallLogRules.inAppLine(number, startedMs) : CaptureRules.canonicalPhone(number) + "," + startedMs;
             if (!prefs.edit().putString(IN_APP, CallLogRules.keepInApp(prefs.getString(IN_APP, ""), line, System.currentTimeMillis())).commit())
                 throw new IllegalStateException("call_pin_not_saved");
         }
@@ -770,7 +770,7 @@ final class CallLogSync {
     private static int sync(Context context, int lookBackDays, CallLogSource source, Response book, String scope, long epoch, LeadIndex local) {
         SharedPreferences prefs = prefs(context);
         if (!hasHistoryAccess(context)) return state(context, epoch, "no_access");
-        Map<String, String> numbers = new HashMap<>();
+        LeadBook leads;
         String person;
         int[] workDays = new int[0];
         int workStart = 0;
@@ -791,15 +791,10 @@ final class CallLogSync {
                     workEnd = end;
                 }
             }
-            JSONArray list = json.getJSONArray("numbers");
-            for (int i = 0; i < list.length(); i++) {
-                String number = list.optString(i);
-                String key = CaptureRules.canonicalPhone(number);
-                if (!key.isEmpty()) numbers.putIfAbsent(key, number);
-            }
+            leads = new LeadBook(json);
             if (local == null && !BuildConfig.DIRECT) {
                 String cache = null;
-                try { cache = LeadIndex.build(scope, numbers.keySet(), hours); }
+                try { cache = LeadIndex.build(scope, leads.since, hours); }
                 catch (Exception unavailable) { /* Online matching still works without secure storage. */ }
                 synchronized (SCOPE_LOCK) {
                     if (!checkpoint(context, scope, epoch, prefs.edit().putString(LeadIndex.KEY, cache))) return 0;
@@ -940,10 +935,10 @@ final class CallLogSync {
                 boolean workLine = BuildConfig.DIRECT && !sim.isEmpty()
                     ? CallLogRules.onWorkSim(account, sim, alt) : line.accepts(account);
                 if (!workLine) continue;
-                String key = CallLogRules.key(cursor.getString(1));
+                String key = BuildConfig.DIRECT ? CallLogRules.key(cursor.getString(1)) : CaptureRules.canonicalPhone(cursor.getString(1));
                 // A number that is not a lead's never leaves the phone. A real
                 // conversation with one is kept here to offer "Save as lead?".
-                String number = local == null ? PendingCallRules.match(numbers, cursor.getString(1)) : local.match(cursor.getString(1));
+                String number = local == null ? leads.match(cursor.getString(1), date) : local.match(cursor.getString(1), date);
                 if (number == null) {
                     // A row read before (a look back) was already offered as "Save as lead?" once.
                     if (date > since && !"play".equals(Permissions.store(context)) && CallLogRules.worthSaving(key, direction, cursor.getLong(3), notLeads)) {
@@ -1006,7 +1001,7 @@ final class CallLogSync {
         try {
             JSONArray saved = new JSONArray(prefs.getString(outboxKey, "[]"));
             if (local == null && !BuildConfig.DIRECT)
-                saved = PendingCallRules.merge(saved, new JSONArray(prefs.getString(PROVISIONAL, "[]")));
+                saved = PendingCallRules.merge(saved, leads.eligible(new JSONArray(prefs.getString(PROVISIONAL, "[]"))));
             outbox = PendingCallRules.merge(saved, new JSONArray(calls));
         } catch (JSONException corrupt) {
             // Preserve unreadable storage for recovery; never advance the cursor over it.
@@ -1022,7 +1017,7 @@ final class CallLogSync {
         // another workspace's queue never leaks through a retry. Ineligible rows stay on-device.
         calls.clear();
         try {
-            JSONArray eligible = PendingCallRules.eligible(outbox, numbers, consent, BuildConfig.DIRECT ? null : line);
+            JSONArray eligible = PendingCallRules.eligible(leads.eligible(outbox), leads.numbers, consent, BuildConfig.DIRECT ? null : line);
             for (int i = 0; i < eligible.length(); i++) {
                 JSONObject row = eligible.getJSONObject(i);
                 calls.add(row);

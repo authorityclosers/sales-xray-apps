@@ -68,6 +68,7 @@ sleep 6
 wait_for_boot
 journey offlineReceiptAfterReboot
 journey clockSetBackBeforeConsent
+journey leadAssignmentAppliesToEveryCheck
 journey dailyRepairAndRecentChecks
 journey twoReadyLines
 journey removedLineStillNeedsChoice

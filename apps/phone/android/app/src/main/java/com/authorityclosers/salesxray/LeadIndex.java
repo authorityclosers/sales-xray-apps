@@ -11,8 +11,7 @@ import androidx.work.OneTimeWorkRequest;
 import androidx.work.WorkManager;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import javax.crypto.KeyGenerator;
@@ -28,11 +27,12 @@ final class LeadIndex {
     private static final String ALIAS = "sx-work-call-match";
     static final long TTL = TimeUnit.HOURS.toMillis(24);
     private final Mac mac;
-    private final Set<String> tags = new HashSet<>();
+    private final JSONObject tags;
     final JSONObject snapshot;
 
     private LeadIndex(JSONObject data) throws Exception {
         snapshot = data;
+        tags = data.getJSONObject("tags");
         KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
         keys.load(null);
         SecretKey key = (SecretKey) keys.getKey(ALIAS, null);
@@ -53,18 +53,20 @@ final class LeadIndex {
         return Base64.encodeToString(mac.doFinal(canonical.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
     }
 
-    String match(String raw) {
+    String match(String raw, long date) {
         String canonical = CaptureRules.canonicalPhone(raw);
-        return !canonical.isEmpty() && tags.contains(tag(canonical)) ? canonical : null;
+        long start = tags.optLong(tag(canonical), -1);
+        return !canonical.isEmpty() && start > 0 && date >= start ? canonical : null;
     }
 
-    static String build(String scope, Set<String> numbers, JSONObject hours) throws Exception {
+    static String build(String scope, Map<String, Long> numbers, JSONObject hours) throws Exception {
         JSONObject data = new JSONObject().put("scope", scope).put("salt", UUID.randomUUID().toString())
-            .put("time", System.currentTimeMillis()).put("elapsed", SystemClock.elapsedRealtime())
+            .put("tags", new JSONObject()).put("time", System.currentTimeMillis()).put("elapsed", SystemClock.elapsedRealtime())
             .put("person_id", scope.substring(scope.indexOf(':') + 1)).put("numbers", new JSONArray()).put("work_hours", hours);
         LeadIndex index = new LeadIndex(data);
-        for (String number : numbers) index.tags.add(index.tag(number));
-        return data.put("tags", new JSONArray(index.tags)).toString();
+        for (Map.Entry<String, Long> entry : numbers.entrySet())
+            index.tags.put(index.tag(entry.getKey()), entry.getValue());
+        return data.toString();
     }
 
     static boolean valid(long at, long now, long elapsed, long uptime) {
@@ -79,10 +81,7 @@ final class LeadIndex {
         try {
             JSONObject data = new JSONObject(p.getString(KEY, "{}"));
             if (!scope.equals(data.getString("scope")) || expired(data)) return null;
-            LeadIndex index = new LeadIndex(data);
-            JSONArray tags = data.getJSONArray("tags");
-            for (int i = 0; i < tags.length(); i++) index.tags.add(tags.getString(i));
-            return index;
+            return new LeadIndex(data);
         } catch (Exception unavailable) { return null; }
     }
 

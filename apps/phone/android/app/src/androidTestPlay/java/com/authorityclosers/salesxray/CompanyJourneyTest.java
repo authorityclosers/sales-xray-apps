@@ -42,7 +42,7 @@ public class CompanyJourneyTest {
         long start;
         boolean rows = true;
         boolean volume, noAccounts, clockBack;
-        long latest, queriedFrom;
+        long latest, queriedFrom, assigned = 1;
         int localRow;
         CountDownLatch reading, resume;
 
@@ -96,6 +96,7 @@ public class CompanyJourneyTest {
             try {
                 JSONObject book = new JSONObject().put("tenant_id", workspace).put("person_id", person)
                     .put("organisation_workspace", true).put("numbers", new JSONArray().put(LEAD));
+                if (assigned > 0) book.put("since", new JSONObject().put(LEAD, assigned));
                 return new CallLogSync.Response(bookCode, bookCode == 200 ? book.toString() : null);
             } catch (Exception e) { throw new AssertionError(e); }
         }
@@ -365,6 +366,35 @@ public class CompanyJourneyTest {
         after.latest = 0;
         assertEquals("clock", CallLogSync.run(c, 365, after).getString("state"));
         assertEquals(1, after.posts);
+    }
+
+    @Test public void leadAssignmentAppliesToEveryCheck() throws Exception {
+        CallLogSync.setOn(c, false, "");
+        enable();
+        Fixture f = new Fixture();
+        f.assigned = 0;
+        worker(f);
+        f.assigned = f.start + 1;
+        CallLogSync.run(c, 365, f);
+        Fixture local = new Fixture();
+        local.localRow = 8;
+        assertFalse(CallLogSync.providerChanged(c, local));
+        assertEquals(0, f.posts + CallLogHealth.read(c).getInt("waiting"));
+        f.assigned = f.start;
+        f.sendCode = 503;
+        CallLogSync.run(c, 365, f);
+        assertEquals(1, f.posts);
+        assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+        f.rows = false;
+        f.sendCode = 200;
+        f.assigned = f.start + 1;
+        worker(f);
+        f.assigned = 0;
+        worker(f);
+        assertEquals(1, f.posts);
+        f.assigned = f.start;
+        worker(f);
+        assertEquals(1, f.received.size());
     }
 
     @Test public void dailyRepairAndRecentChecks() throws Exception {
