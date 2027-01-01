@@ -41,6 +41,10 @@ public class MainActivity extends BridgeActivity {
     private boolean painted;
     private boolean firstPage = true;
     private volatile boolean preparing = true;
+    private final android.os.Handler startup = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable timeout = () -> {
+        if (preparing) unavailable();
+    };
 
     // The shell uses Array.findLast (97), Object.hasOwn and crypto.randomUUID.
     static boolean supportedProvider(String version) {
@@ -107,15 +111,24 @@ public class MainActivity extends BridgeActivity {
         if (pageFailed || isDestroyed()) return;
         pageFailed = true;
         pageReady = false;
-        phone.close();
+        startup.removeCallbacks(timeout);
+        if (phone != null) phone.close();
         phone = null;
         google = null;
         setContentView(R.layout.dialer_webview_update);
         findViewById(R.id.webview_store).setVisibility(android.view.View.GONE);
         android.widget.TextView hint = findViewById(R.id.webview_message);
         hint.setText(message);
-        // Start at the embedded home page without replaying a sign-in POST.
-        findViewById(R.id.webview_retry).setOnClickListener(button -> recreate());
+        SafeArea.apply(this);
+        findViewById(R.id.webview_retry).setOnClickListener(button -> {
+            if (((DialerApplication) getApplication()).ready()) {
+                recreate();
+            } else {
+                // A failed preferences commit can leave unsaved changes in memory.
+                startActivity(Intent.makeRestartActivityTask(getComponentName()));
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }
+        });
         painted = true;
     }
 
@@ -135,11 +148,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void unavailable() {
-        android.widget.TextView hint = new android.widget.TextView(this);
-        hint.setText("Couldn’t finish updating this phone. Check available storage and restart the app.");
-        hint.setGravity(android.view.Gravity.CENTER);
-        setContentView(hint);
-        painted = true;
+        showRetry("Couldn’t finish updating this phone. Check available storage and try again.");
     }
 
     @Override public void onCreate(Bundle savedInstanceState) {
@@ -198,11 +207,14 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         DialerApplication app = (DialerApplication) getApplication();
-        String html = "<!doctype html><meta name=viewport content='width=device-width'><body><script>"
-            + "function prepare(){const checkLegacy=" + app.checkLegacy() + ";" + cleanup
+        String html = "<!doctype html><meta name=viewport content='width=device-width'>"
+            + "<style>html{color-scheme:light dark}body{font:1rem sans-serif;text-align:center;margin:25vh 24px}"
+            + "button{font:inherit;min-height:48px}</style><body>Getting ready…<script>"
+            + "function prepare(){document.body.textContent='Getting ready…';const checkLegacy=" + app.checkLegacy() + ";" + cleanup
             + ".then(calls=>SXUpgrade.postMessage('complete:'+JSON.stringify(calls))).catch(()=>{"
-            + "document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
-            + "<button onclick=prepare()>Try again</button>'})}prepare()</script>";
+            + "SXUpgrade.postMessage('failed');document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
+            + "<button onclick=retry()>Try again</button>'})}"
+            + "function retry(){SXUpgrade.postMessage('retry');prepare()}prepare()</script>";
         byte[] preparation = html.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         takeOpen(getIntent());
         getBridge()
@@ -332,7 +344,18 @@ public class MainActivity extends BridgeActivity {
         WebViewCompat.addWebMessageListener(webView, "SXUpgrade", java.util.Collections.singleton(site),
             (view, message, origin, main, reply) -> {
                 String data = message.getData();
-                if (pageFailed || !preparing || !main || data == null || !data.startsWith("complete:")) return;
+                if (pageFailed || isDestroyed() || !preparing || !main || data == null) return;
+                if ("failed".equals(data)) {
+                    startup.removeCallbacks(timeout);
+                    return;
+                }
+                if ("retry".equals(data)) {
+                    startup.removeCallbacks(timeout);
+                    startup.postDelayed(timeout, 15_000);
+                    return;
+                }
+                if (!data.startsWith("complete:")) return;
+                startup.removeCallbacks(timeout);
                 WebViewCompat.removeWebMessageListener(webView, "SXUpgrade");
                 if (!app.finishLegacy(data.substring("complete:".length()))) {
                     unavailable();
@@ -346,6 +369,7 @@ public class MainActivity extends BridgeActivity {
                 google.take(getIntent());
                 webView.postDelayed(updates::start, 4000);
             });
+        startup.postDelayed(timeout, 15_000);
         webView.prepare(site + "/");
         webView.post(() -> SystemBarColors.restore(this));
     }
@@ -397,6 +421,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        startup.removeCallbacks(timeout);
         if (phone != null) phone.close();
         if (updates != null) updates.stop();
         super.onDestroy();

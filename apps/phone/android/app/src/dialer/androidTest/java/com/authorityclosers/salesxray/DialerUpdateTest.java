@@ -288,7 +288,7 @@ public class DialerUpdateTest {
         }
     }
 
-    @Test public void failedCleanup() throws Exception {
+    private void blockedCleanup() throws Exception {
         // An incompatible queue cannot be upgraded. Neither a shortcut nor a second intent may bypass it.
         test.runOnMainSync(() -> {
             web = new WebView(app);
@@ -309,6 +309,33 @@ public class DialerUpdateTest {
         SystemClock.sleep(750);
         assertEquals("true", js("location.pathname==='/' && !window.SXPhone && !window.__sxPhone"
             + " && !localStorage.getItem('sx.dialer.migrated.v1') && document.body.innerText.includes('Try again')"));
+    }
+
+    @Test public void stalledCleanup() throws Exception {
+        blockedCleanup();
+        js("indexedDB.open=()=>({});document.querySelector('button').click()");
+        waitFor("document.body.innerText.includes('Getting ready…') && !window.SXPhone");
+        android.view.View[] retry = new android.view.View[1];
+        for (int i = 0; i < 200 && retry[0] == null; i++) {
+            SystemClock.sleep(100);
+            test.runOnMainSync(() -> retry[0] = activity.findViewById(R.id.webview_retry));
+        }
+        assertNotNull("Retry after stalled storage", retry[0]);
+        js("SXUpgrade.postMessage('complete:[]')");
+        SystemClock.sleep(250);
+        assertEquals("true", js("location.pathname==='/' && !window.SXPhone"));
+        js("indexedDB.deleteDatabase('sx-writes').onsuccess=()=>window.repaired=true");
+        waitFor("window.repaired");
+        Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
+        test.runOnMainSync(() -> assertTrue(retry[0].isShown() && retry[0].performClick()));
+        MainActivity again = (MainActivity) test.waitForMonitorWithTimeout(monitor, 15000);
+        assertNotNull(again);
+        test.runOnMainSync(() -> web = again.getBridge().getWebView());
+        waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function'");
+    }
+
+    @Test public void failedCleanup() throws Exception {
+        blockedCleanup();
         js("const repair=indexedDB.deleteDatabase('sx-writes');repair.onsuccess=()=>document.querySelector('button').click()");
         waitFor("location.pathname.startsWith('/leads') && typeof window.SXPhone?.callLogHealth==='function'");
     }

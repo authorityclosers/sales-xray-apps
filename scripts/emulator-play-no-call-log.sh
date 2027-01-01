@@ -69,6 +69,8 @@ exercise failedDialSave NativeSaveTest
 adb shell pm clear "$package"
 exercise failedCleanup
 adb shell pm clear "$package"
+exercise stalledCleanup
+adb shell pm clear "$package"
 exercise routes
 adb shell pm clear "$package"
 exercise offlineNavigation
