@@ -83,15 +83,15 @@ shot=$!
 exercise cancelAfterRestart
 kill "$trace" "$shot" 2>/dev/null || true
 for theme in no yes; do
+  adb shell input keyevent KEYCODE_HOME
   adb shell cmd uimode night "$theme"
   adb shell am force-stop "$package"
-  adb shell am start -W "$package/.MainActivity" >/dev/null
-  sleep 12
-  adb shell dumpsys window | grep 'mCurrentFocus' > "$out/focus-$theme.txt"
+  version=offline-$theme
+  exercise offlineStart
+  adb pull "/sdcard/Android/data/$package/files/focus.txt" "$out/focus-$theme.txt"
   grep -q "$package" "$out/focus-$theme.txt"
-  adb exec-out screencap -p > "$out/first-screen-$theme.png"
-  adb shell input keyevent KEYCODE_HOME
-  sleep 5
+  adb pull "/sdcard/Android/data/$package/files/offline.png" "$out/first-screen-$theme.png"
+  test -s "$out/first-screen-$theme.png"
 done
 if adb logcat -d -b crash | grep -F "Process: $package"; then exit 1; fi
 echo "PASS: 154 and 218 updates, session, company, scoped lead, dialer, outcome, follow-up, cancellation and restart"

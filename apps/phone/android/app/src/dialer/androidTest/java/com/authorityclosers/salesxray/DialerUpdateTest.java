@@ -118,6 +118,28 @@ public class DialerUpdateTest {
         waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function'");
     }
 
+    @Test public void offlineStart() throws Exception {
+        launch();
+        waitFor("document.body.innerText.includes('Check your internet connection')");
+        waitFor("document.hasFocus() && document.fonts.status==='loaded'");
+        SystemClock.sleep(1200);
+        assertTrue(MainActivity.inFront);
+        assertEquals(app.getPackageName(), test.getUiAutomation().getRootInActiveWindow().getPackageName().toString());
+        android.graphics.Bitmap frame = test.getUiAutomation().takeScreenshot();
+        assertNotNull(frame);
+        File dir = app.getExternalFilesDir(null);
+        try (java.io.FileOutputStream stream = new java.io.FileOutputStream(new File(dir, "offline.png"))) {
+            assertTrue(frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream));
+        } finally {
+            frame.recycle();
+        }
+        try (java.io.PrintWriter focus = new java.io.PrintWriter(new File(dir, "focus.txt"))) {
+            focus.println(activity.getComponentName().flattenToString());
+            focus.println("Android dark=" + NightMode.dark(activity));
+            focus.println("WebView dark=" + js("matchMedia('(prefers-color-scheme: dark)').matches"));
+        }
+    }
+
     @Test public void failedCleanup() throws Exception {
         // An incompatible queue cannot be upgraded. Neither a shortcut nor a second intent may bypass it.
         test.runOnMainSync(() -> {
