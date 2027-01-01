@@ -77,7 +77,7 @@ namespace = "{http://schemas.android.com/apk/res/android}"
 names = {e.get(namespace+"name") for e in root if e.tag.startswith("uses-permission")}
 apk = set(re.findall(r"uses-permission[^:]*: name='([^']+)'", (out / "apk-permissions.txt").read_text()))
 allowed = {"android.permission." + item for item in (
-    "ACCESS_NETWORK_STATE INTERNET POST_NOTIFICATIONS RECEIVE_BOOT_COMPLETED VIBRATE WAKE_LOCK"
+    "ACCESS_NETWORK_STATE INTERNET POST_NOTIFICATIONS VIBRATE WAKE_LOCK"
 ).split()} | {"com.google.android.c2dm.permission.RECEIVE", root.get("package") + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
 if names - allowed:
     sys.exit("Unexpected permissions: " + ", ".join(sorted(names - allowed)))
@@ -86,11 +86,20 @@ if names != apk or "android.permission.INTERNET" not in names:
 app = root.find("application")
 if not app.get(namespace+"name", "").endswith(".DialerApplication") or app.get(namespace+"allowBackup") != "false":
     sys.exit("Unexpected application or backup setting")
-if any(node.get(namespace+"name", "").endswith("FirebaseInitProvider") for node in app):
-    sys.exit("Unexpected automatic Firebase startup")
+if any(node.get(namespace+"name", "").endswith(("FirebaseInitProvider", "FacebookInitProvider")) for node in app):
+    sys.exit("Unexpected automatic SDK startup")
+metadata = {node.get(namespace+"name"): node.get(namespace+"value") for node in app.findall("meta-data")}
+for setting, value in {
+    "firebase_messaging_auto_init_enabled": "false",
+    "firebase_analytics_collection_deactivated": "true",
+    "com.facebook.sdk.AutoLogAppEventsEnabled": "false",
+    "com.facebook.sdk.AdvertiserIDCollectionEnabled": "false",
+}.items():
+    if metadata.get(setting) != value:
+        sys.exit("Unexpected SDK setting " + setting)
 for component in app:
     if component.get(namespace+"name", "").endswith((".CaptureTriggerJob", ".AfterCallJob", ".CaptureAgainReceiver",
-        ".CaptureUndoReceiver", ".CallRecorderService", ".AppRecorder")) or component.get(namespace+"foregroundServiceType"):
+        ".CaptureUndoReceiver", ".CallRecorderService", ".AppRecorder", "com.facebook.CustomTabActivity")) or component.get(namespace+"foregroundServiceType"):
         sys.exit("Unexpected recording component")
 for archive, prefix in [(bundle, "base/"), (out / "universal.apk", "")]:
     with zipfile.ZipFile(archive) as z:

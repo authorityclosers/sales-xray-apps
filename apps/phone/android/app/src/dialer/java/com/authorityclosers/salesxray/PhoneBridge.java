@@ -107,7 +107,11 @@ final class PhoneBridge {
                     reply(reply, id, status());
                     break;
                 case "nativeSignIn": {
-                    // Android's Google sheet or the Facebook app; the token goes back to this page only.
+                    // Other configured methods use the web sign-in flow.
+                    if (!"google".equals(args.optString("provider"))) {
+                        fail(reply, id, "unsupported");
+                        break;
+                    }
                     final String signInId = id;
                     nativeSignIn.start(
                         args,
@@ -157,20 +161,6 @@ final class PhoneBridge {
                 case "webReady":
                     reply(reply, id, new JSONObject().put("nativeContract", LiveWebRules.NATIVE_CONTRACT));
                     break;
-                case "review": {
-                    // Google Play's review card (Play build; the page asks after a "Great" rating).
-                    final String reviewId = id;
-                    main.post(() ->
-                        StoreReview.ask(activity, shown -> {
-                            JSONObject result = new JSONObject();
-                            try {
-                                result.put("shown", shown);
-                            } catch (JSONException ignored) {}
-                            reply(reply, reviewId, result);
-                        })
-                    );
-                    break;
-                }
                 case "haptic":
                     haptic(args.optString("kind"));
                     reply(reply, id, new JSONObject());
@@ -214,7 +204,7 @@ final class PhoneBridge {
             .put("callLog", false).put("autoAttach", false).put("autoCapture", false)
             .put("theme", NightMode.saved(activity)).put("dark", NightMode.dark(activity))
             .put("connect", false).put("signIn", true).put("push", true)
-            .put("inAppReview", StoreReview.available()).put("nativeSignIn", new JSONArray(NativeSignIn.providers()))
+            .put("inAppReview", false).put("nativeSignIn", new JSONArray().put("google"))
             .put("haptics", new JSONArray(Arrays.asList(HapticRules.TOKENS)))
             .put("nativeContract", LiveWebRules.NATIVE_CONTRACT);
     }

@@ -192,12 +192,13 @@ public class DialerUpdateTest {
             + ".objectStore('queue').get('list');r.onsuccess=()=>window.mirror=r.result}");
         waitFor("window.mirror?.length===1 && mirror[0].body==='edit'");
         js("window.replies={};SXPhone.addEventListener('message',e=>{let r=JSON.parse(e.data);replies[r.id]=r});"
-            + "for(const method of ['status','callLogHealth','callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect','pendingCalls'])"
+            + "for(const method of ['status','callLogHealth','callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect','review','nativeSignIn','pendingCalls'])"
             + "SXPhone.postMessage(JSON.stringify({id:method,method,args:{identity:'fixture:member',on:true}}))");
         waitFor("replies.pendingCalls?.result.length===1 && replies.pendingCalls.result[0].confirmation==='lead_start'"
             + " && replies.pendingCalls.result[0].durationSeconds===null && replies.callLogHealth.result.state==='unsupported'"
             + " && replies.status.result.callAccess && !replies.status.result.autoCapture"
-            + " && ['callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect'].every(k=>replies[k].ok===false)");
+            + " && !replies.status.result.inAppReview && replies.status.result.nativeSignIn.join() === 'google'"
+            + " && ['callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect','review','nativeSignIn'].every(k=>replies[k].ok===false)");
         confirmedMember("member");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
         waitFor("location.pathname.startsWith('/leads') && " + QUESTION + "===1");
