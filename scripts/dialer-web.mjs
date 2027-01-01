@@ -285,3 +285,44 @@ edit(settingsTest, reportTest, `it("offers help without opening a report", async
   }
   expect(get.mock.calls.some(([url]) => String(url).includes("/bug-reports"))).toBe(false);
 });`);
+
+// The same confirmed company session that owns the call question owns this
+// native prompt. No file metadata is returned to the page.
+edit("leads/native-phone.ts", "export function accountClosed(", `export function localPage(identity: string) {
+  void ask("localPage", { identity }).catch(() => undefined);
+}
+
+export function accountClosed(`);
+const guard = "shell/after-call-guard.tsx";
+edit(guard, "  readPendingCalls,", "  readPendingCalls,\n  localPage,");
+edit(guard, "    const stopCalls = onPhoneCall(take);", `    let shown = false;
+    let timer = 0;
+    const ready = () => !callToAnswer(account) && !document.querySelector("[data-after-call]");
+    const checkLocal = () => {
+      if (!ready()) {
+        window.clearTimeout(timer);
+        timer = 0;
+        if (shown) localPage("");
+        shown = false;
+      } else if (!shown && !timer) {
+        timer = window.setTimeout(() => {
+          timer = 0;
+          if (live && ready() && document.visibilityState === "visible") {
+            shown = true;
+            localPage(account);
+          }
+        }, 500);
+      }
+    };
+    const observer = new MutationObserver(checkLocal);
+    observer.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener(PENDING_ANSWER_EVENT, checkLocal);
+    document.addEventListener("visibilitychange", checkLocal);
+    checkLocal();
+    const stopCalls = onPhoneCall(take);`);
+edit(guard, "      setCallAccount(null);", `      observer.disconnect();
+      window.clearTimeout(timer);
+      window.removeEventListener(PENDING_ANSWER_EVENT, checkLocal);
+      document.removeEventListener("visibilitychange", checkLocal);
+      localPage("");
+      setCallAccount(null);`);

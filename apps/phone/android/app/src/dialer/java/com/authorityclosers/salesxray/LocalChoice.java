@@ -1,0 +1,168 @@
+package com.authorityclosers.salesxray;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.ContentResolver;
+import android.content.Intent;
+import android.net.Uri;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.DateFormat;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import org.json.JSONObject;
+
+/** One confirmed seller, one document, one system save request at a time. */
+final class LocalChoice {
+    static final int CREATE = 7168;
+    private final Activity activity;
+    private final LocalCopies copies;
+    private final String person;
+    private final List<JSONObject> rows;
+    private Dialog dialog;
+    private boolean retired, picking;
+
+    LocalChoice(Activity activity, String person) {
+        this.activity = activity;
+        this.person = person;
+        copies = new LocalCopies(activity);
+        rows = copies.visible(person, System.currentTimeMillis());
+    }
+
+    boolean forPerson(String current) { return person.equals(current); }
+
+    void close() {
+        retired = true;
+        if (dialog != null) dialog.dismiss();
+    }
+
+    private void tell(String text) {
+        if (!retired) Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
+    }
+
+    void show() {
+        if (rows.isEmpty() || retired || activity.isFinishing() || activity.isDestroyed()) return;
+        dialog = new Dialog(activity, NightMode.dark(activity)
+            ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(R.layout.dialer_local_files);
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setOnCancelListener(ignored -> later());
+        TextView title = dialog.findViewById(R.id.local_title);
+        TextView message = dialog.findViewById(R.id.local_message);
+        TextView dates = dialog.findViewById(R.id.local_dates);
+        TextView delete = dialog.findViewById(R.id.local_delete);
+        TextView later = dialog.findViewById(R.id.local_later);
+        View save = dialog.findViewById(R.id.local_save);
+        title.setText(rows.size() == 1 ? "1 recording was not sent" : rows.size() + " recordings were not sent");
+        DateFormat date = DateFormat.getDateInstance(DateFormat.MEDIUM);
+        StringBuilder lines = new StringBuilder();
+        for (JSONObject row : rows) {
+            if (lines.length() > 0) lines.append('\n');
+            lines.append(date.format(new Date(row.optLong("at"))));
+        }
+        dates.setText(lines.toString());
+        later.setOnClickListener(v -> later());
+        save.setOnClickListener(v -> {
+            dialog.dismiss();
+            next();
+        });
+        delete.setOnClickListener(v -> {
+            title.setText(rows.size() == 1 ? "Delete this recording?" : "Delete these recordings?");
+            message.setText("This removes the app’s copies permanently. You can’t undo this.");
+            save.setVisibility(View.GONE);
+            delete.setText("Delete permanently");
+            delete.setOnClickListener(confirmed -> {
+                dialog.dismiss();
+                try {
+                    for (JSONObject row : rows) copies.remove(row);
+                } catch (RuntimeException failed) {
+                    tell("Couldn’t delete all the recordings. Try again when you reopen the app.");
+                }
+            });
+            later.setText("Cancel");
+            later.setOnClickListener(cancel -> {
+                dialog.dismiss();
+                show();
+            });
+        });
+        dialog.show();
+        dialog.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+    }
+
+    private void later() {
+        dialog.dismiss();
+        try {
+            copies.later(person, System.currentTimeMillis());
+        } catch (RuntimeException failed) {
+            tell("Couldn’t save your choice. The recordings are still in the app.");
+        }
+    }
+
+    private void next() {
+        if (retired || rows.isEmpty()) return;
+        JSONObject row = rows.get(0);
+        String date = new SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.US).format(new Date(row.optLong("at")));
+        String name = row.optString("name");
+        String extension = name.substring(name.lastIndexOf('.') + 1);
+        if (!extension.matches("[a-zA-Z0-9]{1,6}")) extension = "audio";
+        Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("audio/*").putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            .putExtra(Intent.EXTRA_TITLE, "Call recording " + date + "." + extension);
+        try {
+            picking = true;
+            activity.startActivityForResult(create, CREATE);
+        } catch (RuntimeException unavailable) {
+            picking = false;
+            kept();
+        }
+    }
+
+    private void kept() {
+        tell("Not saved. Your recording is still in the app.");
+        show();
+    }
+
+    void result(Uri uri) {
+        if (!picking || retired) return;
+        picking = false;
+        if (uri == null || !"content".equals(uri.getScheme())) {
+            kept();
+            return;
+        }
+        JSONObject row = rows.get(0);
+        ContentResolver resolver = activity.getContentResolver();
+        new Thread(() -> {
+            try {
+                File file = copies.source(row);
+                LocalCopies.copy(file, new LocalCopies.Document() {
+                    public OutputStream open() throws IOException { return resolver.openOutputStream(uri, "wt"); }
+                    public InputStream reopen() throws IOException { return resolver.openInputStream(uri); }
+                });
+            } catch (IOException | RuntimeException failed) {
+                activity.runOnUiThread(this::kept);
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                if (retired) return;
+                try {
+                    copies.remove(row);
+                    rows.remove(0);
+                    if (rows.isEmpty()) tell("Saved to this phone.");
+                    else next();
+                } catch (RuntimeException failed) {
+                    tell("Saved. Couldn’t remove the app’s copy.");
+                }
+            });
+        }, "local-save").start();
+    }
+}
