@@ -203,6 +203,7 @@ jobs:
             if grep -q "android:name=\"$banned\"" "$play"; then echo "Play flavour still declares $banned"; exit 1; fi
           done
           python3 ../../../scripts/check-company-manifest.py "$play"
+          python3 ../../../scripts/check-phone-resources.py app/build/outputs/apk/{direct/debug/app-direct-debug,play/debug/app-play-debug}.apk
           for needed in android.speech.RecognitionService android.permission.READ_PHONE_STATE android.permission.READ_MEDIA_AUDIO android.permission.READ_EXTERNAL_STORAGE; do
             grep -q "android:name=\"$needed\"" "$direct" || { echo "Direct flavour lacks $needed"; exit 1; }
           done
@@ -233,6 +234,7 @@ jobs:
           ./gradlew --no-daemon --stacktrace bundlePlayRelease
           manifest=$(find app/build/intermediates -path '*merged_manifest*playRelease*' -name AndroidManifest.xml | head -1)
           python3 ../../../scripts/check-company-manifest.py "$manifest"
+          python3 ../../../scripts/check-phone-resources.py app/build/outputs/bundle/playRelease/app-play-release.aab
           echo "bundle: $(stat -c %s app/build/outputs/bundle/playRelease/app-play-release.aab) bytes (the upload takes up to 10 MB)"
       - name: Build the on-phone tests for Sales Xray Dev
         working-directory: apps/phone/android

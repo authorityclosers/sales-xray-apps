@@ -1,5 +1,27 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <!-- In-app recording of a conversation (AppRecorder.java): microphone only, never during a phone call. -->
+        <service
+            android:name=".AppRecorder"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Optional call recorder: off until the seller switches it on in the app and
+             in Accessibility settings. -->
+        <service
+            android:name=".CallRecorderService"
+            android:exported="true"
+            android:label="Sales XRay call recorder"
+            android:foregroundServiceType="microphone"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/call_recorder_service" />
+        </service>
+
         <!-- Facebook sign-in inside the app (NativeSignIn.java). The SDK starts with the app ID
              Sales XRay's server sends for its environment; it logs no app events and collects no
              advertising ID. Without the Facebook app installed, Facebook's sheet returns here

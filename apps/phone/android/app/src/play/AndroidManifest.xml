@@ -17,12 +17,6 @@
     <application
         android:allowBackup="false"
         tools:replace="android:allowBackup">
-        <service
-            android:name="com.authorityclosers.salesxray.CallRecorderService"
-            tools:node="remove" />
-        <service
-            android:name="com.authorityclosers.salesxray.AppRecorder"
-            tools:node="remove" />
         <receiver android:name=".CaptureUndoReceiver" tools:node="remove" />
         <receiver android:name=".CaptureAgainReceiver" tools:node="remove" />
         <service android:name=".CaptureTriggerJob" tools:node="remove" />
