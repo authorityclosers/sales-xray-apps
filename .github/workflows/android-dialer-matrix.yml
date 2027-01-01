@@ -4,6 +4,7 @@ on:
     branches: [feat/company-dialer-matrix]
 permissions:
   contents: read
+  actions: read
 env:
   HOME_REF: 42a554615d8fbbff465b08425f275526c310b3b9
   DOOR_REF: 9209b39b87d7c4d8b723950c117aaeaf3e090613
@@ -15,6 +16,15 @@ jobs:
       matrix:
         include:
           - {id: a15-small, api: 35, size: 720x1280, dpi: 320, night: "no", font: "1.0", prior: 0}
+          - {id: a10-small, api: 29, size: 720x1280, dpi: 320, night: "yes", font: "1.3", prior: 0}
+          - {id: a13-large, api: 33, size: 1440x3120, dpi: 480, night: "yes", font: "1.0", prior: 0}
+          - {id: a16-large, api: 36, size: 1440x3120, dpi: 480, night: "no", font: "1.3", prior: 0}
+          - {id: a10-large, api: 29, size: 1440x3120, dpi: 480, night: "no", font: "1.0", prior: 0}
+          - {id: a13-small, api: 33, size: 720x1280, dpi: 320, night: "no", font: "1.3", prior: 0}
+          - {id: a15-large, api: 35, size: 1440x3120, dpi: 480, night: "yes", font: "1.3", prior: 0}
+          - {id: a16-small, api: 36, size: 720x1280, dpi: 320, night: "yes", font: "1.0", prior: 0}
+          - {id: from154, api: 35, size: 720x1280, dpi: 320, night: "yes", font: "1.3", prior: 154}
+          - {id: from218, api: 36, size: 1440x3120, dpi: 480, night: "no", font: "1.0", prior: 218}
     name: ${{ matrix.id }}
     env:
       API: ${{ matrix.api }}
@@ -111,6 +121,26 @@ jobs:
           path: apps/phone/device/
           if-no-files-found: error
           retention-days: 7
+      - name: Build the 1.0.154 update fixture from its original run revision
+        if: matrix.prior == 154
+        run: |
+          git fetch --no-tags --depth=1 origin d3f7c75f0b3ac9613a148c5e0937c3554622e0d1
+          git worktree add --detach "$RUNNER_TEMP/older" FETCH_HEAD
+          mkdir -p upgrade
+          (cd "$RUNNER_TEMP/older/apps/phone" && npm ci --ignore-scripts --no-audit --no-fund && npx cap sync android)
+          (cd "$RUNNER_TEMP/older/apps/phone/android" && SX_VERSION_CODE=100154 SX_VERSION_NAME=1.0.154 ./gradlew --no-daemon :app:assemblePlayDebug)
+          cp "$RUNNER_TEMP/older/apps/phone/android/app/build/outputs/apk/play/debug/app-play-debug.apk" upgrade/154.apk
+      - name: Derive previous APK from the 1.0.218 bundle
+        if: matrix.prior == 218
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p upgrade
+          gh run download 51766770312 -R "$GITHUB_REPOSITORY" -n sales-xray-play-218 -D "$RUNNER_TEMP/previous"
+          previous=$(find "$RUNNER_TEMP/previous" -name '*.aab' -print -quit)
+          test -s "$previous"
+          java -jar "$RUNNER_TEMP/bundletool.jar" build-apks --bundle="$previous" --mode=universal --output="$RUNNER_TEMP/previous.apks"
+          unzip -p "$RUNNER_TEMP/previous.apks" universal.apk > upgrade/218.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -120,6 +150,9 @@ jobs:
         run: |
           (cd android && ./gradlew --stop)
           bash ../../scripts/dialer-matrix.sh
+      - name: Tabulate frames
+        if: always()
+        run: python3 ../../scripts/dialer-results.py real-screens
       - name: Keep original screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

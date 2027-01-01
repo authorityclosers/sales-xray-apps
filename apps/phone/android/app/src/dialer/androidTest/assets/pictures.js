@@ -1,4 +1,4 @@
-// Synthetic API responses for the installed pages. Only the instrumentation APK carries this file.
+// Synthetic API responses for the installed pages. Only for test and demo packages.
 (() => {
   const fallback = window.fetch;
   const json = (value, status = 200) => new Response(JSON.stringify(value), {
@@ -37,7 +37,12 @@
   window.fetch = async (input, options) => {
     const path = new URL(input.url || input, location.href).pathname.replace(/\/$/, "");
     if (!path.startsWith("/v1/")) return fallback(input, options);
+    if (window.fixtureOffline) throw new TypeError("Offline");
     if (path === "/v1/auth/password/login") {
+      if (JSON.parse(options.body).email === "alternate") {
+        sessionStorage.setItem("picture-session", "alternate");
+        return json({authenticated: true});
+      }
       if (!JSON.parse(options.body).new_password) return json({}, 409);
       sessionStorage.setItem("picture-session", "active");
       return json({ authenticated: true });
@@ -47,6 +52,28 @@
       return new Response(null, { status: 204 });
     }
     if (!sessionStorage.getItem("picture-session")) return json({}, 401);
+    if (sessionStorage.getItem("picture-session") === "alternate") {
+      const other = {...leads[3], name:"Blue Sky", lead_id:"22222222-2222-4222-8222-222222222222",
+        owner_person_id:"alternate", owner_name:"Alternate", phone:"0000000099", phone_last4:"0099"};
+      if (path === "/v1/me/workspaces" || path === "/v1/me/sales-xray-workspaces") {
+        const data = await (await fallback(input, options)).json();
+        data.person_id = "alternate";
+        data.session_id = "test-alternate";
+        data.workspaces[0].name = "Example Company";
+        return json(data);
+      }
+      if (path === "/v1/me/company-access") return json({login:"alternate", issued:true});
+      if (path === base + "/company-calls")
+        return json({tenantId:"fixture", personId:"alternate", team:false, calls:[], due:0});
+      if (path === base) {
+        const desk = await (await fallback(input, options)).json();
+        return json({...desk, me:{...desk.me,person_id:"alternate",name:"Alternate"}, queue:[other]});
+      }
+      if (path === base + "/leads") return json({leads:[other],total:1,next_offset:null});
+      if (path === base + "/leads/" + other.lead_id) return json({...detail,lead:other,phone:other.phone,events:[]});
+      if (path.startsWith(base + "/leads/")) return json({},404);
+      return fallback(input,options);
+    }
     if (path === "/v1/me/workspaces" || path === "/v1/me/sales-xray-workspaces") {
       const data = await (await fallback(input, options)).json();
       data.workspaces[0].name = "Example Company";
