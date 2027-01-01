@@ -5,8 +5,8 @@ apply plugin: 'com.google.firebase.crashlytics'
 def dialer = project.hasProperty("sxDialer")
 def sharedShell = """
     AlertRules AppLinkRules AppUserAgent BundledWeb BundledWebRules ConnectRules
-    Ed25519 FontScale FontScaleRules GoogleSignIn HapticRules Haptics LeadAlertService LeadAlerts LiveWebRules
-    NativeSignIn NativeSignInRules NightMode ReviewAlertRules ReviewAlerts SafeArea SessionCookies SignInRules
+    Ed25519 FontScale FontScaleRules GoogleSignIn HapticRules Haptics LeadAlerts LiveWebRules
+    NativeSignIn NativeSignInRules NightMode ReviewAlertRules SafeArea SessionCookies SignInRules
     StoreUpdateRules SystemBarColors ThemeRules UserAgentRules WebViewStart
 """.tokenize()
 

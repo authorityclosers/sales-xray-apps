@@ -145,8 +145,12 @@ final class BundledWeb {
         Map<String, String> headers = request.getRequestHeaders();
         boolean rsc = "1".equals(headerOf(headers, "RSC")) || url.getQueryParameter("_rsc") != null;
         // The company invitation page reads invite_id in the client and confirms it with the server.
-        String file = BuildConfig.NO_CALL_LOG && !rsc && url.getEncodedPath().matches("/organisation/invites/?")
-            ? "organisation/invites/index.html" : BundledWebRules.resolve(url.getEncodedPath(), rsc, files);
+        String path = url.getEncodedPath();
+        String file = BundledWebRules.resolve(path, rsc, files);
+        if (BuildConfig.NO_CALL_LOG && path != null) {
+            if (!rsc && path.matches("/organisation/invites/?")) file = "organisation/invites/index.html";
+            if (path.equals("/organisation/invites/index.txt")) file = "organisation/invites/index.txt";
+        }
         if (file == null) return null;
         try {
             InputStream stream = root != null ? new FileInputStream(new File(root, file)) : context.getAssets().open(DIR + file);

@@ -110,6 +110,9 @@ for archive, prefix in [(bundle, "base/"), (out / "universal.apk", "")]:
             "privacy terms contact data-deletion account-closed").split()}
         if pages != expected:
             sys.exit("Unexpected page set: " + str(sorted(pages ^ expected)))
+        navigation = {name[len(web):] for name in z.namelist() if name.startswith(web) and name.endswith(".txt")}
+        if navigation != {page[:-5] + ".txt" for page in expected}:
+            sys.exit("Unexpected navigation data in dialer")
         js = z.read(prefix + "assets/sx-phone.js")
         if b"callLogHealth" not in js or b"unsupported" not in js or any(
             key in js for key in [b"openCalls", b"pickRecordingsFolder", b"autoCaptureSetup"]):

@@ -4,14 +4,14 @@ import { join } from "node:path";
 const [platform, output] = process.argv.slice(2);
 const manifest = join(output, "sx-web.json");
 const web = JSON.parse(readFileSync(manifest, "utf8"));
-const invites = "organisation/invites/index.html";
+const invites = ["organisation/invites/index.html", "organisation/invites/index.txt"];
 mkdirSync(join(output, "organisation/invites"), { recursive: true });
-copyFileSync(join(platform, "apps/sales-xray-web/out", invites), join(output, invites));
+for (const file of invites) copyFileSync(join(platform, "apps/sales-xray-web/out", file), join(output, file));
 const pages = new Set(["index.html", ...[
   "dashboard", "leads", "settings", "analysis/calls", "calls", "login", "organisation/invites",
   "help/your-data", "privacy", "terms", "contact", "data-deletion", "account-closed",
 ].map(path => path + "/index.html")]);
-web.files = [...new Set([...web.files, invites])].filter(file => {
+web.files = [...new Set([...web.files, ...invites])].filter(file => {
   if (pages.has(file) || !/\.(?:html|txt)$/.test(file)) return true;
   if (file.endsWith(".txt") && pages.has(file.replace(/\.txt$/, ".html"))) return true;
   unlinkSync(join(output, file));

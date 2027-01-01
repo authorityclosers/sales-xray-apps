@@ -50,7 +50,7 @@ public final class DialerApplication extends Application {
         }
         NotificationManager notifications = getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26) {
-            for (String channel : new String[] {"after_call", "auto_capture", "capture_attention",
+            for (String channel : new String[] {"review_alerts", "after_call", "auto_capture", "capture_attention",
                     "call_recordings", "call_recorder", "in_app_recorder"})
                 notifications.deleteNotificationChannel(channel);
         } else {
