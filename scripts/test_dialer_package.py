@@ -66,6 +66,22 @@ class PackageTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, section):
                         gate.backup(root)
 
+    def test_web_inventory(self):
+        def inventory(prefix, files):
+            with ZipFile(BytesIO(), "w") as archive:
+                for name, content in files:
+                    archive.writestr(prefix + "assets/web/" + name, content)
+                return gate.web_files(archive, prefix)
+
+        pages = [("index.html", b"home"), ("app.js", b"script")]
+        reviewed = inventory("base/", pages)
+        self.assertEqual(reviewed, inventory("", reversed(pages)))
+        self.assertEqual(reviewed.splitlines()[0].split()[1], b"assets/web/app.js")
+        self.assertTrue(reviewed.splitlines()[-1].startswith(b"# total "))
+        for changed in [pages[1:], [("index.html", b"edit"), pages[1]], pages + [("extra", b"")]]:
+            with self.assertRaisesRegex(ValueError, "web contents"):
+                gate.require(inventory("base/", changed) == reviewed, "web contents")
+
     def test_each_archive(self):
         # Supply the actual compiled bundle resource to exercise the same
         # archive reader without copying DEX or web chunks into the fixtures.
