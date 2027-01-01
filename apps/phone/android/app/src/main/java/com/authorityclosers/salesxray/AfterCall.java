@@ -48,7 +48,7 @@ final class AfterCall {
     static void ask(Context c, JSONObject call) {
         boolean pinned = !call.optString("identity").isEmpty() && !call.optString("appCallId").isEmpty();
         if (pinned && !TrackedCalls.asked(c, call.optString("appCallId"))) return;
-        AfterCallNotice.show(c, call.optString("name"));
+        AfterCallNotice.show(c, BuildConfig.DIRECT ? call.optString("name") : "");
     }
 
     /** The page shows a sign-in screen: nobody's call is asked about here; the app still asks its own person later. */

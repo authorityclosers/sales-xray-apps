@@ -193,6 +193,10 @@ final class CallLogSync {
     }
 
     /** Opt-in starts now, also on first enable; repairs never read before that cutoff. */
+    static boolean loggedOut(Context c) {
+        return prefs(c).getBoolean(LOGOUT_PENDING, false) || prefs(c).getBoolean(RESUME, false);
+    }
+
     static void signOut(Context c, boolean pending) {
         synchronized (SCOPE_LOCK) {
             SharedPreferences p = prefs(c);

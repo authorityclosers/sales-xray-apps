@@ -164,7 +164,7 @@ final class CallTracker {
             if (leadId.equals(pin.optString("leadId"))) return pin;
         }
         JSONObject call = load();
-        if (call != null && !call.optString("identity").isEmpty()) return null;
+        if (!BuildConfig.DIRECT || (call != null && !call.optString("identity").isEmpty())) return null;
         if (call == null || !leadId.equals(call.optString("leadId"))) return null;
         if (System.currentTimeMillis() - call.optLong("startedMs") > KEEP_MS) {
             clear();

@@ -128,6 +128,40 @@ final class PhoneBridge {
         signal("resume");
     }
 
+    static boolean sameSeller(String requested, String verified, int started, int current) {
+        return started == current && !verified.isEmpty() && verified.equals(requested);
+    }
+
+    private void withSeller(String requested, Runnable deliver, Runnable denied) {
+        if (BuildConfig.DIRECT && requested.isEmpty()) { deliver.run(); return; }
+        int generation = setupGeneration;
+        io.execute(() -> {
+            try {
+                CompanySession session = CompanySession.verify(activity, false);
+                main.post(() -> {
+                    if (sameSeller(requested, session.scope, generation, setupGeneration)
+                            && currentCompanyPage(generation, session) && !CallLogSync.loggedOut(activity)) deliver.run();
+                    else denied.run();
+                });
+            } catch (Exception unavailable) { main.post(denied); }
+        });
+    }
+
+    private void dialRecord(JavaScriptReplyProxy proxy, String id, JSONObject args, String method) {
+        String seller = args.optString("identity");
+        withSeller(seller, () -> {
+            if ("pendingCalls".equals(method)) {
+                calls.onResume();
+                reply(proxy, id, TrackedCalls.pending(activity, seller));
+            } else if ("lastCall".equals(method)) {
+                reply(proxy, id, calls.last(args.optString("leadId"), seller));
+            } else {
+                calls.forget(args.optString("leadId"), seller, args.optString("appCallId"));
+                reply(proxy, id, new JSONObject());
+            }
+        }, () -> fail(proxy, id, "unavailable"));
+    }
+
     private void sendCall(JSONObject call) {
         JSONObject message = new JSONObject();
         try {
@@ -135,7 +169,7 @@ final class PhoneBridge {
             message.put("call", call);
         } catch (JSONException ignored) {}
         String text = message.toString();
-        main.post(() -> {
+        withSeller(call.optString("identity"), () -> {
             JavaScriptReplyProxy proxy = events;
             if (proxy == null) return;
             try {
@@ -143,7 +177,7 @@ final class PhoneBridge {
             } catch (RuntimeException ignored) {
                 // The page went away; it asks again when it opens.
             }
-        });
+        }, () -> {});
     }
 
     /** The recordings folder picker, for the "no recording" prompt's one tap (RecordingReason). */
@@ -330,15 +364,9 @@ final class PhoneBridge {
                     placeCall(reply, id, args);
                     break;
                 case "pendingCalls":
-                    calls.onResume();
-                    reply(reply, id, TrackedCalls.pending(activity, args.optString("identity")));
-                    break;
                 case "lastCall":
-                    reply(reply, id, calls.last(args.optString("leadId"), args.optString("identity")));
-                    break;
                 case "forgetCall":
-                    calls.forget(args.optString("leadId"), args.optString("identity"), args.optString("appCallId"));
-                    reply(reply, id, new JSONObject());
+                    dialRecord(reply, id, args, method);
                     break;
                 case "openAllFiles":
                     openAllFilesSettings();
@@ -638,6 +666,8 @@ final class PhoneBridge {
                     reply(reply, id, new JSONObject().put("on", false));
                     break;
                 case "callLogSession":
+                    setupGeneration++;
+                    if (setupPage != null) setupPage.dismiss();
                     CallLogSync.sessionChanged(activity);
                     reply(reply, id, new JSONObject());
                     break;
@@ -1319,7 +1349,9 @@ final class PhoneBridge {
             message.put("ok", true);
             message.put("result", result);
         } catch (JSONException ignored) {}
+        int generation = setupGeneration;
         main.post(() -> {
+            if (generation != setupGeneration) return;
             try { proxy.postMessage(message.toString()); }
             catch (RuntimeException pageGone) { /* The next page reads durable status. */ }
         });
@@ -1332,7 +1364,9 @@ final class PhoneBridge {
             message.put("ok", false);
             message.put("error", code);
         } catch (JSONException ignored) {}
+        int generation = setupGeneration;
         main.post(() -> {
+            if (generation != setupGeneration) return;
             try { proxy.postMessage(message.toString()); }
             catch (RuntimeException pageGone) { /* The next page reads durable status. */ }
         });
