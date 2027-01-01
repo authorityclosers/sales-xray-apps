@@ -22,13 +22,41 @@ enum SignInRules {
         "salesxray-dev.authorityclosers.com",
     ]
 
+    static let pages: Set<String> = [
+        "/", "/login", "/auth/complete", "/account-closed", "/organisation/invites",
+        "/dashboard", "/calls", "/analysis/calls", "/leads", "/settings",
+        "/settings/security", "/settings/privacy", "/settings/help", "/settings/team",
+        "/privacy", "/terms", "/data-deletion", "/help", "/help/your-data", "/contact"
+    ]
+
     static func isAppLink(_ url: URL) -> Bool {
         guard url.scheme == "https", url.host == "app.salesxray.in",
               url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
-              !url.path.contains(".."), !url.path.contains("\\") else { return false }
-        return url.path == "/leads" || url.path.hasPrefix("/leads/") ||
-            url.path == "/analysis" || url.path.hasPrefix("/analysis/") ||
-            url.path == "/dashboard" || url.path == "/dashboard/"
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return false }
+        var route = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
+        if route.count > 1 && route.hasSuffix("/") { route.removeLast() }
+        guard pages.contains(route), route != "/auth/complete" else { return false }
+        let items = parts.queryItems ?? []
+        if items.isEmpty { return true }
+        guard items.count == 1, let value = items.first?.value else { return false }
+        switch (route, items[0].name) {
+        case ("/organisation/invites", "invite_id"), ("/leads", "lead"):
+            return value.count == 36 && UUID(uuidString: value) != nil
+        case ("/leads", "view"):
+            return value == "follow_ups"
+        default:
+            return false
+        }
+    }
+
+    static func allowsNavigation(_ url: URL) -> Bool {
+        if isAppLink(url) { return true }
+        guard url.user == nil, url.password == nil, url.port == nil,
+              url.scheme == "https", url.host == "app.salesxray.in",
+              let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath
+        else { return false }
+        return path == completePath || path == exchangePath || isStart(url)
     }
 
     static let returnScheme = "com.authorityclosers.salesxray"

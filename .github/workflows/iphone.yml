@@ -3,10 +3,7 @@ name: iPhone
 # Builds Sales X-Ray for the iPhone (apps/phone/ios, Capacitor 8) on GitHub-hosted Macs. Manual only,
 # because Mac minutes are the dear ones.
 #  - simulator: a Simulator build, opened in a simulator as a smoke check, with screenshots.
-#  - device: a Release archive for real iPhones. Without the Apple account it is unsigned: it proves the
-#    App Store build compiles, with its privacy manifest, but installs nowhere. With the App Store Connect
-#    API key (secrets SX_ASC_KEY_ID, SX_ASC_ISSUER_ID, SX_ASC_KEY_P8_BASE64; variable SX_APPLE_TEAM_ID),
-#    Xcode signs it with the team's cloud-managed certificates and exports an .ipa for the App Store.
+#  - device: an unsigned Release archive by default. Signing is confined to the upload path.
 #  - testflight (tick it; main only): uploads that signed build to App Store Connect, where TestFlight
 #    picks it up. Nothing reaches testers or the App Store from here without the owner in App Store Connect.
 on:
@@ -28,6 +25,87 @@ env:
   VERSION: 1.0.${{ github.run_number }}
 
 jobs:
+  pages:
+    if: ${{ !inputs.testflight }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out phone checks
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check out company pages
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: authorityclosers/authority-closers-platform
+          ref: 108a53a6b22e009af82dbaf903acfe6ee1513482 # company pages
+          path: platform
+          persist-credentials: false
+      - name: Node 24
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Check company features and build the unchanged pages
+        working-directory: platform
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          git rev-parse HEAD
+          python3 ../apps/phone/ios/company-check/web-check.py .
+          corepack enable
+          corepack prepare pnpm@11.19.0 --activate
+          pnpm install --frozen-lockfile --filter "@ac/sales-xray-web..."
+          AC_SALES_XRAY_STATIC_PREVIEW=1 NEXT_TELEMETRY_DISABLED=1 pnpm --filter @ac/sales-xray-web build
+          tar -czf "$RUNNER_TEMP/company-pages.tgz" -C apps/sales-xray-web out
+      - name: Pass the static export to the simulator
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: company-pages
+          path: ${{ runner.temp }}/company-pages.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  company:
+    needs: pages
+    if: ${{ !inputs.testflight }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/phone
+    steps:
+      - name: Check out the phone and prior versions
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Node 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22
+      - name: Get the checked pages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: company-pages
+          path: ${{ runner.temp }}
+      - name: Check the installed pages and both updates
+        run: |
+          web="$GITHUB_WORKSPACE/platform/apps/sales-xray-web"
+          mkdir -p "$web"
+          tar -xzf "$RUNNER_TEMP/company-pages.tgz" -C "$web"
+          python3 -m venv "$RUNNER_TEMP/image-check"
+          source "$RUNNER_TEMP/image-check/bin/activate"
+          python3 -m pip install --disable-pip-version-check pillow
+          bash ios/company-check/run.sh
+      - name: Keep original simulator images
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: real-screens
+          path: apps/phone/real-screens/**/*.png
+          retention-days: 7
+          if-no-files-found: error
+
   simulator:
     if: ${{ !inputs.testflight }}
     runs-on: xcode-27
@@ -46,9 +124,9 @@ jobs:
           node-version: 22
       - name: Install Capacitor
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Sign-in rules (no simulator needed)
+      - name: Sign-in and phone rules (no simulator needed)
         run: |
-          swiftc -o "$RUNNER_TEMP/rules-check" ios/App/App/SignInRules.swift ios/rules-check/main.swift
+          swiftc -o "$RUNNER_TEMP/rules-check" ios/App/App/{SignInRules,CompanyPhone,CallReturn}.swift ios/rules-check/main.swift
           "$RUNNER_TEMP/rules-check"
       - name: Sync the web shell into iOS (live site)
         run: npx cap sync ios
@@ -62,22 +140,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build
           mkdir -p dist
           ditto -c -k --keepParent "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/App.app" "dist/sales-xray-iphone-simulator-$VERSION.zip"
-      - name: Open it in a simulator (smoke check)
-        run: |
-          device=$(xcrun simctl list devices available -j | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")).devices; const phone = Object.entries(d).filter(([runtime]) => runtime.includes("iOS")).flatMap(([, list]) => list).find((x) => x.name.startsWith("iPhone")); if (!phone) process.exit(1); console.log(phone.udid);')
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/App.app"
-          xcrun simctl launch "$device" com.authorityclosers.salesxray
-          # A fresh simulator's first web page can take a while; look twice and keep the app's log.
-          sleep 25
-          xcrun simctl io "$device" screenshot dist/iphone-simulator-25s.png
-          sleep 50
-          xcrun simctl io "$device" screenshot dist/iphone-simulator-75s.png
-          xcrun simctl spawn "$device" log show --last 3m --style compact \
-            --predicate 'process == "App" OR subsystem CONTAINS "WebKit" OR subsystem CONTAINS "capacitor"' > dist/iphone-simulator.log 2>&1 || true
-          tail -40 dist/iphone-simulator.log
-          xcrun simctl spawn "$device" launchctl list | grep -q com.authorityclosers.salesxray
+      - name: Check iPhone portrait sizes
+        run: bash ios/simulator-check.sh
       - name: Keep the simulator app
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -113,7 +177,10 @@ jobs:
         run: npx cap sync ios
       - name: Check the plists
         run: plutil -lint ios/App/App/Info.plist ios/App/App/PrivacyInfo.xcprivacy
-      - name: Is the Apple account set up here?
+      - name: Check iPhone copy and privacy declarations
+        run: node --test ios/rules-check/boundaries.test.mjs ios/rules-check/listing.test.mjs ../../scripts/ios-privacy.test.mjs
+      - name: Check signing setup for upload
+        if: inputs.testflight && github.ref == 'refs/heads/main'
         id: apple
         env:
           ASC_KEY_ID: ${{ secrets.SX_ASC_KEY_ID }}
@@ -133,14 +200,14 @@ jobs:
             fi
           fi
       - name: Archive for iPhone (unsigned)
-        if: steps.apple.outputs.signing == 'none'
+        if: ${{ !inputs.testflight }}
         run: |
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/SalesXRay.xcarchive" \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             CODE_SIGNING_ALLOWED=NO archive
       - name: Archive and sign with the Apple account
-        if: steps.apple.outputs.signing == 'apple'
+        if: inputs.testflight && github.ref == 'refs/heads/main' && steps.apple.outputs.signing == 'apple'
         env:
           ASC_KEY_ID: ${{ secrets.SX_ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.SX_ASC_ISSUER_ID }}
@@ -179,11 +246,17 @@ jobs:
         run: |
           app="$RUNNER_TEMP/SalesXRay.xcarchive/Products/Applications/App.app"
           test -f "$app/PrivacyInfo.xcprivacy"
+          python3 ios/rules-check/permissions.py "$app/Info.plist"
+          python3 ios/rules-check/check-kits.py "$app"
+          if [ "${{ inputs.testflight }}" = false ] && codesign -d "$app" 2>/dev/null; then
+            echo "::error::Expected an unsigned archive"
+            exit 1
+          fi
           plutil -p "$app/Info.plist" | grep -E 'CFBundleIdentifier|CFBundleShortVersionString|CFBundleVersion|ITSAppUsesNonExemptEncryption|MinimumOSVersion|UIDeviceFamily' -A1
           lipo -archs "$app/App"
           mkdir -p dist
           ditto -c -k --keepParent "$RUNNER_TEMP/SalesXRay.xcarchive" "dist/sales-xray-iphone-${{ steps.apple.outputs.signing == 'apple' && 'signed' || 'unsigned' }}-$VERSION.xcarchive.zip"
-          echo "${{ steps.apple.outputs.signing }}" > dist/signing.txt
+          echo "${{ steps.apple.outputs.signing || 'none' }}" > dist/signing.txt
       - name: Keep the iPhone build
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

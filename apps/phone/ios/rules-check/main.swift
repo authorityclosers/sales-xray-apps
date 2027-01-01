@@ -1,6 +1,7 @@
 // Checks the iPhone app's plain sign-in rules with swiftc alone (no simulator):
-//   swiftc -o "$TMPDIR/rules-check" ios/App/App/SignInRules.swift ios/rules-check/main.swift && "$TMPDIR/rules-check"
+//   swiftc -o "$TMPDIR/rules-check" ios/App/App/{SignInRules,CompanyPhone,CallReturn}.swift ios/rules-check/main.swift && "$TMPDIR/rules-check"
 import Foundation
+import JavaScriptCore
 
 var failures = 0
 func check(_ condition: Bool, _ name: String) {
@@ -56,10 +57,147 @@ check(SignInRules.isCancelledLoad(domain: "WebKitErrorDomain", code: 102), "poli
 check(!SignInRules.isCancelledLoad(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), "offline still shows the error page")
 check(!SignInRules.isCancelledLoad(domain: NSURLErrorDomain, code: NSURLErrorTimedOut), "a timeout still shows the error page")
 
-print(failures == 0 ? "all sign-in rules hold" : "\(failures) failed")
-exit(failures == 0 ? 0 : 1)
-
-check(SignInRules.isAppLink(URL(string: "https://app.salesxray.in/leads/fictional?tab=notes")!), "canonical app links open their page")
+check(SignInRules.isAppLink(URL(string: "https://app.salesxray.in/leads?lead=\(flow)")!), "canonical app links open their page")
 for value in ["https://app.salesxray.in.evil.example/leads", "https://app-staging.salesxray.in/leads", "https://app.salesxray.in/v1/auth/google/callback", "https://user@app.salesxray.in/leads", "https://app.salesxray.in:443/leads"] {
     check(!SignInRules.isAppLink(URL(string: value)!), "untrusted or unscoped link is refused")
 }
+
+let invite = "https://app.salesxray.in/organisation/invites"
+let link = invite + "?invite_id=" + flow
+check(SignInRules.isAppLink(URL(string: link)!), "a company invitation opens its own page")
+for route in ["/privacy", "/terms", "/data-deletion", "/help", "/contact", "/organisation/invites",
+              "/help/your-data", "/leads?view=follow_ups", "/settings/security", "/analysis/calls"] {
+    check(SignInRules.isAppLink(URL(string: "https://app.salesxray.in" + route)!), "company page opens in app")
+}
+for route in ["/analysis", "/analysis/new", "/leads/money", "/leads/fictional?tab=notes", "/leads?call=1",
+              "/leads%2fmoney", "/settings/billing", "/pricing", "/checkout", "/ask-dipak", "/chats",
+              "/practice", "/apps", "/settings/connected", "/recording", "/login?next=/plans", "/signup"] {
+    check(!SignInRules.allowsNavigation(URL(string: "https://app.salesxray.in" + route)!), "other screens stay closed")
+}
+for url in [invite + "?invite_id=invalid", link + "&next=elsewhere", link + "&invite_id=" + flow,
+            link + "#extra", link.replacingOccurrences(of: "https:", with: "http:"),
+            link.replacingOccurrences(of: "/invites", with: "/invites/other")] {
+    check(!SignInRules.isAppLink(URL(string: url)!), "only a single invitation ID is accepted")
+}
+
+let token = "SalesXrayApp/1.2.3 SalesXrayCompany/1"
+check(CompanyPhone.applicationName(nil, version: "1.2.3") == token, "company version from the build")
+check(CompanyPhone.applicationName("Mobile/1 SalesXrayApp/0.3 SalesXrayCompany/0", version: "1.2.3")
+      == "Mobile/1 " + token, "only one version in the first request")
+
+func bridge(_ origin: String) -> JSContext {
+    let context = JSContext()!
+    context.evaluateScript("var window = this, location = {origin:'\(origin)'};")
+    context.evaluateScript(CompanyPhone.healthScript)
+    return context
+}
+let page = bridge("https://app.salesxray.in")
+check(page.evaluateScript("""
+    const h = SXPhone.callLogHealth();
+    h.state === 'unsupported' && h.v === 1 && h.lastCheckedAt === null && h.lastLoggedAt === null &&
+    h.waiting === 0 && h.sim === 'single' && Array.isArray(h.sims) && h.sims.length === 0 &&
+    !SXPhone.postMessage && !SXPhone.addEventListener
+    """)?.toBool() == true, "health has no calls, controls or messaging channel")
+check(page.evaluateScript("""
+    h.state = 'on'; h.sims.push({});
+    SXPhone.chooseSim('x').state === 'unsupported' && SXPhone.checkCallsNow().state === 'unsupported' &&
+    SXPhone.callLogHealth().state === 'unsupported' && SXPhone.callLogHealth().sims.length === 0
+    """)?.toBool() == true, "health cannot be enabled or mutated")
+for origin in ["https://app.salesxray.in.example", "http://app.salesxray.in", "https://app.salesxray.in:8443"] {
+    check(bridge(origin).evaluateScript("typeof SXPhone === 'undefined'")?.toBool() == true, "health stays on the app origin")
+}
+
+check(CallReturn.trusted(main: true, scheme: "https", host: "app.salesxray.in", port: 0), "main app frame accepted")
+check(!CallReturn.trusted(main: false, scheme: "https", host: "app.salesxray.in", port: 0), "frames cannot dial")
+check(!CallReturn.trusted(main: true, scheme: "http", host: "app.salesxray.in", port: 0), "no insecure dialing")
+check(!CallReturn.trusted(main: true, scheme: "https", host: "app.salesxray.in.example", port: 0), "exact host required")
+check(!CallReturn.trusted(main: true, scheme: "https", host: "app.salesxray.in", port: 8443), "no other port")
+// Use the same scope and dispatch source as WebKit. A workspace switch can
+// replace the page contents without navigating the web view.
+page.evaluateScript("""
+    var entry = { at: Date.now(), choices: { person_id: 'one', session_id: 'session', selected_tenant_id: 'a',
+        workspaces: [{tenant_id: 'a', kind: 'organisation', sales_xray_enabled:true}, {tenant_id: 'b', kind: 'organisation', sales_xray_enabled:true}] } };
+    var localStorage = { getItem: key => key === 'sx.last-access' ? JSON.stringify(entry) : null };
+    var called = 0;
+    var button = { isConnected:true, getClientRects: () => [1], click: () => called++ };
+    var document = { querySelectorAll: () => [button] };
+    function prepare() { return \(CompanyPhone.prepareCall); }
+    const owner = prepare();
+    function giveBack() { \(CompanyPhone.dispatchCall) }
+    """)
+check(page.evaluateScript("owner && giveBack() && !giveBack() && called === 1")?.toBool() == true,
+      "open the manual form only once, without posting an attempt")
+for change in ["entry.choices.selected_tenant_id = 'b'",
+               "entry.choices.person_id = 'two'",
+               "entry.choices.session_id = 'replacement'",
+               "entry.at -= 86400000", "entry.choices.workspaces = []",
+               "entry.choices.workspaces[0].sales_xray_enabled = false", "entry = null", "button.isConnected = false"] {
+    page.evaluateScript("var saved = JSON.stringify(entry); prepare(); " + change)
+    check(page.evaluateScript("giveBack() === false && called === 1")?.toBool() == true,
+          "changed company, seller, session, lead or revoked access receives nothing")
+    page.evaluateScript("entry = JSON.parse(saved); button.isConnected = true")
+}
+
+let digits = String(repeating: "0", count: 10)
+check(CallReturn.destination("+" + digits)?.scheme == "tel" && CallReturn.destination(digits) != nil, "international and local")
+for invalid in ["", "+", "++" + digits, digits + "#", "*" + digits, digits + ",", digits + digits, "tel:" + digits] {
+    check(CallReturn.destination(invalid) == nil, "only plain dial strings")
+}
+
+let first = UUID(), other = UUID()
+func attempt() -> CallReturn { CallReturn(lead: "lead", now: 1) }
+var observed = attempt()
+observed.opened(true)
+observed.changed(first, outgoing: true, ended: false, now: 100)
+observed.returned(active: [first], now: 150)
+check(!observed.ready, "returning mid-call does not complete it")
+observed.changed(first, outgoing: true, ended: true, now: 180)
+observed.changed(first, outgoing: true, ended: true, now: 190)
+check(observed.ready && observed.endedMs == 180, "one matching end")
+check(!CompanyPhone.dispatchCall.contains("startedMs") && !CompanyPhone.dispatchCall.contains("endedMs")
+      && !CompanyPhone.dispatchCall.contains("sx-iphone"), "no measured time or call event reaches the page")
+observed.expire(at: CallReturn.freshness + 181)
+check(!observed.ready, "stale return cleared")
+
+for active: Set<UUID> in [[], [other], [first, other]] {
+    var suspended = attempt()
+    suspended.changed(first, outgoing: true, ended: false, now: 5)
+    suspended.returned(active: active, now: 45_000)
+    suspended.opened(true)
+    check(suspended.discarded && !suspended.ready, "a missing or additional line is inconclusive")
+}
+for ended in [true, false] {
+    var interrupted = attempt()
+    interrupted.opened(true)
+    interrupted.changed(first, outgoing: true, ended: false, now: 5)
+    interrupted.changed(other, outgoing: false, ended: ended, now: 10)
+    interrupted.changed(first, outgoing: true, ended: true, now: 25)
+    check(interrupted.discarded && !interrupted.ready, "an interruption discards the whole attempt")
+}
+var delayed = attempt()
+delayed.changed(first, outgoing: true, ended: false, now: 5)
+delayed.changed(first, outgoing: true, ended: true, now: 30)
+check(!delayed.ready, "wait for handoff confirmation")
+delayed.opened(true)
+check(delayed.ready, "accepted handoff with explicit end")
+var refused = attempt()
+refused.changed(first, outgoing: true, ended: false, now: 5)
+refused.opened(false)
+refused.returned(active: [], now: 30)
+check(refused.discarded && !refused.ready, "refused handoff")
+var cancelled = attempt()
+cancelled.opened(true)
+cancelled.returned(active: [], now: 10)
+cancelled.changed(first, outgoing: true, ended: false, now: 11)
+cancelled.changed(first, outgoing: true, ended: true, now: 50)
+check(cancelled.discarded && !cancelled.ready, "cancel cannot attach a later call")
+for (outgoing, ended, time) in [(false, false, 2), (true, true, 2), (true, false, CallReturn.matchWindow + 2)] {
+    var unrelated = attempt()
+    unrelated.opened(true)
+    unrelated.changed(first, outgoing: outgoing, ended: ended, now: time)
+    unrelated.returned(active: [], now: time + 10)
+    check(unrelated.discarded && !unrelated.ready, "ignore incoming, end-only and late calls")
+}
+
+print(failures == 0 ? "all phone rules hold" : "\(failures) failed")
+exit(failures == 0 ? 0 : 1)

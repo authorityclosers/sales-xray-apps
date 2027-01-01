@@ -19,6 +19,9 @@
 		5A1C0DE12F0A000100000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5A1C0DE12F0A000100000002 /* PrivacyInfo.xcprivacy */; };
 		A51C0E012F1B000100A1B2C3 /* SignInHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = A51C0E022F1B000100A1B2C3 /* SignInHandoff.swift */; };
 		A51C0E032F1B000100A1B2C3 /* SignInRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = A51C0E042F1B000100A1B2C3 /* SignInRules.swift */; };
+		A51C0E052F1B000100A1B2C3 /* CompanyPhone.swift in Sources */ = {isa = PBXBuildFile; fileRef = A51C0E062F1B000100A1B2C3 /* CompanyPhone.swift */; };
+		A51C0E072F1B000100A1B2C3 /* CallReturn.swift in Sources */ = {isa = PBXBuildFile; fileRef = A51C0E082F1B000100A1B2C3 /* CallReturn.swift */; };
+		A51C0E092F1B000100A1B2C3 /* PhoneTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = A51C0E0A2F1B000100A1B2C3 /* PhoneTools.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -36,6 +39,9 @@
 		5A1C0DE12F0A000100000002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A51C0E022F1B000100A1B2C3 /* SignInHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInHandoff.swift; sourceTree = "<group>"; };
 		A51C0E042F1B000100A1B2C3 /* SignInRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInRules.swift; sourceTree = "<group>"; };
+		A51C0E062F1B000100A1B2C3 /* CompanyPhone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyPhone.swift; sourceTree = "<group>"; };
+		A51C0E082F1B000100A1B2C3 /* CallReturn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallReturn.swift; sourceTree = "<group>"; };
+		A51C0E0A2F1B000100A1B2C3 /* PhoneTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTools.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -74,6 +80,9 @@
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				A51C0E042F1B000100A1B2C3 /* SignInRules.swift */,
+				A51C0E062F1B000100A1B2C3 /* CompanyPhone.swift */,
+				A51C0E082F1B000100A1B2C3 /* CallReturn.swift */,
+				A51C0E0A2F1B000100A1B2C3 /* PhoneTools.swift */,
 				A51C0E022F1B000100A1B2C3 /* SignInHandoff.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
@@ -170,6 +179,9 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				A51C0E032F1B000100A1B2C3 /* SignInRules.swift in Sources */,
+				A51C0E052F1B000100A1B2C3 /* CompanyPhone.swift in Sources */,
+				A51C0E072F1B000100A1B2C3 /* CallReturn.swift in Sources */,
+				A51C0E092F1B000100A1B2C3 /* PhoneTools.swift in Sources */,
 				A51C0E012F1B000100A1B2C3 /* SignInHandoff.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 			);
