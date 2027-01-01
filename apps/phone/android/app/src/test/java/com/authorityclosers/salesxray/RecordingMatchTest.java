@@ -18,10 +18,22 @@ public class RecordingMatchTest {
     private static final TimeZone IST = TimeZone.getTimeZone("Asia/Kolkata");
     /** 22 Oct 2026 02:18:12 IST, the Redmi 13's 13 s call to the owner's OnePlus. */
     private static final long CALL = 1_792_615_692_000L;
-    private static final String LEAD = "9665278779";
+    private static final String LEAD = "+919665278779";
 
     private static JSONObject item(String name, long addedMs) throws Exception {
         return new JSONObject().put("source", "file:/sdcard/MIUI/sound_recorder/call_rec/" + name).put("name", name).put("addedMs", addedMs).put("supported", true);
+    }
+
+    @Test
+    public void savedDialChecksItsNumberedOffer() throws Exception {
+        JSONObject call = new JSONObject().put("number", "6581234567");
+        call.put("recording", item("+65_8123_4567.m4a", CALL));
+        RecordingMatch.checkDialRecording(call);
+        assertNull(call.optJSONObject("recording"));
+        JSONObject ours = item("0091 6581234567.m4a", CALL);
+        call.put("recording", ours);
+        RecordingMatch.checkDialRecording(call);
+        assertSame(ours, call.optJSONObject("recording"));
     }
 
     @Test

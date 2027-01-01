@@ -44,13 +44,13 @@ final class RecordingMatch {
 
     // 20261022021815, 20261022_021815 or 2026-10-22 02-18-15 (MIUI, OnePlus, Vivo).
     private static final Pattern LONG_STAMP = Pattern.compile(
-        "(?<!\\d)(20\\d\\d)[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\\d|3[01])[-_ T]?([01]\\d|2[0-3])[-_.:]?([0-5]\\d)[-_.:]?([0-5]\\d)(?!\\d)"
+        "(?<![+\\d])(20\\d\\d)[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\\d|3[01])[-_ T]?([01]\\d|2[0-3])[-_.:]?([0-5]\\d)[-_.:]?([0-5]\\d)(?!\\d)"
     );
     // 241005_101530 (Samsung).
     private static final Pattern SHORT_STAMP = Pattern.compile(
-        "(?<!\\d)(\\d\\d)(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])[-_]([01]\\d|2[0-3])([0-5]\\d)([0-5]\\d)(?!\\d)"
+        "(?<![+\\d])(\\d\\d)(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])[-_]([01]\\d|2[0-3])([0-5]\\d)([0-5]\\d)(?!\\d)"
     );
-    private static final Pattern DIGITS = Pattern.compile("\\d+");
+    private static final Pattern PHONE = Pattern.compile("(?:[+]+[ (.-]*)?\\d[\\d ()._-]*\\d");
 
     private RecordingMatch() {}
 
@@ -81,8 +81,11 @@ final class RecordingMatch {
             }
         }
         List<String> numbers = new ArrayList<>();
-        Matcher digits = DIGITS.matcher(base);
-        while (digits.find()) if (digits.group().length() >= 7) numbers.add(digits.group());
+        Matcher phone = PHONE.matcher(base);
+        while (phone.find()) {
+            String candidate = phone.group().replace('_', ' ').trim();
+            if (CallLogRules.digits(candidate).length() >= 6) numbers.add(candidate);
+        }
         return new Name(stamp, numbers);
     }
 
@@ -100,17 +103,26 @@ final class RecordingMatch {
         return calendar.getTimeInMillis();
     }
 
-    /** True when a number in a file name is this lead's (the last ten digits, or all of a shorter one). */
-    static boolean sameNumber(String inName, String key) {
-        if (inName == null || key == null || key.length() < 7) return false;
-        int n = Math.min(10, Math.min(inName.length(), key.length()));
-        if (n < 7) return false;
-        return inName.substring(inName.length() - n).equals(key.substring(key.length() - n));
+    /** A saved dial keeps the original number, so check its offer again on read. */
+    static void checkDialRecording(JSONObject call) {
+        JSONObject recording = call.optJSONObject("recording");
+        if (recording == null) return;
+        Name name = read(recording.optString("name"), TimeZone.getDefault());
+        if (!agrees(name, CallLogRules.key(call.optString("number")))) call.remove("recording");
+    }
+
+    /** All phone numbers in the name must agree with the complete call key. */
+    static boolean agrees(Name name, String key) {
+        if (!CallLogRules.fullKey(key)) return false;
+        for (String number : name.numbers) {
+            if (!key.equals(CallLogRules.key(number))) return false;
+        }
+        return true;
     }
 
     /**
      * How well one recording fits the call: NONE, PLAIN, CONTACT or NUMBER.
-     * {@code key} is the lead's number (last ten digits); times are in ms.
+     * {@code key} is the lead's full number; times are in ms.
      */
     static int fit(JSONObject item, String key, long startedMs, long seconds, TimeZone zone) {
         if (item == null || !item.optBoolean("supported", true)) return NONE;
@@ -122,12 +134,8 @@ final class RecordingMatch {
         Name name = read(item.optString("name"), zone);
         boolean stampFits = name.stampMs > 0 && name.stampMs >= startedMs - STAMP_BEFORE_MS && name.stampMs <= startedMs + STAMP_AFTER_MS;
         boolean savedFits = saved >= startedMs - SAVED_BEFORE_MS && saved <= endedMs + SAVED_AFTER_MS;
-        boolean ours = false;
-        for (String number : name.numbers) {
-            if (sameNumber(number, key)) ours = true;
-            else if (number.length() >= 10) return NONE;
-        }
-        if (ours) {
+        if (!agrees(name, key)) return NONE;
+        if (!name.numbers.isEmpty()) {
             if (name.stampMs > 0) return stampFits && savedFits ? NUMBER : NONE;
             return savedFits ? NUMBER : NONE;
         }

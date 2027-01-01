@@ -23,12 +23,22 @@ public class CallLogRulesTest {
     }
 
     @Test
-    public void numbersMatchOnTheirLastTenDigits() {
-        assertEquals("9876543210", CallLogRules.key("+91 98765 43210"));
-        assertEquals("9876543210", CallLogRules.key("098765-43210"));
-        assertEquals("9876543210", CallLogRules.key("919876543210"));
-        assertEquals("12345", CallLogRules.key("12345"));
+    public void nationalNumbersUseIndia() {
+        assertEquals("+919876543210", CallLogRules.key("+91 98765 43210"));
+        assertEquals("+919876543210", CallLogRules.key("098765-43210"));
+        assertEquals("+919876543210", CallLogRules.key("919876543210"));
+        assertEquals("", CallLogRules.key("12345"));
         assertEquals("", CallLogRules.key(null));
+    }
+
+    @Test
+    public void eachNumberIdentifiesOneBookEntry() {
+        org.json.JSONArray list = new org.json.JSONArray().put("+916581234567").put("+6581234567");
+        assertEquals("+916581234567", CallLogRules.phoneBook(list).get(CallLogRules.key("6581234567")));
+        assertEquals("+6581234567", CallLogRules.phoneBook(list).get(CallLogRules.key("006581234567")));
+        list.put("6581234567").put("+916581234567");
+        assertNull(CallLogRules.phoneBook(list).get("+916581234567"));
+        assertEquals("+6581234567", CallLogRules.phoneBook(list).get("+6581234567"));
     }
 
     @Test
@@ -47,10 +57,10 @@ public class CallLogRulesTest {
     public void aCallPlacedFromTheAppIsNotLoggedTwice() {
         long now = 1_760_000_000_000L;
         String stored = CallLogRules.keepInApp("", CallLogRules.inAppLine("+91 98765 43210", now), now);
-        assertTrue(CallLogRules.placedInApp(stored, "9876543210", now + 3_000));
-        assertTrue(CallLogRules.placedInApp(stored, "9876543210", now - 10_000));
+        assertTrue(CallLogRules.placedInApp(stored, "+919876543210", now + 3_000));
+        assertTrue(CallLogRules.placedInApp(stored, "+919876543210", now - 10_000));
         // A later call to the same lead from the dialer is its own call.
-        assertFalse(CallLogRules.placedInApp(stored, "9876543210", now + 10 * 60_000));
+        assertFalse(CallLogRules.placedInApp(stored, "+919876543210", now + 10 * 60_000));
         assertFalse(CallLogRules.placedInApp(stored, "9123456789", now));
         assertFalse(CallLogRules.placedInApp(null, "9876543210", now));
     }

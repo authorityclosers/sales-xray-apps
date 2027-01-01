@@ -21,6 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -142,15 +143,16 @@ final class RecordingScanner {
      * number or the person wins over one that is merely newer.
      */
     static JSONObject newestSince(Context context, long sinceMs, String number, String name) {
-        String digits = CallTracker.digits(number);
-        String tail = digits.length() > 6 ? digits.substring(digits.length() - 6) : digits;
+        String key = CallLogRules.key(number);
+        if (key.isEmpty()) return null;
         String first = name == null ? "" : name.trim().split("\\s+")[0].toLowerCase(Locale.ROOT);
         JSONObject fallback = null;
         for (JSONObject item : list(context, 40)) {
             if (item.optLong("addedMs") < sinceMs) continue;
             String file = item.optString("name").toLowerCase(Locale.ROOT);
-            boolean named = (tail.length() >= 6 && file.replaceAll("\\D", "").contains(tail)) || (first.length() > 1 && file.contains(first));
-            if (named) return item;
+            RecordingMatch.Name parsed = RecordingMatch.read(file, TimeZone.getDefault());
+            if (!RecordingMatch.agrees(parsed, key)) continue;
+            if (!parsed.numbers.isEmpty() || (first.length() > 1 && file.contains(first))) return item;
             if (fallback == null) fallback = item;
         }
         return fallback;

@@ -18,7 +18,7 @@ public class RecordingQueueRulesTest {
     private static final long HOUR = 60L * 60 * 1000;
 
     private static JSONObject entry(String event, long startedMs) throws Exception {
-        return new JSONObject().put("eventId", event).put("leadId", "lead-1").put("startedMs", startedMs).put("seconds", 60);
+        return new JSONObject().put("key", "+916581234567").put("eventId", event).put("leadId", "lead-1").put("startedMs", startedMs).put("seconds", 60);
     }
 
     @Test
@@ -33,8 +33,8 @@ public class RecordingQueueRulesTest {
     @Test
     public void theServersAnswerNamesEachCallsEvent() throws Exception {
         Map<String, JSONObject> rows = new HashMap<>();
-        rows.put("101", new JSONObject().put("key", "9665278779").put("startedMs", NOW).put("seconds", 134).put("direction", "outgoing"));
-        rows.put("102", new JSONObject().put("key", "9665278779").put("startedMs", NOW + HOUR).put("seconds", 0).put("direction", "missed"));
+        rows.put("101", new JSONObject().put("key", "+919665278779").put("startedMs", NOW).put("seconds", 134).put("direction", "outgoing"));
+        rows.put("102", new JSONObject().put("key", "+919665278779").put("startedMs", NOW + HOUR).put("seconds", 0).put("direction", "missed"));
         JSONArray answer = new JSONArray()
             .put(new JSONObject().put("log_id", "101").put("lead_id", "lead-1").put("event_id", "event-1"))
             .put(new JSONObject().put("log_id", "102").put("lead_id", "lead-1").put("event_id", "event-2"))
@@ -42,7 +42,7 @@ public class RecordingQueueRulesTest {
         List<JSONObject> waiting = CallLogRules.waitingCalls(answer, rows);
         assertEquals(1, waiting.size());
         assertEquals("event-1", waiting.get(0).getString("eventId"));
-        assertEquals("9665278779", waiting.get(0).getString("key"));
+        assertEquals("+919665278779", waiting.get(0).getString("key"));
         assertEquals(134, waiting.get(0).getLong("seconds"));
         // An older server sends no "calls": nothing waits.
         assertEquals(0, CallLogRules.waitingCalls(null, rows).size());

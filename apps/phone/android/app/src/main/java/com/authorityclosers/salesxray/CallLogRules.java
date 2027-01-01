@@ -3,6 +3,7 @@ package com.authorityclosers.salesxray;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -213,10 +214,39 @@ final class CallLogRules {
         return raw == null ? "" : raw.replaceAll("\\D", "");
     }
 
-    /** The last ten digits: +91, 0 and 91 prefixes don't matter. */
+    /** A complete number. Only national forms take the Indian default. */
     static String key(String raw) {
-        String digits = digits(raw);
-        return digits.length() <= 10 ? digits : digits.substring(digits.length() - 10);
+        if (raw == null || !raw.trim().matches("[+]?[0-9 ().-]+")) return "";
+        String number = digits(raw);
+        if (!raw.trim().startsWith("+")) {
+            if (number.startsWith("00")) {
+                number = number.substring(2);
+            } else {
+                if (number.length() == 11 && number.startsWith("0")) number = number.substring(1);
+                if (number.length() == 10 || number.matches("18[06]0[0-9]{7}")) {
+                    if (number.startsWith("0")) return "";
+                    number = "91" + number;
+                }
+            }
+        }
+        if (number.length() < 10 || number.length() > 15 || number.startsWith("0")) return "";
+        return "+" + number;
+    }
+
+    /** Stored matching keys must carry their own country. */
+    static boolean fullKey(String value) {
+        return value != null && value.startsWith("+") && value.equals(key(value));
+    }
+
+    /** Each book entry is a possible lead. Only a single entry can identify one. */
+    static Map<String, String> phoneBook(JSONArray list) {
+        Map<String, String> numbers = new HashMap<>();
+        for (int i = 0; i < list.length(); i++) {
+            String number = list.optString(i);
+            String key = key(number);
+            if (!key.isEmpty()) numbers.put(key, numbers.containsKey(key) ? null : number);
+        }
+        return numbers;
     }
 
     /**
@@ -350,7 +380,7 @@ final class CallLogRules {
 
     /** Still worth looking for this call's recording. */
     static boolean stillLooking(JSONObject entry, long now) {
-        if (entry.optJSONObject("recording") != null) return false;
+        if (!fullKey(entry.optString("key")) || entry.optJSONObject("recording") != null) return false;
         long ended = entry.optLong("startedMs") + entry.optLong("seconds") * 1000L;
         return now - ended < LOOK_MS;
     }
