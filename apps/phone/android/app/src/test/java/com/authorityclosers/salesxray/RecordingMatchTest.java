@@ -25,6 +25,18 @@ public class RecordingMatchTest {
     }
 
     @Test
+    public void savedDialChecksItsNumberedOffer() throws Exception {
+        JSONObject call = new JSONObject().put("number", "6581234567");
+        call.put("recording", item("+65_8123_4567.m4a", CALL));
+        RecordingMatch.checkDialRecording(call);
+        assertNull(call.optJSONObject("recording"));
+        JSONObject ours = item("0091 6581234567.m4a", CALL);
+        call.put("recording", ours);
+        RecordingMatch.checkDialRecording(call);
+        assertSame(ours, call.optJSONObject("recording"));
+    }
+
+    @Test
     public void readsMiuisNumberAndClockFromTheFileName() {
         RecordingMatch.Name name = RecordingMatch.read("QA Test(00919665278779)_20261022021815.mp3", IST);
         assertEquals(CALL + 3_000, name.stampMs);

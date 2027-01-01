@@ -44,13 +44,13 @@ final class RecordingMatch {
 
     // 20261022021815, 20261022_021815 or 2026-10-22 02-18-15 (MIUI, OnePlus, Vivo).
     private static final Pattern LONG_STAMP = Pattern.compile(
-        "(?<!\\d)(20\\d\\d)[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\\d|3[01])[-_ T]?([01]\\d|2[0-3])[-_.:]?([0-5]\\d)[-_.:]?([0-5]\\d)(?!\\d)"
+        "(?<![+\\d])(20\\d\\d)[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\\d|3[01])[-_ T]?([01]\\d|2[0-3])[-_.:]?([0-5]\\d)[-_.:]?([0-5]\\d)(?!\\d)"
     );
     // 241005_101530 (Samsung).
     private static final Pattern SHORT_STAMP = Pattern.compile(
-        "(?<!\\d)(\\d\\d)(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])[-_]([01]\\d|2[0-3])([0-5]\\d)([0-5]\\d)(?!\\d)"
+        "(?<![+\\d])(\\d\\d)(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])[-_]([01]\\d|2[0-3])([0-5]\\d)([0-5]\\d)(?!\\d)"
     );
-    private static final Pattern PHONE = Pattern.compile("[+]?\\s*\\d[\\d ().-]*\\d");
+    private static final Pattern PHONE = Pattern.compile("(?:[+]+[ (.-]*)?\\d[\\d ()._-]*\\d");
 
     private RecordingMatch() {}
 
@@ -83,7 +83,7 @@ final class RecordingMatch {
         List<String> numbers = new ArrayList<>();
         Matcher phone = PHONE.matcher(base);
         while (phone.find()) {
-            String candidate = phone.group().trim();
+            String candidate = phone.group().replace('_', ' ').trim();
             if (CallLogRules.digits(candidate).length() >= 6) numbers.add(candidate);
         }
         return new Name(stamp, numbers);
@@ -101,6 +101,14 @@ final class RecordingMatch {
             Integer.parseInt(found.group(6))
         );
         return calendar.getTimeInMillis();
+    }
+
+    /** A saved dial keeps the original number, so check its offer again on read. */
+    static void checkDialRecording(JSONObject call) {
+        JSONObject recording = call.optJSONObject("recording");
+        if (recording == null) return;
+        Name name = read(recording.optString("name"), TimeZone.getDefault());
+        if (!agrees(name, CallLogRules.key(call.optString("number")))) call.remove("recording");
     }
 
     /** All phone numbers in the name must agree with the complete call key. */

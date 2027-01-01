@@ -147,6 +147,7 @@ final class CallTracker {
             onResume();
             return null;
         }
+        RecordingMatch.checkDialRecording(call);
         return call;
     }
 

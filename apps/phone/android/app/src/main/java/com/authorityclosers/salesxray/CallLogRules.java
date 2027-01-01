@@ -234,8 +234,8 @@ final class CallLogRules {
     }
 
     /** Stored matching keys must carry their own country. */
-    static boolean fullKey(String key) {
-        return key != null && key.startsWith("+") && key.equals(key(key));
+    static boolean fullKey(String value) {
+        return value != null && value.startsWith("+") && value.equals(key(value));
     }
 
     /** Each book entry is a possible lead. Only a single entry can identify one. */
