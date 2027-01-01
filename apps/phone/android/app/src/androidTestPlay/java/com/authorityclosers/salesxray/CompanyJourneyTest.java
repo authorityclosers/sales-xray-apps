@@ -42,7 +42,7 @@ public class CompanyJourneyTest {
         long start;
         boolean rows = true;
         boolean volume, noAccounts, clockBack;
-        long latest;
+        long latest, queriedFrom;
         int localRow;
         CountDownLatch reading, resume;
 
@@ -58,6 +58,7 @@ public class CompanyJourneyTest {
         }
         @Override Cursor history(String[] columns, long floor, long from, long id) {
             scans++;
+            queriedFrom = from;
             assertTrue(floor >= start);
             MatrixCursor result = new MatrixCursor(columns) {
                 @Override public String getString(int column) {
@@ -311,6 +312,28 @@ public class CompanyJourneyTest {
         after.latest = 0;
         assertEquals("clock", CallLogSync.run(c, 365, after).getString("state"));
         assertEquals(1, after.posts);
+    }
+
+    @Test public void dailyRepairAndRecentChecks() throws Exception {
+        CallLogSync.setOn(c, false, "");
+        enable();
+        Fixture f = new Fixture();
+        f.rows = false;
+        CallLogSync.run(c, 0, f);
+        android.content.SharedPreferences p = CallLogSync.prefs(c);
+        long earlier = System.currentTimeMillis() - 3_600_000L;
+        assertTrue(p.edit().putLong("since", f.start + 7_200_000L)
+            .putLong("deep_at", f.start + 6_300_000L).putLong("deep_done", earlier).commit());
+        CallLogSync.run(c, 0, f);
+        assertEquals(f.start + 6_300_000L, f.queriedFrom);
+        assertEquals(earlier, p.getLong("deep_done", 0));
+        assertTrue(p.edit().putLong("deep_at", f.start + 6_300_000L)
+            .putLong("deep_done", earlier - 86_400_000L).commit());
+        f.rows = true;
+        CallLogSync.run(c, 0, f);
+        assertEquals(f.start, f.queriedFrom);
+        assertTrue(p.getLong("deep_done", 0) > earlier);
+        assertEquals(1, f.received.size());
     }
 
     @Test public void twoReadyLines() throws Exception {

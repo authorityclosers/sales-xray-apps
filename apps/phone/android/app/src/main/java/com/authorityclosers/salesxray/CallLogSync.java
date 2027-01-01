@@ -101,6 +101,7 @@ final class CallLogSync {
     /** A read of the whole call history is going on from here (ms), a read at a time. */
     private static final String DEEP_AT = "deep_at";
     /** The last read of the whole call history finished then (ms); it runs again a day later. */
+    private static final String DEEP_FULL = "deep_from_floor";
     private static final String DEEP_DONE = "deep_done";
     private static final long UNKNOWN_KEEP_MS = 7L * 24 * 60 * 60 * 1000;
     private static final int UNKNOWN_MAX = 30;
@@ -283,7 +284,7 @@ final class CallLogSync {
                     .remove(LAST_SYNC).remove(LAST_LOGGED).remove(DEEP_DONE).remove(REPAIR_VERSION)
                     .remove(CallLogHealth.CHECKED).remove(CallLogHealth.LOGGED).remove(IN_APP)
                     .remove(IN_APP_PENDING).remove(OUTBOX + prefs.getString("workspace_identity", ""))
-                    .remove(BACKFILL_UNTIL).remove(DEEP_AT).remove(DEEP_ID).putString(STATE, "never");
+                    .remove(BACKFILL_UNTIL).remove(DEEP_AT).remove(DEEP_ID).remove(DEEP_FULL).putString(STATE, "never");
             }
             if (prefs.getString(DEVICE, null) == null) edit.putString(DEVICE, UUID.randomUUID().toString());
             if (!BuildConfig.DIRECT && !wasOn) {
@@ -298,7 +299,7 @@ final class CallLogSync {
             if (!BuildConfig.DIRECT) {
                 edit.remove(OUTBOX + prefs.getString("workspace_identity", "")).remove(IN_APP_PENDING)
                     .remove(IN_APP).remove(WorkSim.CHOICE).remove(WorkSim.LINES).remove(WorkSim.MODE)
-                    .remove(CONSENT_FROM).remove(DEEP_AT).remove(DEEP_ID);
+                    .remove(CONSENT_FROM).remove(DEEP_AT).remove(DEEP_ID).remove(DEEP_FULL);
                 if (checking != null) checking.cancel();
             }
         }
@@ -602,7 +603,7 @@ final class CallLogSync {
                         if (insertion < 0) { state(context, epoch, "clock"); return status(context); }
                         long boundary = System.currentTimeMillis();
                         if (!checkpoint(context, scope, epoch, p.edit().remove(CHANGED).putLong(INSERTION, insertion).putLong(READ_FROM, boundary)
-                                .putLong(SINCE, boundary).putLong(SINCE_ID, -1).remove(DEEP_AT).remove(DEEP_ID)
+                                .putLong(SINCE, boundary).putLong(SINCE_ID, -1).remove(DEEP_AT).remove(DEEP_ID).remove(DEEP_FULL)
                                 .remove(DEEP_DONE).remove(IN_APP).remove(BACKFILL_UNTIL))) return status(context);
                     }
                     int logged = sync(context, days, source, book, scope, epoch, null);
@@ -751,7 +752,7 @@ final class CallLogSync {
             if (cutoff <= 0) cutoff = now;
             if (!checkpoint(context, scope, epoch, prefs.edit().putLong(CONSENT_FROM, cutoff).putLong(FLOOR, cutoff)
                 .putLong(SINCE, Math.max(cutoff, prefs.getLong(SINCE, cutoff)))
-                .remove(BACKFILL_UNTIL).remove(DEEP_AT).remove(DEEP_ID))) return state(context, epoch, "error");
+                .remove(BACKFILL_UNTIL).remove(DEEP_AT).remove(DEEP_ID).remove(DEEP_FULL))) return state(context, epoch, "error");
         }
         if (!checkpoint(context, scope, epoch, prefs.edit().putString(PERSON, person))) return state(context, epoch, "error");
 
@@ -800,6 +801,7 @@ final class CallLogSync {
         boolean backfill = until > 0 && since < until;
         long deepAt = prefs.getLong(DEEP_AT, -1);
         long deepId = prefs.getLong(DEEP_ID, -1);
+        boolean repairing = deepAt >= floor && prefs.getBoolean(DEEP_FULL, false);
         String version = AppUserAgent.current();
         if (!version.equals(prefs.getString(REPAIR_VERSION, ""))) {
             // Repair once after an update, bounded by the disclosure's cutoff.
@@ -811,7 +813,7 @@ final class CallLogSync {
             // a read at a time (MAX_ROWS) until it reaches the last read's start.
             long asked = CallLogRules.lookBackFrom(since, floor, now, lookBackDays);
             if (asked < since && (deepAt < 0 || asked < deepAt)) { deepAt = asked; deepId = -1; }
-            if (deepAt < 0 && CallLogRules.deepDue(false, prefs.getLong(DEEP_DONE, 0), now)) {
+            if (CallLogRules.deepDue(repairing, prefs.getLong(DEEP_DONE, 0), now)) {
                 deepAt = floor;
                 deepId = -1;
             }
@@ -1009,17 +1011,18 @@ final class CallLogSync {
             .putString(STATE, CallLogHealth.limited(context) ? "battery" : "ok");
         // The first read reached its end (or the history did): it never runs again.
         if (until > 0 && (newest >= until || rows < MAX_ROWS)) done.remove(BACKFILL_UNTIL).putBoolean(BACKFILLED, true);
-        if (!deep && rows < MAX_ROWS && newest > floor) {
-            // OEMs may insert a row late with an older date. Re-read the recent window next
-            // time; the server's stable log id makes replay safe. Pagination uses date AND id.
-            done.putLong(DEEP_AT, Math.max(floor, newest - 15 * 60_000L)).putLong(DEEP_ID, -1);
-        }
-        if (deep) {
-            if (rows < MAX_ROWS || CallLogRules.afterCursor(lastRow, lastRowId, since, sinceId))
-                done.remove(DEEP_AT).remove(DEEP_ID).putLong(DEEP_DONE, now);
-            else done.putLong(DEEP_AT, lastRow).putLong(DEEP_ID, lastRowId);
-        } else if (deepAt >= 0 && !CallLogRules.afterCursor(since, sinceId, deepAt, deepId)) {
-            done.remove(DEEP_AT).remove(DEEP_ID).putLong(DEEP_DONE, now);
+        // An overlap never advances the daily repair clock. Carry the starting boundary
+        // through every page, including the first scan when the forward cursor is at floor.
+        boolean full = !backfill && ((from == floor && fromId < 0) || (repairing && from == deepAt && fromId == deepId));
+        if (!backfill) {
+            done.remove(DEEP_AT).remove(DEEP_ID).remove(DEEP_FULL);
+            if (rows == MAX_ROWS && (deep || full)) {
+                done.putLong(DEEP_AT, lastRow).putLong(DEEP_ID, lastRowId).putBoolean(DEEP_FULL, full);
+            } else if (rows < MAX_ROWS) {
+                if (full) done.putLong(DEEP_DONE, now);
+                if (!deep && newest > floor)
+                    done.putLong(DEEP_AT, Math.max(floor, newest - 15 * 60_000L)).putLong(DEEP_ID, -1);
+            }
         }
         if (!checkpoint(context, scope, epoch, done)) return state(context, epoch, "error");
         if (rows == MAX_ROWS && CallLogRules.afterCursor(lastRow, lastRowId, from, fromId)) enqueue(context);
