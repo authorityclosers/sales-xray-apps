@@ -310,7 +310,7 @@ final class PhoneBridge {
         main.post(() -> proxy.postMessage(message.toString()));
     }
 
-    private String asset(String name) {
+    String asset(String name) {
         try (InputStream stream = activity.getAssets().open(name)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];

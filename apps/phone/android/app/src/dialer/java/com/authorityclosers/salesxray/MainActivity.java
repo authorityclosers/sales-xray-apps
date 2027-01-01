@@ -37,6 +37,7 @@ public class MainActivity extends BridgeActivity {
     private String pendingOpen;
     private boolean pageReady;
     private boolean painted;
+    private boolean preparing;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         SplashScreen splash = SplashScreen.installSplashScreen(this);
@@ -103,6 +104,11 @@ public class MainActivity extends BridgeActivity {
 
                     @Override public void onPageFinished(WebView view, String url) {
                         super.onPageFinished(view, url);
+                        if (preparing) {
+                            if (!(site + "/dashboard/").equals(url)) return;
+                            preparing = false;
+                            getSharedPreferences("sx_lead_dials", MODE_PRIVATE).edit().putBoolean("webClean", true).apply();
+                        }
                         phone.inject(view, url);
                         google.onPageFinished(view, url);
                         Uri page = Uri.parse(url);
@@ -133,7 +139,21 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         );
-        if (bundled.on()) webView.loadUrl(site.replaceAll("/+$", "") + "/dashboard/");
+        if (bundled.on()) {
+            String home = site + "/dashboard/";
+            if (getSharedPreferences("sx_lead_dials", MODE_PRIVATE).getBoolean("webClean", false)) {
+                webView.loadUrl(home);
+            } else {
+                preparing = true;
+                String cleanup = phone.asset("upgrade.js");
+                if (cleanup == null) throw new IllegalStateException("missing_upgrade");
+                String html = "<!doctype html><meta name=viewport content='width=device-width'><body><script>"
+                    + cleanup + ".then(()=>location.replace('/dashboard/')).catch(()=>{"
+                    + "document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
+                    + "<button onclick=location.reload()>Try again</button>'})</script>";
+                webView.loadDataWithBaseURL(site + "/", html, "text/html", "utf-8", null);
+            }
+        }
         AppShortcuts.publish(this);
         google.take(getIntent());
         connect.take(getIntent());

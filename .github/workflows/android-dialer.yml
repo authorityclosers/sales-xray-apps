@@ -39,6 +39,7 @@ jobs:
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           npm ci --ignore-scripts --no-audit --no-fund
           npx cap sync android
+          (cd android && JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew -PsxDialer testPlayDebugUnitTest :app:assemblePlayDebugAndroidTest)
       # Use the matching sign-in files until both changes ship together in the platform repository.
       - name: Company sign-in for the pinned web revision
         if: ${{ !inputs.web_ref || inputs.web_ref == '42a554615d8fbbff465b08425f275526c310b3b9' }}
@@ -86,4 +87,43 @@ jobs:
           name: sales-xray-android-${{ github.run_number }}-test
           path: apps/phone/proof/
           if-no-files-found: error
+          retention-days: 14
+      - name: Build the 1.0.154 update fixture from its original run revision
+        run: |
+          git fetch --no-tags --depth=1 origin d3f7c75f0b3ac9613a148c5e0937c3554622e0d1
+          git worktree add --detach "$RUNNER_TEMP/older" FETCH_HEAD
+          mkdir -p upgrade
+          (cd "$RUNNER_TEMP/older/apps/phone" && npm ci --ignore-scripts --no-audit --no-fund && npx cap sync android)
+          (cd "$RUNNER_TEMP/older/apps/phone/android" && SX_VERSION_CODE=100154 SX_VERSION_NAME=1.0.154 ./gradlew --no-daemon :app:assemblePlayDebug)
+          cp "$RUNNER_TEMP/older/apps/phone/android/app/build/outputs/apk/play/debug/app-play-debug.apk" upgrade/154.apk
+      - name: Derive previous APK from the 1.0.218 bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p upgrade
+          gh run download 51766770312 -R "$GITHUB_REPOSITORY" -n sales-xray-play-218 -D "$RUNNER_TEMP/previous"
+          previous=$(find "$RUNNER_TEMP/previous" -name '*.aab' -print -quit)
+          test -s "$previous"
+          debug=$(find "$HOME" -maxdepth 4 -name debug.keystore -type f -print -quit)
+          test -s "$debug"
+          java -jar "$RUNNER_TEMP/bundletool.jar" build-apks --bundle="$previous" --mode=universal \
+            --ks="$debug" --ks-pass=pass:android --ks-key-alias=androiddebugkey --key-pass=pass:android \
+            --output="$RUNNER_TEMP/previous.apks"
+          unzip -p "$RUNNER_TEMP/previous.apks" universal.apk > upgrade/218.apk
+          cp android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk upgrade/instrumentation.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Update in place on Android 14
+        run: |
+          cp proof/*.apk upgrade/
+          bash ../../scripts/emulator-play-no-call-log.sh upgrade evidence
+      - name: Keep emulator evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dialer-update-${{ github.run_number }}
+          path: apps/phone/evidence/
           retention-days: 14

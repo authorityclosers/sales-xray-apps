@@ -10,9 +10,11 @@ def sharedShell = """
     StoreUpdateRules SystemBarColors ThemeRules UserAgentRules WebViewStart
 """.tokenize()
 
+def shellDir = layout.buildDirectory.dir("dialerShell").get().asFile
 if (dialer) {
-    def shared = tasks.register("dialerShell", Sync) {
-        into layout.buildDirectory.dir("dialerShell")
+    // Supply existing roots when AGP discovers the source sets.
+    project.sync {
+        into shellDir
         from("src/main/java") {
             into "java"
             sharedShell.each { include "**/${it}.java" }
@@ -29,7 +31,8 @@ if (dialer) {
             }
         }
     }
-    tasks.named("preBuild").configure { dependsOn shared }
+    assert new File(shellDir, "res/values/styles.xml").isFile()
+    assert new File(shellDir, "java/com/authorityclosers/salesxray/AppUserAgent.java").isFile()
 }
 
 android {
@@ -95,8 +98,8 @@ android {
     sourceSets {
         if (dialer) {
             main {
-                java.setSrcDirs(["$buildDir/dialerShell/java"])
-                res.setSrcDirs(["$buildDir/dialerShell/res"])
+                java.setSrcDirs([new File(shellDir, "java")])
+                res.setSrcDirs([new File(shellDir, "res")])
                 manifest.srcFile 'src/dialer/AndroidManifest.xml'
             }
             play {
@@ -105,7 +108,8 @@ android {
                 manifest.srcFile 'src/dialer/play.xml'
             }
             androidTest.java.setSrcDirs(['src/dialer/androidTest/java'])
-            test.java.setSrcDirs(["$buildDir/dialerShell/test"])
+            androidTest.assets.srcDir 'src/dialer/androidTest/assets'
+            test.java.setSrcDirs([new File(shellDir, "test")])
             debug.java.setSrcDirs([])
             debug.manifest.srcFile 'src/dialer/debug.xml'
         }

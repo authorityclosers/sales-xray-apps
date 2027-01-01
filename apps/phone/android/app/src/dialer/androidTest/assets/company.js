@@ -1,0 +1,55 @@
+// Test APK only. The installed release supplies the pages, bridge and dialer.
+(() => {
+  const person = "MEMBER";
+  const id = "11111111-1111-4111-8111-111111111111";
+  const tenant = { tenant_id: "fixture", name: "Example" };
+  const now = new Date().toISOString();
+  const lead = { lead_id: id, name: "Sample", revision: 1, company: null, city: null,
+    language: null, interest: null, phone_last4: "0".repeat(4), stage: "new", stage_label: "New",
+    source: "manual", source_label: "Added by hand", owner_person_id: person, owner_name: "Seller",
+    why: "Call back now", why_kind: "due", next_action_at: null, created_at: now, attempts: 0,
+    calls: 0, last_result: null, last_result_label: null, test_data: true };
+  const detail = { lead, phone: "0".repeat(8), email: null, owner_reason: null, next_action_note: null,
+    fields: [], source_fields: [], events: [], can_edit: true, can_assign: false, reps: [], call_mode: "phone" };
+  const real = window.fetch;
+  Object.defineProperty(navigator, "onLine", { get: () => true });
+  const json = (value, status = 200) => new Response(JSON.stringify(value), {
+    status, headers: { "content-type": "application/json" }
+  });
+  window.writes = [];
+  window.checks = [];
+  window.fetch = async (input, options) => {
+    const path = new URL(input.url || input, location.href).pathname.replace(/\/$/, "");
+    if (!path.startsWith("/v1/")) return real(input, options);
+    if (path === "/v1/me/workspaces") return json({ person_id: person, session_id: "test-" + person,
+      selected_tenant_id: tenant.tenant_id, workspaces: [tenant] });
+    if (path === "/v1/me/sales-xray-workspaces") return json({ selected_tenant_id: tenant.tenant_id,
+      workspaces: [{ ...tenant, kind: "organisation", role: "member", sales_xray_enabled: true }] });
+    if (path === "/v1/me/company-access") return json({ login: "seller", issued: true });
+    if (path === "/v1/lead-desk") return json({ me: { person_id: person, name: "Seller", role: "member", can_manage: false },
+      numbers: { calls: 0, connected: 0, talk_seconds: 0, follow_ups_done: 0, new_assigned: 1 },
+      counts: { open: 1, new: 1, follow_up_due: 0, not_connected: 0, later_today: 0, unassigned: null },
+      queue: [lead], call_mode: "phone", sandbox: false, generated_at: now });
+    if (path === "/v1/lead-desk/sides") return json({ inbound: { leads: 1, new: 1, to_call: 1, follow_ups: 0 },
+      cold: { imported: 0, unworked: 0, attempted: 0 } });
+    if (path === "/v1/lead-desk/leads") return json({ leads: [lead], total: 1, next_offset: null });
+    const base = "/v1/lead-desk/leads/" + id;
+    if (path === base) return json(detail);
+    if (path === base + "/calls/phone" || path === base + "/dispose") {
+      const body = JSON.parse(options.body);
+      window.writes.push({ path, body });
+      lead.revision++;
+      if (path.endsWith("/dispose")) {
+        lead.next_action_at = body.follow_up_at;
+        detail.events.unshift({ kind: "result", connected: body.connected, at: new Date().toISOString() });
+        window.savedFollowUp = lead.next_action_at;
+      } else {
+        lead.calls++;
+        lead.attempts++;
+        detail.events.unshift({ kind: "call", app_call_id: body.command_id, at: body.tracked_started_at, via: "phone" });
+      }
+      return json(detail);
+    }
+    return json({}, 404);
+  };
+})();

@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Same package, same runner signature, two earlier versions and the candidate release APK.
+set -euo pipefail
+dir=$1
+out=$2
+package=com.authorityclosers.salesxray
+sdk=${ANDROID_HOME:-$ANDROID_SDK_ROOT}
+image='system-images;android-34;google_apis;x86_64'
+mkdir -p "$out"
+set +o pipefail
+yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$image" >/dev/null
+set -o pipefail
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n nocalllog -k "$image" -d pixel_6 --force -p "$ANDROID_AVD_HOME/nocalllog.avd" >/dev/null
+"$sdk/emulator/emulator" -avd nocalllog -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none >"$out/emulator.txt" 2>&1 &
+export PATH="$sdk/platform-tools:$PATH"
+booted=0
+for _ in $(seq 1 100); do
+  if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n' || true)" = 1 ]; then booted=1; break; fi
+  sleep 5
+done
+[ "$booted" = 1 ] || { tail -60 "$out/emulator.txt"; exit 1; }
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
+
+adb shell svc wifi disable
+adb shell svc data disable
+adb shell wm size 1080x2240
+adb shell wm density 480
+adb shell settings put system font_scale 1.3
+adb logcat -b crash -c
+requested() { adb shell dumpsys package "$package" | sed -n '/requested permissions:/,/install permissions:/p'; }
+exercise() {
+  adb shell am instrument -w -e class "$package.DialerUpdateTest#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" |
+    tee "$out/$version-$1.txt"
+  grep -q '^OK (1 test)' "$out/$version-$1.txt" || { adb exec-out screencap -p > "$out/$version-$1.png"; exit 1; }
+}
+for version in 154 218; do
+  adb install "$dir/$version.apk"
+  adb install -r "$dir/instrumentation.apk"
+  requested > "$out/before-$version.txt"
+  grep -q 'android.permission.READ_CALL_LOG' "$out/before-$version.txt"
+  adb shell pm grant "$package" android.permission.READ_CALL_LOG
+  if [ "$version" = 218 ]; then adb shell pm grant "$package" android.permission.RECORD_AUDIO; fi
+  exercise seed
+  adb install -r "$dir"/sales-xray-android-play-*-test.apk
+  requested > "$out/after-$version.txt"
+  if grep -Eq 'android.permission.(READ_CALL_LOG|WRITE_CALL_LOG|PROCESS_OUTGOING_CALLS|READ_PHONE_STATE|READ_MEDIA_AUDIO|RECORD_AUDIO|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_SMS|WRITE_SMS|SEND_SMS|RECEIVE_SMS|RECEIVE_MMS|RECEIVE_WAP_PUSH|READ_CELL_BROADCASTS)' "$out/after-$version.txt"; then
+    echo "Unexpected permissions after update"; exit 1
+  fi
+  for permission in READ_CALL_LOG RECORD_AUDIO; do
+    if adb shell dumpsys package "$package" | grep "android.permission.$permission: granted=true"; then exit 1; fi
+  done
+  exercise verifyUpdate
+  if [ "$version" = 154 ]; then adb uninstall "$package"; fi
+done
+adb shell pm clear "$package"
+version=journey
+exercise answer
+exercise leaveInDialer
+adb shell am force-stop "$package"
+exercise differentSeller
+exercise cancelAfterRestart
+for theme in no yes; do
+  adb shell cmd uimode night "$theme"
+  adb shell am force-stop "$package"
+  adb shell am start -W "$package/.MainActivity" >/dev/null
+  sleep 12
+  adb shell dumpsys window | grep 'mCurrentFocus' > "$out/focus-$theme.txt"
+  grep -q "$package" "$out/focus-$theme.txt"
+  adb exec-out screencap -p > "$out/first-screen-$theme.png"
+  adb shell input keyevent KEYCODE_HOME
+  sleep 5
+done
+if adb logcat -d -b crash | grep -F "Process: $package"; then exit 1; fi
+echo "PASS: 154 and 218 updates, session, company, scoped lead, dialer, outcome, follow-up, cancellation and restart"
