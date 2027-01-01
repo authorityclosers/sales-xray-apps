@@ -493,6 +493,27 @@ public class DialerUpdateTest {
         }
         String cookie = CookieManager.getInstance().getCookie(SITE + "/");
         assertTrue("session persisted", cookie != null && cookie.contains("sx_fixture=present"));
+        test.runOnMainSync(() -> {
+            web = new WebView(app);
+            web.getSettings().setJavaScriptEnabled(true);
+            web.getSettings().setDomStorageEnabled(true);
+            web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=probe>", "text/html", "UTF-8", null);
+        });
+        waitFor("document.getElementById('probe')");
+        String source;
+        try (InputStream input = app.getAssets().open("upgrade.js")) {
+            source = new Scanner(input, "UTF-8").useDelimiter("\\A").next();
+        }
+        String probe = source.replace("deletion.onblocked = reject;", "deletion.onblocked = e=>{events.push(e.type);reject(e)};")
+            .replace("deletion.onsuccess = resolve;", "deletion.onsuccess = e=>{events.push('deleted');resolve(e)};")
+            .replace("request.onsuccess = () => resolve(request.result);",
+                "request.transaction.oncomplete=()=>events.push('complete');request.onsuccess=()=>{events.push('count');resolve(request.result)};");
+        js("window.events=[];const phase='read',closedPerson='',previous=null;" + probe
+            + ".then(result=>events.push('ok')).catch(e=>events.push(e?.name||e?.type||'error'))");
+        SystemClock.sleep(2000);
+        String events = js("window.events");
+        test.runOnMainSync(() -> web.destroy());
+        assertEquals("First read events", "[\"count\",\"complete\",\"deleted\",\"ok\"]", events);
         launch();
         waitFor("navigator.userAgent.includes('SalesXrayApp/1.0.219 SalesXrayCompany/1')");
         js("indexedDB.databases().then(list=>window.outboxGone=!list.some(d=>d.name==='sx-outbox'))");
