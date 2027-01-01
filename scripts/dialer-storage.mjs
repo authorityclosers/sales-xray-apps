@@ -21,7 +21,17 @@ for (const first of ["a", "b"]) {
   env.inPhoneApp = () => false;
   const drafts = evaluate(read("leads/drafts.ts") + "\n;({readDraft,keepDraft})", env);
   const picks = evaluate(read("leads/after-call-draft.ts") + "\n;({readAnswerState,keepAnswerState})", env);
+  env.CustomEvent = class {};
+  env.dispatchEvent = () => {};
+  const questions = evaluate(read("leads/pending-answer.ts") + "\n;({answeredCallFor,callAnswered})", env);
+  const callKey = {leadId:"lead", startedMs:1, endedMs:2};
+  questions.answeredCallFor("team:" + first, "lead", 2);
+  assert.equal(questions.callAnswered("team:" + first, callKey), true);
+  assert.equal(questions.callAnswered("second:" + first, callKey), false);
   const other = first === "a" ? "b" : "a";
+  questions.answeredCallFor("team:" + other, "otherLead", 3);
+  assert.equal(questions.callAnswered("team:" + other, callKey), false);
+  assert.equal(questions.callAnswered("team:" + first, callKey), true);
   localStorage["sx:typed-by"] = other;
   const set = localStorage.setItem;
   localStorage.setItem = () => { throw Error("full"); };
