@@ -120,3 +120,19 @@ edit("call-ai/call-ai-client.ts", "Calls are saved and logged on the lead. No AI
 edit("leads/pending-answer.ts", "item.leadId === call.leadId && endedBefore(call.endedMs, item.at)",
   "item.leadId === call.leadId && call.startedMs <= item.at && endedBefore(call.endedMs, item.at)");
 edit(sheet, "endedBefore(call.endedMs, answeredHere.at)", "call.startedMs <= answeredHere.at && endedBefore(call.endedMs, answeredHere.at)");
+
+// A restored lead can mount against the cached company before its session is confirmed.
+// Read the durable dial again after that confirmation. No lead data in the event.
+edit("leads/native-phone.ts", `  if (callAccount !== account) callAccountGeneration++;
+  callAccount = account;`, `  if (callAccount === account) return;
+  callAccountGeneration++;
+  callAccount = account;
+  if (account) window.dispatchEvent(new Event("sx:dial-account-ready"));`);
+edit(sheet, '    const stopResume = onPhoneSignal((event) => {\n      if (event === "resume") check();\n    });\n    return () => {\n      stop();',
+  `    const stopResume = onPhoneSignal((event) => {
+      if (event === "resume") check();
+    });
+    window.addEventListener("sx:dial-account-ready", check);
+    return () => {
+      window.removeEventListener("sx:dial-account-ready", check);
+      stop();`);

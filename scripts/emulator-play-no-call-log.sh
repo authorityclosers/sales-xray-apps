@@ -13,7 +13,7 @@ set -o pipefail
 export ANDROID_AVD_HOME="$HOME/.android/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n nocalllog -k "$image" -d pixel_6 --force -p "$ANDROID_AVD_HOME/nocalllog.avd" >/dev/null
-"$sdk/emulator/emulator" -avd nocalllog -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none >"$out/emulator.txt" 2>&1 &
+"$sdk/emulator/emulator" -avd nocalllog -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none -memory 3072 >"$out/emulator.txt" 2>&1 &
 export PATH="$sdk/platform-tools:$PATH"
 booted=0
 for _ in $(seq 1 100); do
@@ -33,9 +33,13 @@ adb shell settings put system font_scale 1.3
 adb logcat -b crash -c
 requested() { adb shell dumpsys package "$package" | sed -n '/requested permissions:/,/install permissions:/p'; }
 exercise() {
-  adb shell am instrument -w -e class "$package.DialerUpdateTest#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" |
-    tee "$out/$version-$1.txt"
-  grep -q '^OK (1 test)' "$out/$version-$1.txt" || { adb exec-out screencap -p > "$out/$version-$1.png"; exit 1; }
+  if ! adb shell am instrument -w -e class "$package.DialerUpdateTest#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" |
+      tee "$out/$version-$1.txt" || ! grep -q '^OK (1 test)' "$out/$version-$1.txt"; then
+    adb get-state || true
+    timeout 8 adb exec-out screencap -p > "$out/$version-$1.png" || true
+    timeout 8 adb logcat -d -b crash | grep -E 'FATAL EXCEPTION|Process: com.authorityclosers.salesxray|at com.authorityclosers.salesxray' | tail -30 || true
+    exit 1
+  fi
 }
 for version in 154 218; do
   adb install "$dir/$version.apk"
@@ -62,7 +66,17 @@ exercise answer
 exercise leaveInDialer
 adb shell am force-stop "$package"
 exercise differentSeller
+adb shell am force-stop "$package"
+adb logcat -c
+adb logcat -s DialerJourney:I > "$out/restart-stages.txt" &
+trace=$!
+(
+  sleep 14
+  timeout 5 adb exec-out screencap -p > "$out/restart.png" || true
+) &
+shot=$!
 exercise cancelAfterRestart
+kill "$trace" "$shot" 2>/dev/null || true
 for theme in no yes; do
   adb shell cmd uimode night "$theme"
   adb shell am force-stop "$package"

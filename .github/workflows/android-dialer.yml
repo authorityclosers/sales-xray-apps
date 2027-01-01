@@ -131,6 +131,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Update in place on Android 14
         run: |
+          (cd android && ./gradlew --stop)
           cp proof/*.apk upgrade/
           bash ../../scripts/emulator-play-no-call-log.sh upgrade evidence
       - name: Keep emulator evidence

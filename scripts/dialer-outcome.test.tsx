@@ -49,3 +49,21 @@ it("an immediate redial is a different question even on the same lead", async ()
   expect(callAnswered(account, { leadId: "same", startedMs: at - 2000, endedMs: at })).toBe(true);
   expect(callAnswered(account, { leadId: "same", startedMs: at + 100, endedMs: at + 1500 })).toBe(false);
 });
+
+it("rechecks an open lead after account confirmation without publishing the account", async () => {
+  const { setCallAccount } = await import("./native-phone");
+  const ready = vi.fn();
+  window.addEventListener("sx:dial-account-ready", ready);
+  try {
+    setCallAccount("fixture:member");
+    setCallAccount("fixture:member");
+    setCallAccount(null);
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(ready.mock.calls[0][0].detail).toBeUndefined();
+    setCallAccount("fixture:other");
+    expect(ready).toHaveBeenCalledTimes(2);
+  } finally {
+    setCallAccount(null);
+    window.removeEventListener("sx:dial-account-ready", ready);
+  }
+});

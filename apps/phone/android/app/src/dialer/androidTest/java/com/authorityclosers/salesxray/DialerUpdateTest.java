@@ -227,10 +227,15 @@ public class DialerUpdateTest {
     }
 
     @Test public void cancelAfterRestart() throws Exception {
+        android.util.Log.i("DialerJourney", "restart");
         lead("member");
+        android.util.Log.i("DialerJourney", "lead loaded");
         question();
+        android.util.Log.i("DialerJourney", "single timed question");
+        waitFor("document.querySelector('[data-sx-feature=wrap_up_didnt_call]')");
         js("document.querySelector('[data-sx-feature=wrap_up_didnt_call]').click()");
         waitFor(QUESTION + "===0");
+        android.util.Log.i("DialerJourney", "cancelled");
         js("window.__sxPhone.onNative('resume')");
         SystemClock.sleep(800);
         assertEquals("0", js(QUESTION));
