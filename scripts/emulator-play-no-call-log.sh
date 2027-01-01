@@ -61,12 +61,18 @@ for version in 154 154-queued 218; do
     if adb shell dumpsys package "$package" | grep "android.permission.$permission: granted=true"; then exit 1; fi
   done
   exercise verifyUpdate
+  adb pull "/sdcard/Android/data/$package/files/choice.png" "$out/choice-$version.png"
+  test -s "$out/choice-$version.png"
   if [ "$version" != 218 ]; then adb uninstall "$package"; fi
 done
 adb shell pm clear "$package"
 version=journey
 exercise failedNativeSave NativeSaveTest
 exercise failedDialSave NativeSaveTest
+adb shell pm clear "$package"
+exercise restartAndOwners LocalChoiceTest
+adb shell pm clear "$package"
+exercise choices
 adb shell pm clear "$package"
 exercise failedCleanup
 adb shell pm clear "$package"

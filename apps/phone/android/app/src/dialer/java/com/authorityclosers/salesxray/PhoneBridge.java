@@ -44,6 +44,24 @@ final class PhoneBridge {
     private String pushId;
     private String script;
     private WebMessagePort requests;
+    private LocalChoice localChoice;
+
+    private void retireChoice() {
+        if (localChoice != null) localChoice.close();
+        localChoice = null;
+    }
+
+    void saveResult(Uri uri) {
+        if (localChoice != null) localChoice.result(uri);
+    }
+
+    private void localPage(String scope) throws JSONException {
+        String person = LeadDials.scoped(scope) ? scope.substring(scope.indexOf(':') + 1) : "";
+        if (localChoice != null && !localChoice.forPerson(person)) retireChoice();
+        if (person.isEmpty() || localChoice != null || calls.pending(scope).length() != 0) return;
+        localChoice = new LocalChoice(activity, person);
+        localChoice.show();
+    }
 
     PhoneBridge(AppCompatActivity activity, WebView webView) {
         this.activity = activity;
@@ -135,6 +153,7 @@ final class PhoneBridge {
     }
 
     void navigate() {
+        retireChoice();
         replies.navigate();
         disconnect();
         pushReply = null;
@@ -142,6 +161,7 @@ final class PhoneBridge {
     }
 
     void close() {
+        retireChoice();
         replies.close();
         main.removeCallbacksAndMessages(null);
         disconnect();
@@ -229,7 +249,17 @@ final class PhoneBridge {
                 case "lastCall":
                     reply(reply, id, calls.last(args.optString("identity"), args.optString("leadId")));
                     break;
+                case "localPage":
+                    try {
+                        localPage(args.optString("identity"));
+                        reply(reply, id, new JSONObject());
+                    } catch (RuntimeException unavailable) {
+                        saveFailed();
+                        fail(reply, id, "failed");
+                    }
+                    break;
                 case "accountClosed":
+                    retireChoice();
                     try {
                         calls.accountClosed(args.getString("person"));
                     } catch (RuntimeException unavailable) {

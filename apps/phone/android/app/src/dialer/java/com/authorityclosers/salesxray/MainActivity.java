@@ -211,6 +211,14 @@ public class MainActivity extends BridgeActivity {
         }
         LeadDials dials = new LeadDials(this);
         String closedPerson = dials.closedPerson();
+        if (!closedPerson.isEmpty()) {
+            try {
+                new LocalCopies(this).eraseOwner(closedPerson);
+            } catch (RuntimeException unavailable) {
+                unavailable();
+                return;
+            }
+        }
         String html = "<!doctype html><meta name=viewport content='width=device-width'>"
             + "<style>html{color-scheme:light dark}body{font:1rem sans-serif;text-align:center;margin:25vh 24px}"
             + "button{font:inherit;min-height:48px}</style><body>Getting ready…<script>"
@@ -417,6 +425,14 @@ public class MainActivity extends BridgeActivity {
         }
         google.take(intent);
         deliverOpen();
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == LocalChoice.CREATE) {
+            if (phone != null) phone.saveResult(resultCode == RESULT_OK && data != null ? data.getData() : null);
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override public void onResume() {

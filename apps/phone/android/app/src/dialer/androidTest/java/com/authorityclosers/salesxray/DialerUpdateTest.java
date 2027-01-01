@@ -2,6 +2,10 @@ package com.authorityclosers.salesxray;
 
 import static org.junit.Assert.*;
 import android.app.Instrumentation;
+import android.app.Activity;
+import android.content.ContentValues;
+import android.net.Uri;
+import android.provider.MediaStore;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -467,6 +471,9 @@ public class DialerUpdateTest {
             + " && ['callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect','review','nativeSignIn'].every(k=>replies[k].ok===false)");
         js(PhoneBridge.delivery(SITE, oldPage, "{\"id\":\"stale\"}"));
         assertEquals("true", js("!replies.stale"));
+        assertNull(LocalChoiceTest.find(test, "1 recording was not sent"));
+        test.runOnMainSync(() -> NightMode.set(activity, queuedLegacy() ? "dark" : "light"));
+        waitFor("matchMedia('(prefers-color-scheme: dark)').matches===" + queuedLegacy());
         confirmedMember("member");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
         if (!tracked) {
@@ -480,6 +487,11 @@ public class DialerUpdateTest {
         js("window.dispatchEvent(new Event('online'));window.dispatchEvent(new CustomEvent('sales-xray:report-problem'))");
         SystemClock.sleep(500);
         assertEquals("true", js("!checks.some(p=>p.includes('bug-reports')||p.includes('feedback'))"));
+        if (tracked) {
+            assertNull(LocalChoiceTest.find(test, "1 recording was not sent"));
+        } else {
+            localPrompt(queuedLegacy());
+        }
         if (!tracked && !queuedLegacy()) {
             assertEquals("true", js("!sessionStorage.callRequests && !sessionStorage.savedNote"));
             return;
@@ -489,20 +501,92 @@ public class DialerUpdateTest {
             // The queued write already went. The pending question must reuse its command.
             js("document.querySelector('[data-sx-feature=wrap_up_no_answer]').click()");
             waitFor(QUESTION + "===0 && window.savedFollowUp");
+            localPrompt(false);
         }
         assertEquals("true", js("sessionStorage.callCount==='1' && JSON.parse(sessionStorage.callRequests).length>="
             + (tracked ? 2 : 1) + " && JSON.parse(sessionStorage.callRequests).every(c=>c.command_id==='"
             + CALL_ID + "' && !('duration_seconds' in c))"));
     }
 
-    private void confirmedMember(String member) throws Exception {
+    private void localPrompt(boolean dark) throws Exception {
+        for (int i = 0; i < 80 && LocalChoiceTest.find(test, "1 recording was not sent") == null; i++)
+            SystemClock.sleep(150);
+        assertNotNull(LocalChoiceTest.find(test, "1 recording was not sent"));
+        SystemClock.sleep(500);
+        assertEquals(dark, NightMode.dark(activity));
+        android.graphics.Bitmap frame = test.getUiAutomation().takeScreenshot();
+        assertNotNull(frame);
+        try (FileOutputStream stream = new FileOutputStream(new File(app.getExternalFilesDir(null), "choice.png"))) {
+            assertEquals(720, frame.getWidth());
+            assertTrue(frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream));
+        } finally {
+            frame.recycle();
+        }
+        LocalChoiceTest.press(test, "Later");
+        test.waitForIdleSync();
+        assertTrue(prefs("sx_local_copies").getLong("later:member", 0) > System.currentTimeMillis());
+        verifyFiles();
+    }
+
+    @Test public void choices() throws Exception {
+        LocalChoiceTest fixture = new LocalChoiceTest();
+        assertTrue(prefs("sx_local_copies").edit().clear().commit());
+        File first = fixture.seed("first", "team:member", "waiting");
+        File other = fixture.seed("second", "team:b", "held");
+        new LocalCopies(app).prepare(app);
+        launch();
+        androidx.webkit.ScriptHandler session = confirmedMember("member");
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
+        waitFor("location.pathname.startsWith('/settings') && document.body.innerText.includes('Help and contact')");
+        LocalChoiceTest.press(test, "Delete");
+        LocalChoiceTest.press(test, "Cancel");
+        assertTrue(first.exists());
+        IntentFilter create = new IntentFilter(Intent.ACTION_CREATE_DOCUMENT);
+        create.addCategory(Intent.CATEGORY_OPENABLE);
+        create.addDataType("audio/*");
+        Instrumentation.ActivityMonitor cancel = test.addMonitor(create,
+            new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
+        LocalChoiceTest.press(test, "Save");
+        assertTrue(test.checkMonitorHit(cancel, 1));
+        test.waitForIdleSync();
+        assertTrue(first.exists());
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, "sample.m4a");
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4");
+        Uri output = app.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        assertNotNull(output);
+        try {
+            Instrumentation.ActivityMonitor save = test.addMonitor(create,
+                new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(output)), true);
+            LocalChoiceTest.press(test, "Save");
+            assertTrue(test.checkMonitorHit(save, 1));
+            for (int i = 0; i < 80 && first.exists(); i++) SystemClock.sleep(100);
+            assertFalse(first.exists());
+            try (InputStream in = app.getContentResolver().openInputStream(output)) {
+                for (int b : new int[]{1,2,3,-1}) assertEquals(b, in.read());
+            }
+        } finally {
+            app.getContentResolver().delete(output, null, null);
+        }
+        assertTrue(other.exists());
+        // Switch the confirmed test session. Only the second copy remains.
+        test.runOnMainSync(session::remove);
+        confirmedMember("b");
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/dashboard/"));
+        LocalChoiceTest.press(test, "Delete");
+        LocalChoiceTest.press(test, "Delete permanently");
+        test.waitForIdleSync();
+        assertFalse(other.exists());
+    }
+
+    private androidx.webkit.ScriptHandler confirmedMember(String member) throws Exception {
         String script;
         try (InputStream file = test.getContext().getAssets().open("company.js")) {
             script = new Scanner(file, "UTF-8").useDelimiter("\\A").next().replace("MEMBER", member);
         }
-        test.runOnMainSync(() -> {
-            WebViewCompat.addDocumentStartJavaScript(web, script, Collections.singleton(SITE));
-        });
+        java.util.concurrent.atomic.AtomicReference<androidx.webkit.ScriptHandler> session = new java.util.concurrent.atomic.AtomicReference<>();
+        test.runOnMainSync(() -> session.set(WebViewCompat.addDocumentStartJavaScript(web, script, Collections.singleton(SITE))));
+        return session.get();
     }
 
     private void lead(String member) throws Exception {
@@ -527,6 +611,15 @@ public class DialerUpdateTest {
             starts.put(new JSONObject().put("identity", scope).put("leadId", LEAD).put("appCallId", scope)
                 .put("startedMs", System.currentTimeMillis()));
         assertTrue(prefs("sx_lead_dials").edit().putString("rows", starts.toString()).commit());
+        JSONArray copies = new JSONArray();
+        File folder = new File(app.getFilesDir(), "shared");
+        assertTrue(folder.isDirectory() || folder.mkdir());
+        for (String id : new String[]{"member","member2"}) {
+            assertTrue(new File(folder, id).createNewFile());
+            copies.put(new JSONObject().put("name", id).put("identity", "fixture:" + id).put("at", 1000));
+        }
+        assertTrue(prefs("sx_local_copies").edit().putString("items", copies.toString())
+            .putLong("later:member", Long.MAX_VALUE).commit());
         js("const rows=['member:fixture','member:second','member2:fixture'].map(identity=>({identity,body:'note'}));"
             + "localStorage.setItem('sx-writes:v1',JSON.stringify(rows));"
             + "const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const tx=db.result.transaction('queue','readwrite');"
@@ -538,6 +631,7 @@ public class DialerUpdateTest {
         waitFor("window.seeded && !" + submit + ".disabled");
         js(submit + ".click()");
         waitFor("window.deleteAttempts===1 && !" + submit + ".disabled");
+        assertTrue(new File(folder, "member").exists());
         assertEquals(starts.toString(), prefs("sx_lead_dials").getString("rows", ""));
         assertEquals("3", js("JSON.parse(localStorage.getItem('sx-writes:v1')).length"));
         Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
@@ -547,6 +641,9 @@ public class DialerUpdateTest {
         test.runOnMainSync(() -> web = again.getBridge().getWebView());
         waitFor("location.pathname.startsWith('/account-closed') && document.querySelector('[data-sx-feature=company_deletion_sign_in]')");
         assertFalse(prefs("sx_lead_dials").contains("closedPerson"));
+        assertFalse(new File(folder, "member").exists());
+        assertTrue(new File(folder, "member2").exists());
+        assertEquals(1, new JSONArray(prefs("sx_local_copies").getString("items", "")).length());
         JSONArray kept = new JSONArray(prefs("sx_lead_dials").getString("rows", ""));
         assertEquals(1, kept.length());
         assertEquals("fixture:member2", kept.getJSONObject(0).getString("identity"));

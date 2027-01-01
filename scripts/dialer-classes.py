@@ -46,14 +46,14 @@ def inspect(bundle, out, signed=False):
     package = "com.authorityclosers.salesxray."
     own = {name[len(package):] for name in names if name.startswith(package)}
     (out / "app-classes.txt").write_text("\n".join(sorted(own)) + "\n")
-    expected = {"MainActivity", "DialerApplication", "DialerRoutes", "DialerWebView", "LeadDials", "PhoneBridge", "AppUserAgent"}
+    expected = {"MainActivity", "DialerApplication", "DialerRoutes", "DialerWebView", "LeadDials", "PhoneBridge", "AppUserAgent", "LocalCopies", "LocalChoice"}
     if expected - own:
         sys.exit("Missing company classes")
     # Pin the reviewed top-level types too, including generated resources and Play helpers.
     reviewed = set("""
         AlertRules AppLinkRules AppUserAgent BuildConfig BundledWeb BundledWebRules DialerRoutes
         ConnectRules DialerApplication DialerWebView Ed25519 FontScale FontScaleRules GoogleSignIn HapticRules Haptics
-        LeadAlertService LeadAlerts LeadDials LiveWebRules LocalCopies MainActivity NativeSignIn NativeSignInRules
+        LeadAlertService LeadAlerts LeadDials LiveWebRules LocalChoice LocalCopies MainActivity NativeSignIn NativeSignInRules
         NightMode PhoneBridge R ReviewAlertRules SafeArea SessionCookies SignInRules StoreReview
         StoreUpdateRules StoreUpdates SystemBarColors ThemeRules UserAgentRules WebViewStart
     """.split())
