@@ -17,6 +17,7 @@ import org.json.JSONObject;
  * identify the most recently used line without exposing any call time to the page. */
 final class WorkSim {
     static final String LINES = "lines_v1";
+    static final String MULTIPLE = "multiple_lines_seen";
     static final String MODE = "line_mode";
     static final String CHOICE = "line_choice";
     final JSONArray lines;
@@ -106,6 +107,7 @@ final class WorkSim {
             if (line.optLong("date") == recent) label += " · Most recently used";
             line.put("label", label);
         }
-        return new WorkSim(ready, new JSONArray(known.values()), prefs.getString(CHOICE, ""));
+        boolean multiple = prefs.getBoolean(MULTIPLE, false) || ready > 1 || known.size() > 1;
+        return new WorkSim(multiple ? 2 : ready, new JSONArray(known.values()), prefs.getString(CHOICE, ""));
     }
 }

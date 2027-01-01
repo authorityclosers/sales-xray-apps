@@ -270,7 +270,11 @@ final class CallLogSync {
                     .remove(BACKFILL_UNTIL).remove(DEEP_AT).remove(DEEP_ID).putString(STATE, "never");
             }
             if (prefs.getString(DEVICE, null) == null) edit.putString(DEVICE, UUID.randomUUID().toString());
-            if (!BuildConfig.DIRECT && !wasOn && WorkSim.ready(context) == 1) edit.putString(WorkSim.MODE, "single");
+            if (!BuildConfig.DIRECT && !wasOn) {
+                int ready = WorkSim.ready(context);
+                edit.putBoolean(WorkSim.MULTIPLE, ready > 1);
+                if (ready == 1) edit.putString(WorkSim.MODE, "single");
+            }
             if (BuildConfig.DIRECT && (!wasOn || !chosen.isEmpty()))
                 edit.putString(SIM, chosen).putString(SIM_ALT, subscriptionOf(context, chosen));
         } else {
@@ -685,7 +689,8 @@ final class CallLogSync {
         if (floor <= 0) return state(context, epoch, "error");
         WorkSim line;
         try (Cursor accounts = source.lines(floor)) {
-            line = WorkSim.discover(prefs, source.ready(), accounts, floor, source.cancellation);
+            int ready = source.ready();
+            line = WorkSim.discover(prefs, ready, accounts, floor, source.cancellation);
             if (BuildConfig.DIRECT) {
                 JSONArray available = sims(context);
                 String chosen = prefs.getString(SIM, "");
@@ -698,6 +703,7 @@ final class CallLogSync {
                 else if (available.length() > 1) line = new WorkSim(2, line.lines, "");
             }
             if (!checkpoint(context, scope, epoch, prefs.edit().putString(WorkSim.LINES, line.lines.toString())
+                .putBoolean(WorkSim.MULTIPLE, prefs.getBoolean(WorkSim.MULTIPLE, false) || ready > 1 || line.lines.length() > 1)
                 .putString(WorkSim.MODE, line.mode))) return 0;
             if ("ask".equals(line.mode)) return state(context, epoch, "choose_sim");
         } catch (JSONException unreadable) { return state(context, epoch, "error"); }

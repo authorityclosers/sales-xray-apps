@@ -41,13 +41,14 @@ public class CompanyJourneyTest {
         final Set<String> received = new HashSet<>();
         long start;
         boolean rows = true;
-        boolean volume;
+        boolean volume, noAccounts;
         CountDownLatch reading, resume;
 
         Fixture() { super(c); start = Math.max(CallLogSync.status(c).optLong("fromMs"), CallLogSync.prefs(c).getLong("window_start", 0)); }
         @Override int ready() { return slots; }
         @Override Cursor lines(long floor) {
             MatrixCursor lines = new MatrixCursor(new String[]{"account", "date"});
+            if (noAccounts) return lines;
             lines.addRow(new Object[]{"line-a", start});
             if (slots == 2) lines.addRow(new Object[]{"line-b", start + 2});
             return lines;
@@ -244,6 +245,26 @@ public class CompanyJourneyTest {
         Fixture resumed = new Fixture();
         CallLogSync.run(c, 365, resumed);
         assertEquals(1, resumed.posts);
+    }
+
+    @Test public void twoReadyLines() throws Exception {
+        CallLogSync.setOn(c, false, "");
+        enable();
+        Fixture f = new Fixture();
+        f.slots = 2;
+        f.noAccounts = true;
+        CallLogSync.run(c, 0, f);
+        assertEquals("ask", CallLogHealth.read(c).getString("sim"));
+        assertEquals(0, f.scans);
+    }
+
+    @Test public void removedLineStillNeedsChoice() throws Exception {
+        Fixture f = new Fixture();
+        f.slots = 1;
+        CallLogSync.run(c, 365, f);
+        assertEquals("ask", CallLogHealth.read(c).getString("sim"));
+        assertEquals(0, f.scans + f.posts);
+        assertFalse(CallLogSync.prefs(c).contains("pending_rows_v1:" + SCOPE));
     }
 
     @Test public void twoLinesWaitForChoice() throws Exception {
