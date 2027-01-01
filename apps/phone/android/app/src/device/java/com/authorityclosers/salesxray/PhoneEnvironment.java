@@ -6,6 +6,7 @@ import org.json.JSONObject;
 
 /** Device boundaries shared by the settings page, the worker and the change job. */
 final class PhoneEnvironment {
+    static boolean saveStop(android.content.SharedPreferences.Editor edit) { return edit.commit(); }
     static String cookies(Context c) {
         String origin = LeadAlerts.serverUrl(c);
         return origin == null ? null : CookieManager.getInstance().getCookie(origin);

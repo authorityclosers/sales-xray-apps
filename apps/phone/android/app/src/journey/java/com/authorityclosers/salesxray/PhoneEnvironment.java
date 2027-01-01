@@ -8,6 +8,10 @@ import org.json.JSONObject;
 final class PhoneEnvironment {
     static volatile String session = "first";
     static volatile CallLogSource endpoint;
+    static volatile boolean refuseStop;
+    static boolean saveStop(android.content.SharedPreferences.Editor edit) {
+        return !refuseStop && edit.commit();
+    }
     static String cookies(Context c) { return session; }
     static CallLogSource source(Context c) {
         CallLogSource active = endpoint;

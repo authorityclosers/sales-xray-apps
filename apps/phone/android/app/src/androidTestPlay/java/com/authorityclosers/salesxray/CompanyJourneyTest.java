@@ -645,7 +645,9 @@ public class CompanyJourneyTest {
         assertEquals(1, f.posts);
     }
 
-    private void stopFromSettings() throws Exception {
+    private void stopFromSettings() throws Exception { stopFromSettings(false); }
+
+    private void stopFromSettings(boolean failure) throws Exception {
         CountDownLatch answered = new CountDownLatch(1);
         try (ActivityScenario<HistoryPromptActivity> scenario = ActivityScenario.launch(HistoryPromptActivity.class)) {
             scenario.onActivity(activity -> {
@@ -661,7 +663,8 @@ public class CompanyJourneyTest {
                 });
                 view.loadDataWithBaseURL(LeadAlerts.serverUrl(c) + "/", "<script>"
                     + "SXPhone.addEventListener('message',e=>{const r=JSON.parse(e.data);"
-                    + "if(r.id==='settings' && r.ok && r.result.on===false)document.title='stopped'});"
+                    + "if(r.id==='settings' && (" + (failure ? "!r.ok && r.error==='stop_not_saved'" : "r.ok && r.result.on===false")
+                    + "))document.title='stopped'});"
                     + "SXPhone.postMessage(JSON.stringify({id:'settings',method:'callLogSetup',args:{on:false,sim:''}}));"
                     + "</script>", "text/html", "UTF-8", null);
             });
@@ -673,6 +676,25 @@ public class CompanyJourneyTest {
         for (WorkInfo info : WorkManager.getInstance(c).getWorkInfosByTag(CallLogWorker.class.getName()).get(5, TimeUnit.SECONDS))
             if (!info.getState().isFinished()) return true;
         return false;
+    }
+
+    @Test public void settingsRetriesLocalStop() throws Exception {
+        enable();
+        Fixture f = new Fixture();
+        worker(f);
+        assertEquals(1, f.posts);
+        environment("refuseStop", true);
+        try {
+            stopFromSettings(true);
+            assertTrue(CallLogSync.stopUnsaved());
+            assertFalse(CallLogSync.isOn(c));
+            worker(f);
+            assertEquals(1, f.posts);
+            assertNull(c.getSystemService(android.app.job.JobScheduler.class).getPendingJob(AfterCallJob.JOB_ID));
+        } finally { environment("refuseStop", false); }
+        stopFromSettings();
+        assertFalse(CallLogSync.stopUnsaved());
+        staysOff();
     }
 
     @Test public void settingsOff() throws Exception {

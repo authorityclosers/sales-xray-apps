@@ -1118,7 +1118,13 @@ final class PhoneBridge {
                 fail(logReply, logId, "cancelled");
                 logReply = null;
             }
-            CallLogSync.setOn(activity, false, sim);
+            if (!CallLogSync.setOn(activity, false, sim)) {
+                fail(reply, id, "stop_not_saved");
+                new androidx.appcompat.app.AlertDialog.Builder(activity).setTitle("Call logging paused")
+                    .setMessage("Couldn’t save Off. Free some space and try again before closing the app.")
+                    .setCancelable(false).setPositiveButton("Try again", (d, which) -> retryStop()).show();
+                return;
+            }
             pageStatus(reply, id, false); return;
         }
         // Verify corporate login off the UI thread BEFORE showing any permission prompt.
@@ -1145,6 +1151,13 @@ final class PhoneBridge {
                     })).show());
             } catch (Exception e) { fail(reply, id, "organisation_required"); }
         });
+    }
+
+    private void retryStop() {
+        if (CallLogSync.setOn(activity, false, "")) return;
+        new androidx.appcompat.app.AlertDialog.Builder(activity).setTitle("Couldn’t save Off")
+            .setMessage("Free some space and try again before closing the app.")
+            .setCancelable(false).setPositiveButton("Try again", (d, which) -> retryStop()).show();
     }
 
     private void pageStatus(JavaScriptReplyProxy proxy, String id, boolean health) {

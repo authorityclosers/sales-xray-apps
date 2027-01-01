@@ -115,6 +115,12 @@ final class CallLogSync {
     /** Short storage transactions only: never held across HTTP or a call-log scan. */
     private static final Object SCOPE_LOCK = new Object();
     private static volatile long lastStart;
+    private static volatile boolean stopUnsaved;
+
+    static boolean stopUnsaved() { return stopUnsaved; }
+    private static java.io.File stopFile(Context c) {
+        return new java.io.File(c.getNoBackupFilesDir(), "company-checks-stopped");
+    }
     // Only the serialized check owns a source. Off cancels it without waiting for LOCK.
     private static CallLogSource checking;
 
@@ -151,7 +157,7 @@ final class CallLogSync {
     static boolean isOn(Context context) {
         // A worker can run before the package-replaced receiver or the first page.
         SharedPreferences p = prefs(context);
-        return supported(context) && p.getBoolean(ON, false)
+        return supported(context) && p.getBoolean(ON, false) && (BuildConfig.DIRECT || !stopUnsaved && !stopFile(context).exists())
             && (BuildConfig.DIRECT || (p.getBoolean(DISCLOSURE, false) && p.contains(INSERTION) && p.getLong(CONSENT_FROM, 0) > 0
                 && p.getString("consent_origin", "").equals(LeadAlerts.serverUrl(context))));
     }
@@ -162,6 +168,7 @@ final class CallLogSync {
         if (BuildConfig.DIRECT) return;
         synchronized (SCOPE_LOCK) {
             SharedPreferences p = prefs(context);
+            if (stopFile(context).exists()) { setOnLocked(context, false, ""); return; }
             if (p.getBoolean(DISCLOSURE, false) || p.getBoolean("manual_dials_only", false)) return;
             boolean retired = TrackedCalls.retireMeasurements(context);
             SharedPreferences.Editor legacy = p.edit();
@@ -292,7 +299,16 @@ final class CallLogSync {
         if (on && prefs.getString("workspace_identity", "").isEmpty()) return false;
         boolean wasOn = isOn(context);
         if (on && !BuildConfig.DIRECT && !hasAccess(context)) return false;
-        if (!prefs.getBoolean(ON, false) && !on) return false;
+        if (on && stopUnsaved) return false;
+        if (!prefs.getBoolean(ON, false) && !on && !stopUnsaved && !stopFile(context).exists()) return true;
+        boolean companyStop = !on && !BuildConfig.DIRECT;
+        boolean cleaned = true;
+        if (companyStop) {
+            stopUnsaved = true;
+            if (checking != null) checking.cancel();
+            // A separate tombstone also covers process death between the two preference files.
+            try { stopFile(context).createNewFile(); } catch (IOException unavailable) { /* Check the commit below. */ }
+        }
         SharedPreferences.Editor edit = prefs.edit().putBoolean(ON, on);
         if (!BuildConfig.DIRECT) {
             edit.putBoolean(DISCLOSURE, on).putString("consent_origin", on ? LeadAlerts.serverUrl(context) : "")
@@ -323,15 +339,21 @@ final class CallLogSync {
         } else {
             edit.putString(STATE, "off");
             if (!BuildConfig.DIRECT) {
-                edit.putBoolean("manual_dials_only", TrackedCalls.retireMeasurements(context));
+                cleaned = TrackedCalls.retireMeasurements(context);
+                edit.putBoolean("manual_dials_only", cleaned);
                 edit.remove(OUTBOX + prefs.getString("workspace_identity", "")).remove(IN_APP_PENDING)
                     .remove(IN_APP).remove(WorkSim.CHOICE).remove(WorkSim.LINES).remove(WorkSim.MODE)
                     .remove(CONSENT_FROM).remove(DEEP_AT).remove(DEEP_ID).remove(DEEP_FULL);
-                if (checking != null) checking.cancel();
             }
         }
         long epoch = prefs.getLong(EPOCH, 0) + 1;
-        if (!edit.putLong(EPOCH, epoch).commit()) return false;
+        edit.putLong(EPOCH, epoch);
+        if (companyStop) {
+            boolean saved = PhoneEnvironment.saveStop(edit);
+            if (!saved) saved = PhoneEnvironment.saveStop(edit.putLong(EPOCH, epoch + 1));
+            stopUnsaved = !saved || !cleaned;
+            if (!stopUnsaved && stopFile(context).exists()) stopUnsaved = !stopFile(context).delete();
+        } else if (!edit.commit()) return false;
         Context app = context.getApplicationContext();
         if (on) {
             schedule(app);
@@ -353,7 +375,7 @@ final class CallLogSync {
         }
         if (!on) { AfterCallJob.arm(app); AfterCallNotice.clear(app); }
         CallLogHealth.publish(app);
-        return on;
+        return !stopUnsaved;
     }
 
     static void restore(Context c, boolean boot) {
