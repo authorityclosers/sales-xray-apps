@@ -18,11 +18,17 @@ build() (
   python3 - <<'PY'
 from pathlib import Path
 import json
+import plistlib
 
 url = "http://localhost:8765"
 config = Path("capacitor.config.json")
 data = json.loads(config.read_text())
-data["server"].update(url=url, appStartPath="dashboard/", cleartext=True)
+# Keep the normal start path. Capacitor also checks that path in the bundle.
+data["server"].update(url=url, cleartext=True)
+plist = Path("ios/App/App/Info.plist")
+info = plistlib.loads(plist.read_bytes())
+info.setdefault("NSAppTransportSecurity", {})["NSAllowsLocalNetworking"] = True
+plist.write_bytes(plistlib.dumps(info))
 config.write_text(json.dumps(data))
 for name in ["SignInRules", "CompanyPhone", "CallReturn"]:
     path = Path("ios/App/App") / (name + ".swift")
@@ -133,9 +139,9 @@ for path in images:
 PYTHON
 )
 
-while read -r device size; do
+while read -r device size <&3; do
   for theme in light dark; do
     echo "$size $theme"
-    journey "$device" "$theme"
+    journey "$device" "$theme" "$size"
   done
-done < "$work/matrix"
+done 3< "$work/matrix"
