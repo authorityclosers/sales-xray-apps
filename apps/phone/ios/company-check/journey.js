@@ -32,7 +32,7 @@
     location.assign(url);
   };
   const onLead = () => find('[aria-label="Call Amber Kite"]')?.getClientRects().length;
-  const home = () => document.querySelectorAll("article time").length === 2 &&
+  const home = () => document.querySelectorAll('article time:not([datetime^="PT"])').length === 2 &&
     document.body.innerText.includes("Example Company");
   try {
     await ready(() => document.body && window.SXPhone?.callLogHealth().state === "unsupported");
@@ -50,11 +50,13 @@
       await fetch("/__done");
       return;
     }
-    if (step === "11-signed-out") {
+    if (step === "11-signed-out" && sessionStorage.getItem("picture-session") !== "second") {
       await shot(step, () => find("#company-login") && !localStorage.getItem("sx.last-access"));
       find("#company-login").value = "second";
       find("#company-password").value = crypto.randomUUID();
       await click("company_sign_in");
+    }
+    if (step === "11-signed-out") {
       await shot("12-second-person", () => document.body.innerText.includes("Second Example") &&
         !document.body.innerText.includes("Amber Kite") && !find("[data-after-call]"));
       await fetch("/__done");
@@ -87,6 +89,7 @@
       find('[aria-label="Call Amber Kite"]').click();
       // Simulator has no cellular Phone app. Capture the actual unavailable
       // alert, cancel it, then exercise manual entry without inventing a call.
+      await ready(() => window.phoneUnavailable === true);
       await shot("06-phone-unavailable", () => onLead() && !writes.length);
       await window.webkit.messageHandlers.SXTools.postMessage({ method: "recordStop" });
       await pause(600);
@@ -102,6 +105,10 @@
         writes[0].body.connected && Date.parse(writes[0].body.follow_up_at) > Date.now());
       await click("wrap_up_back");
       await shot("09-saved-lead", () => onLead() && !feature("wrap_up_back") && /follow.up/i.test(document.body.innerText));
+      return go("09b-follow-ups", "/leads/?view=follow_ups");
+    }
+    if (step === "09b-follow-ups") {
+      await shot(step, () => find("main h1")?.innerText === "Follow-ups" && document.body.innerText.includes("Amber Kite"));
       return go("10-settings", "/settings/");
     }
     if (step === "10-settings") {

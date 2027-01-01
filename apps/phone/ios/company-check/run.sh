@@ -32,6 +32,16 @@ for name in ["SignInRules", "CompanyPhone", "CallReturn"]:
     text = text.replace('== "https"', '== "http"').replace('url.port == nil', 'url.port == 8765')
     text = text.replace('port == 443', 'port == 8765')
     path.write_text(text)
+# Signal only after UIKit presents the real fallback, without tapping or
+# manufacturing the alert. This runs in the disposable simulator copy.
+tools = Path("ios/App/App/PhoneTools.swift")
+if tools.exists():
+    before = "web?.window?.rootViewController?.present(alert, animated: true)"
+    text = tools.read_text()
+    assert text.count(before) == 1
+    tools.write_text(text.replace(before, before + """ { [weak self] in
+            self?.web?.evaluateJavaScript("window.phoneUnavailable = true", completionHandler: nil)
+        }"""))
 PY
   npm ci --ignore-scripts --no-audit --no-fund
   npx cap sync ios
@@ -115,7 +125,7 @@ from PIL import Image
 from pathlib import Path
 import sys
 images = sorted(Path(sys.argv[1]).glob("*.png"))
-assert len(images) == 16
+assert len(images) == 17
 for path in images:
     assert path.stat().st_size > 30720, path.name
     with Image.open(path) as im:

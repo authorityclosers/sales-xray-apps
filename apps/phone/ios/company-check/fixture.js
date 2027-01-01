@@ -27,6 +27,8 @@
     };
   });
   const lead = leads[0];
+  const saved = JSON.parse(sessionStorage.getItem("fixture-outcome") || "null");
+  if (saved) Object.assign(lead, saved);
   const detail = { lead, phone: lead.phone, email: null, owner_reason: null, next_action_note: null,
     fields: [], source_fields: [], events: [], can_edit: true, can_assign: false, reps: [], call_mode: "phone" };
   const base = "/v1/lead-desk";
@@ -44,6 +46,7 @@
         expires_in_seconds: 600, resend_after_seconds: 60 });
     if (path === "/v1/auth/logout") {
       sessionStorage.removeItem("picture-session");
+      sessionStorage.removeItem("fixture-outcome");
       await fallback("/__logout");
       return new Response(null, {status:204});
     }
@@ -81,7 +84,11 @@
     }
     if (path === base + "/sides") return json({ inbound: { leads: 6, new: 2, to_call: 3, follow_ups: 3 },
       cold: { imported: 0, unworked: 0, attempted: 0 } });
-    if (path === base + "/leads") return json({ leads, total: leads.length, next_offset: null });
+    if (path === base + "/leads") {
+      const rows = second ? [] : location.search.includes("follow_ups")
+        ? leads.filter(row => row.next_action_at) : leads;
+      return json({ leads: rows, total: rows.length, next_offset: null });
+    }
     if (path === first) return json(detail);
     if (path === first + "/calls/phone" || path === first + "/dispose") {
       const body = JSON.parse(options.body);
@@ -90,6 +97,7 @@
       if (path.endsWith("/dispose")) {
         Object.assign(lead, { stage: body.stage, stage_label: "Follow-up", next_action_at: body.follow_up_at,
           why: "Call back", why_kind: "later", last_result: "connected", last_result_label: "Connected" });
+        sessionStorage.setItem("fixture-outcome", JSON.stringify(lead));
         detail.events.unshift({ kind: "result", at: at(0), actor_name: "Seller", stage: lead.stage,
           stage_label: lead.stage_label, connected: body.connected, next_action_at: body.follow_up_at });
       } else {
