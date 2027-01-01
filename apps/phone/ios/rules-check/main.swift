@@ -1,6 +1,7 @@
 // Checks the iPhone app's plain sign-in rules with swiftc alone (no simulator):
-//   swiftc -o "$TMPDIR/rules-check" ios/App/App/SignInRules.swift ios/rules-check/main.swift && "$TMPDIR/rules-check"
+//   swiftc -o "$TMPDIR/rules-check" ios/App/App/{SignInRules,CompanyPhone}.swift ios/rules-check/main.swift && "$TMPDIR/rules-check"
 import Foundation
+import JavaScriptCore
 
 var failures = 0
 func check(_ condition: Bool, _ name: String) {
@@ -56,10 +57,37 @@ check(SignInRules.isCancelledLoad(domain: "WebKitErrorDomain", code: 102), "poli
 check(!SignInRules.isCancelledLoad(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), "offline still shows the error page")
 check(!SignInRules.isCancelledLoad(domain: NSURLErrorDomain, code: NSURLErrorTimedOut), "a timeout still shows the error page")
 
-print(failures == 0 ? "all sign-in rules hold" : "\(failures) failed")
-exit(failures == 0 ? 0 : 1)
-
 check(SignInRules.isAppLink(URL(string: "https://app.salesxray.in/leads/fictional?tab=notes")!), "canonical app links open their page")
 for value in ["https://app.salesxray.in.evil.example/leads", "https://app-staging.salesxray.in/leads", "https://app.salesxray.in/v1/auth/google/callback", "https://user@app.salesxray.in/leads", "https://app.salesxray.in:443/leads"] {
     check(!SignInRules.isAppLink(URL(string: value)!), "untrusted or unscoped link is refused")
 }
+
+let token = "SalesXrayApp/1.2.3 SalesXrayCompany/1"
+check(CompanyPhone.applicationName(nil, version: "1.2.3") == token, "company version from the build")
+check(CompanyPhone.applicationName("Mobile/1 SalesXrayApp/0.3 SalesXrayCompany/0", version: "1.2.3")
+      == "Mobile/1 " + token, "only one version in the first request")
+
+func bridge(_ origin: String) -> JSContext {
+    let context = JSContext()!
+    context.evaluateScript("var window = this, location = {origin:'\(origin)'};")
+    context.evaluateScript(CompanyPhone.healthScript)
+    return context
+}
+let page = bridge("https://app.salesxray.in")
+check(page.evaluateScript("""
+    const h = SXPhone.callLogHealth();
+    h.state === 'unsupported' && h.v === 1 && h.lastCheckedAt === null && h.lastLoggedAt === null &&
+    h.waiting === 0 && h.sim === 'single' && Array.isArray(h.sims) && h.sims.length === 0 &&
+    !SXPhone.postMessage && !SXPhone.addEventListener
+    """)?.toBool() == true, "health has no calls, controls or messaging channel")
+check(page.evaluateScript("""
+    h.state = 'on'; h.sims.push({});
+    SXPhone.chooseSim('x').state === 'unsupported' && SXPhone.checkCallsNow().state === 'unsupported' &&
+    SXPhone.callLogHealth().state === 'unsupported' && SXPhone.callLogHealth().sims.length === 0
+    """)?.toBool() == true, "health cannot be enabled or mutated")
+for origin in ["https://app.salesxray.in.example", "http://app.salesxray.in", "https://app.salesxray.in:8443"] {
+    check(bridge(origin).evaluateScript("typeof SXPhone === 'undefined'")?.toBool() == true, "health stays on the app origin")
+}
+
+print(failures == 0 ? "all phone rules hold" : "\(failures) failed")
+exit(failures == 0 ? 0 : 1)

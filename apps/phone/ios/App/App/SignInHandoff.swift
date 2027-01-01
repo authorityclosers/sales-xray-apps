@@ -9,6 +9,17 @@ final class MainViewController: CAPBridgeViewController {
     private var quieter: QuietCancelledLoads?
     private var pendingAppLink: URL?
 
+    override func webView(with frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        configuration.applicationNameForUserAgent = CompanyPhone.applicationName(
+            configuration.applicationNameForUserAgent, version: version
+        )
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: CompanyPhone.healthScript, injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
+        return super.webView(with: frame, configuration: configuration)
+    }
+
     func openAppLink(_ url: URL) {
         guard SignInRules.isAppLink(url) else { return }
         pendingAppLink = url
