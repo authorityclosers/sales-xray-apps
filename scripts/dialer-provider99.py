@@ -16,6 +16,6 @@ with ZipFile(source) as original, ZipFile(target, "w") as output:
             continue
         data = original.read(info)
         if info.filename in {"AndroidManifest.xml", "resources.arsc"}:
-            assert len(old) == len(new) and data.count(old) == 1
+            assert len(old) == len(new) and data.count(old) == (3 if info.filename == "resources.arsc" else 1)
             data = data.replace(old, new)
         output.writestr(info.filename, data, compress_type=info.compress_type, compresslevel=1)
