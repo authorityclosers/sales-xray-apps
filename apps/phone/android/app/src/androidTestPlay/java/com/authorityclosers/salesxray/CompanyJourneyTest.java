@@ -54,13 +54,17 @@ public class CompanyJourneyTest {
         }
         @Override Cursor history(String[] columns, long floor, long from, long id) {
             scans++;
-            if (reading != null) {
-                reading.countDown();
-                try { assertTrue(resume.await(45, TimeUnit.SECONDS)); }
-                catch (InterruptedException e) { throw new AssertionError(e); }
-            }
             assertTrue(floor >= start);
-            MatrixCursor result = new MatrixCursor(columns);
+            MatrixCursor result = new MatrixCursor(columns) {
+                @Override public String getString(int column) {
+                    if (reading != null && column == 1 && getLong(0) == 4) {
+                        reading.countDown();
+                        try { assertTrue(resume.await(45, TimeUnit.SECONDS)); }
+                        catch (InterruptedException e) { throw new AssertionError(e); }
+                    }
+                    return super.getString(column);
+                }
+            };
             if (volume) {
                 // In every group of three, two lead calls and one unrelated call share a timestamp.
                 for (int n = 0; n < 300; n++)
@@ -461,6 +465,8 @@ public class CompanyJourneyTest {
         assertTrue(statusNotice() > 0);
         long now = System.currentTimeMillis();
         TrackedCalls.save(c, new JSONObject().put("identity", SCOPE).put("appCallId", "open").put("startedMs", now));
+        TrackedCalls.save(c, new JSONObject().put("identity", SCOPE).put("appCallId", "measuring")
+            .put("number", LEAD).put("startedMs", f.start + 2));
         CallLogSync.afterDial(c, now);
         assertTrue(hasWork());
         assertNotNull(c.getSystemService(android.app.job.JobScheduler.class).getPendingJob(AfterCallJob.JOB_ID));
@@ -474,6 +480,8 @@ public class CompanyJourneyTest {
             assertTrue(f.cancellation.isCanceled());
         } finally { f.resume.countDown(); }
         assertFalse(scan.get(10, TimeUnit.SECONDS).getBoolean("on"));
+        JSONObject unmeasured = TrackedCalls.find(c, SCOPE, "measuring");
+        assertFalse(unmeasured.has("logId") || unmeasured.has("durationSeconds") || unmeasured.has("confirmation"));
         assertEquals(2, f.posts);
         assertEquals(1, f.received.size());
         assertEquals(2, f.beats);

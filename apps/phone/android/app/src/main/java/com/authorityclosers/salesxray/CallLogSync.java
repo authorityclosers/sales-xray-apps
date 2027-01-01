@@ -794,7 +794,15 @@ final class CallLogSync {
                 if (own) {
                     call.put("in_app", true);
                 }
-                JSONObject pin = "outgoing".equals(direction) ? TrackedCalls.observe(context, scope, number, date, String.valueOf(rowId), cursor.getInt(4), cursor.getLong(3)) : null;
+                JSONObject pin = null;
+                if ("outgoing".equals(direction)) {
+                    int type = cursor.getInt(4);
+                    long seconds = cursor.getLong(3);
+                    synchronized (SCOPE_LOCK) {
+                        if (!active(context, scope, epoch) || source.cancellation.isCanceled()) return 0;
+                        pin = TrackedCalls.observe(context, scope, number, date, String.valueOf(rowId), type, seconds);
+                    }
+                }
                 if (pin == null && "outgoing".equals(direction) && TrackedCalls.covers(context, scope, number, date, String.valueOf(rowId))) continue;
                 if (pin != null) {
                     // The pin's stable UUID joins worker-first and browser-first arrivals.
