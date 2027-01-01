@@ -45,6 +45,12 @@ final class PhoneBridge {
     private String script;
     private WebMessagePort requests;
     private LocalChoice localChoice;
+    private final Runnable resumeClosure = this::resumeClosure;
+
+    private void resumeClosure() {
+        main.removeCallbacks(resumeClosure);
+        if (!calls.closedPerson().isEmpty() && !activity.isDestroyed()) activity.recreate();
+    }
 
     private void retireChoice() {
         if (localChoice != null) localChoice.close();
@@ -259,6 +265,15 @@ final class PhoneBridge {
                     }
                     break;
                 case "accountClosed":
+                    if (args.optBoolean("ready")) {
+                        if (calls.closedPerson().isEmpty() || !calls.closedPerson().equals(args.getString("person"))) {
+                            fail(reply, id, "failed");
+                            break;
+                        }
+                        reply(reply, id, new JSONObject());
+                        resumeClosure();
+                        break;
+                    }
                     retireChoice();
                     pushReset();
                     try {
@@ -271,7 +286,7 @@ final class PhoneBridge {
                         break;
                     }
                     reply(reply, id, new JSONObject());
-                    activity.recreate();
+                    main.postDelayed(resumeClosure, 5000);
                     break;
                 case "forgetCall":
                     try {

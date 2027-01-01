@@ -295,3 +295,19 @@ test("the Gradle wrapper verifies the selected distribution", () => {
   assert.match(properties, /^distributionUrl=.*\/gradle-8\.14\.3-all\.zip$/m);
   assert.match(properties, /^distributionSha256Sum=ed1a8d686605fd7c23bdf62c7fc7add1c5b23b2bbc3721e661934ef4a4911d7c$/m);
 });
+
+test("account cleanup records the seller before waiting at most five seconds for the mirror", async () => {
+  const source = readFileSync(new URL("dialer-web.mjs", import.meta.url), "utf8");
+  const body = source.match(/\x60( +forgetTyped\(\);[^\x60]+)\x60/)[1];
+  const calls = [];
+  let timer;
+  const result = vm.runInNewContext("(async()=>{" + body.replace("<void>", "") + "})()", {
+    person: "seller", forgetTyped() {}, forgetPerson() {}, writesMirrored: () => new Promise(() => {}),
+    window: {setTimeout(fn, ms) { assert.equal(ms, 5000); timer = fn; }},
+    accountClosed: async (id, ready = false) => calls.push([id, ready]),
+  });
+  assert.deepEqual(calls, [["seller", false]]);
+  timer();
+  await result;
+  assert.deepEqual(calls, [["seller", false], ["seller", true]]);
+});

@@ -199,8 +199,8 @@ edit(sheet, "  const outcomeEl = detail ? (", `  useBackClose(!!byHand && wrappi
 
 // Capture the confirmed seller before the server ends the session. Only a successful
 // deletion restarts through the phone's preparation page, after outstanding writes.
-edit("leads/native-phone.ts", "export async function forgetCall(", `export function accountClosed(person: string) {
-  return ask("accountClosed", { person }, 8000);
+edit("leads/native-phone.ts", "export async function forgetCall(", `export function accountClosed(person: string, ready = false) {
+  return ask("accountClosed", { person, ready }, 5000);
 }
 
 export async function forgetCall(`);
@@ -216,8 +216,12 @@ edit("account-delete.tsx", 'if (step.state !== "ready" || sending) return;', 'if
 edit("account-delete.tsx", 'disabled={!matches || sending}', 'disabled={!matches || sending || !person}');
 edit("account-delete.tsx", "      if (response.ok) {", "      if (response.ok && (await response.clone().json()).closed === true) {");
 edit("account-delete.tsx", "        await forgetPerson();", `        forgetTyped();
-        await Promise.allSettled([forgetPerson(), writesMirrored()]);
-        if (await accountClosed(person).then(() => true, () => false)) return;`);
+        const marked = accountClosed(person).then(() => true, () => false);
+        await Promise.race([
+          Promise.allSettled([forgetPerson(), writesMirrored()]),
+          new Promise<void>(resolve => window.setTimeout(resolve, 5000)),
+        ]);
+        if (await marked && await accountClosed(person, true).then(() => true, () => false)) return;`);
 
 // This export uses the contact page for help. Neither shell loads the report
 // sheet (including shake, attachments and queued sends).
