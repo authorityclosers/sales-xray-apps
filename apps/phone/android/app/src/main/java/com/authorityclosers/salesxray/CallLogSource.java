@@ -42,6 +42,16 @@ class CallLogSource {
         } catch (RuntimeException unavailable) { return -1; }
     }
 
+    long anchorDate(long id, long floor) {
+        if (id <= 0) return 0;
+        try (Cursor cursor = context.getContentResolver().query(CallLog.Calls.CONTENT_URI,
+                new String[]{CallLog.Calls.DATE}, CallLog.Calls._ID + " = ? AND " + CallLog.Calls.DATE + " >= ?",
+                new String[]{String.valueOf(id), String.valueOf(floor)}, null, cancellation)) {
+            if (cursor == null) throw new IllegalStateException("history_unavailable");
+            return cursor.moveToFirst() ? cursor.getLong(0) : 0;
+        }
+    }
+
     int ready() { return WorkSim.ready(context); }
 
     Cursor lines(long floor) {

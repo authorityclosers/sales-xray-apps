@@ -59,6 +59,9 @@ final class CallLogSync {
     private static final String CONFIRMED = "confirmed_at";
     private static final String LOCAL_ID = "checked_provider_id";
     private static final String INSERTION = "provider_boundary";
+    private static final String ANCHOR_ID = "provider_anchor";
+    private static final String ANCHOR_DATE = "provider_anchor_date";
+    private static final String BOOT = "window_boot";
     private static final String CLOCK = "window_clock";
     private static final String READ_FROM = "window_start";
     private static final String EPOCH = "consent_epoch";
@@ -224,6 +227,17 @@ final class CallLogSync {
         return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED;
     }
 
+    static int boot(Context c) {
+        return android.provider.Settings.Global.getInt(c.getContentResolver(), android.provider.Settings.Global.BOOT_COUNT, -1);
+    }
+
+    private static SharedPreferences.Editor boundary(Context c, SharedPreferences.Editor edit, long id, long now) {
+        return edit.putLong(INSERTION, id).putLong(READ_FROM, now).putLong(SINCE, now).putLong(SINCE_ID, -1)
+            .remove(ANCHOR_ID).remove(ANCHOR_DATE).remove(LOCAL_ID).remove(DEEP_AT).remove(DEEP_ID)
+            .remove(DEEP_FULL).remove(DEEP_DONE).remove(IN_APP).remove(BACKFILL_UNTIL)
+            .putInt(BOOT, boot(c)).putLong(CLOCK, now - android.os.SystemClock.elapsedRealtime());
+    }
+
     static long epoch(Context c) { return prefs(c).getLong(EPOCH, 0); }
 
     static void signOut(Context c) {
@@ -319,7 +333,7 @@ final class CallLogSync {
             long now = System.currentTimeMillis();
             if (!wasOn) {
                 // The disclosure promises from now on, including the first enable.
-                edit.putLong(INSERTION, insertion).putLong(CLOCK, now - android.os.SystemClock.elapsedRealtime())
+                boundary(context, edit, insertion, now)
                     .putLong(SINCE, now).putLong(SINCE_ID, -1).putLong(FLOOR, now)
                     .putLong(CONSENT_FROM, now).putBoolean(FLOOR_ALL, true)
                     .remove(WorkSim.CHOICE).remove(WorkSim.LINES).remove(WorkSim.MODE)
@@ -658,9 +672,8 @@ final class CallLogSync {
                         long insertion = BuildConfig.DIRECT ? 0 : source.newestId();
                         if (insertion < 0) { state(context, epoch, "clock"); return status(context); }
                         long boundary = System.currentTimeMillis();
-                        if (!token.equals(CompanySession.token(context)) || !checkpoint(context, scope, epoch, p.edit().putString(SESSION, token).putLong(INSERTION, insertion).putLong(READ_FROM, boundary)
-                                .putLong(SINCE, boundary).putLong(SINCE_ID, -1).remove(DEEP_AT).remove(DEEP_ID).remove(DEEP_FULL)
-                                .remove(DEEP_DONE).remove(IN_APP).remove(BACKFILL_UNTIL))) return status(context);
+                        if (!token.equals(CompanySession.token(context)) || !checkpoint(context, scope, epoch,
+                                boundary(context, p.edit().putString(SESSION, token), insertion, boundary))) return status(context);
                     }
                     if (!BuildConfig.DIRECT && !checkpoint(context, scope, epoch,
                             p.edit().putLong(CONFIRMED, System.currentTimeMillis()))) return status(context);
@@ -826,12 +839,25 @@ final class CallLogSync {
             source.afterId = prefs.getLong(INSERTION, -1);
             if (source.afterId < 0) return state(context, epoch, "clock");
             long bootWall = now - android.os.SystemClock.elapsedRealtime();
-            if (now < floor || bootWall + 60_000 < prefs.getLong(CLOCK, bootWall)) {
-                // The clock moved back. Only increasing provider ids can establish the new interval.
-                if (source.newestId() < source.afterId) return state(context, epoch, "clock");
-                floor = consent = since = 1;
-                sinceId = -1;
+            int boot = boot(context);
+            long latest = source.newestId();
+            long anchor = prefs.getLong(ANCHOR_ID, 0);
+            if (latest < 0) return state(context, epoch, "error");
+            boolean timeChanged = boot == prefs.getInt(BOOT, -1)
+                && Math.abs(bootWall - prefs.getLong(CLOCK, bootWall)) > 60_000;
+            if (now < floor || latest < Math.max(anchor, source.afterId) || timeChanged ||
+                    (anchor > 0 && source.anchorDate(anchor, floor) != prefs.getLong(ANCHOR_DATE, -1))) {
+                // The next pass starts forward of both the previous date floor and the new provider head.
+                SharedPreferences.Editor reset = boundary(context, prefs.edit(), latest, Math.max(now, floor));
+                if (!checkpoint(context, scope, epoch, reset)) return state(context, epoch, "error");
+                return state(context, epoch, "clock");
             }
+            SharedPreferences.Editor reference = prefs.edit().putInt(BOOT, boot).putLong(CLOCK, bootWall);
+            if (latest > Math.max(anchor, source.afterId)) {
+                long date = source.anchorDate(latest, floor);
+                if (date > 0) reference.putLong(ANCHOR_ID, latest).putLong(ANCHOR_DATE, date);
+            }
+            if (!checkpoint(context, scope, epoch, reference)) return 0;
         }
         WorkSim line;
         try (Cursor accounts = source.lines(floor)) {

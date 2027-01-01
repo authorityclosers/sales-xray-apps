@@ -47,6 +47,8 @@ public class CompanyJourneyTest {
         CountDownLatch reading, resume;
 
         Fixture() { super(c); start = Math.max(CallLogSync.status(c).optLong("fromMs"), CallLogSync.prefs(c).getLong("window_start", 0)); }
+        long anchor;
+        @Override long anchorDate(long id, long floor) { return anchor; }
         @Override long newestId() { return latest; }
         @Override int ready() { return slots; }
         @Override Cursor lines(long floor) {
@@ -366,6 +368,26 @@ public class CompanyJourneyTest {
         after.latest = 0;
         assertEquals("clock", CallLogSync.run(c, 365, after).getString("state"));
         assertEquals(1, after.posts);
+        SystemClock.sleep(20);
+        long cutoff = CallLogSync.status(c).getLong("fromMs");
+        assertTrue(cutoff >= after.start);
+        after.latest = 901;
+        after.anchor = cutoff + 1;
+        worker(after);
+        assertEquals(1, after.posts);
+        after.latest = 1;
+        worker(after);
+        assertEquals("clock", CallLogSync.status(c).getString("state"));
+        assertEquals(1, after.posts);
+        Fixture fresh = new Fixture();
+        fresh.latest = 2;
+        fresh.anchor = fresh.start;
+        worker(fresh);
+        assertEquals(1, fresh.posts);
+        fresh.anchor++;
+        worker(fresh);
+        assertEquals("clock", CallLogSync.status(c).getString("state"));
+        assertEquals(1, fresh.posts);
     }
 
     @Test public void leadAssignmentAppliesToEveryCheck() throws Exception {
