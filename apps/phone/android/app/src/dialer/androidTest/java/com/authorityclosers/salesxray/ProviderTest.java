@@ -21,6 +21,9 @@ public class ProviderTest {
     private TextView find(MainActivity activity, String label) {
         ArrayList<View> matches = new ArrayList<>();
         activity.getWindow().getDecorView().findViewsWithText(matches, label, View.FIND_VIEWS_WITH_TEXT);
+        // Android also returns substring matches, including the sentence above the button.
+        matches.removeIf(view -> !(view instanceof TextView)
+            || !label.contentEquals(((TextView) view).getText()));
         assertEquals(label, 1, matches.size());
         TextView view = (TextView) matches.get(0);
         assertTrue(view.isShown());
@@ -37,7 +40,9 @@ public class ProviderTest {
             find(activity, hint);
             find(activity, "Sales XRay needs a newer version of a part of your phone that shows pages. Tap the button, then tap Update in Google Play, and come back.");
             find(activity, "Android System WebView");
-            assertTrue(find(activity, "Update in Google Play").isClickable());
+            TextView store = find(activity, "Update in Google Play");
+            assertSame(activity.findViewById(R.id.webview_store), store);
+            assertTrue(store.isClickable());
         });
         runner.waitForIdleSync();
         android.os.SystemClock.sleep(1200);

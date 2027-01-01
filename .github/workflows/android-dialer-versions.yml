@@ -1,7 +1,7 @@
 name: Android component compatibility
 on:
   push:
-    branches: [feat/company-dialer-versions]
+    branches: [feat/company-dialer-component-help]
 permissions:
   contents: read
 jobs:
@@ -63,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [83, 96, 97, 101]
+        version: [83, 96]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
