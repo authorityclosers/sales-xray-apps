@@ -66,12 +66,14 @@ public final class DialerApplication extends Application {
                 scheduler.cancel(job.getId());
         }
         NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.cancel(7480);
         if (Build.VERSION.SDK_INT >= 26) {
             for (String channel : new String[] {"review_alerts", "after_call", "auto_capture", "capture_attention",
-                    "call_recordings", "call_recorder", "in_app_recorder"})
+                    "call_recordings", "call_recorder", "in_app_recorder", "call_outcomes"})
                 notifications.deleteNotificationChannel(channel);
         } else {
-            for (int id : new int[] {42, 43, 44, 45}) notifications.cancel(id);
+            // Before channels, some IDs were hashes of jobs that may no longer exist.
+            notifications.cancelAll();
         }
         String db = "androidx.work.workdb";
         for (File file : new File[] {getDatabasePath(db), new File(getNoBackupFilesDir(), db)}) {

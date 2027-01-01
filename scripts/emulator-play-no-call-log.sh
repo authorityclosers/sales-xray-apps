@@ -50,6 +50,7 @@ for version in 154 154-queued 218; do
   grep -q 'android.permission.READ_CALL_LOG' "$out/before-$version.txt"
   adb shell pm grant "$package" android.permission.READ_CALL_LOG
   if [ "$version" = 218 ]; then adb shell pm grant "$package" android.permission.RECORD_AUDIO; fi
+  adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
   exercise seed
   adb install -r "$dir"/sales-xray-android-play-*-test.apk
   requested > "$out/after-$version.txt"

@@ -2,6 +2,9 @@ package com.authorityclosers.salesxray;
 
 import static org.junit.Assert.*;
 import android.app.Instrumentation;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
@@ -147,6 +150,11 @@ public class DialerUpdateTest {
             .setMinimumLatency(3600000).build()));
         assertNotNull(scheduler.getPendingJob(716));
         SystemClock.sleep(1600);
+        NotificationManager notices = app.getSystemService(NotificationManager.class);
+        notices.createNotificationChannel(new NotificationChannel("call_outcomes", "Outcomes", NotificationManager.IMPORTANCE_LOW));
+        notices.notify(7480, new Notification.Builder(app, "call_outcomes")
+            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Outcome").build());
+        assertNotNull(notices.getNotificationChannel("call_outcomes"));
         seedFiles();
     }
 
@@ -353,6 +361,10 @@ public class DialerUpdateTest {
         assertEquals("1.0.219", version());
         // Application has started, but no Activity or WebView of the candidate has opened yet.
         assertTrue(prefs("sx_lead_dials").getBoolean("clean", false));
+        NotificationManager notices = app.getSystemService(NotificationManager.class);
+        assertNull(notices.getNotificationChannel("call_outcomes"));
+        for (android.service.notification.StatusBarNotification notice : notices.getActiveNotifications())
+            assertNotEquals(7480, notice.getId());
         verifyFiles();
         for (String name : new String[]{"sx_call_log","sx_calls","sx_tracked_calls_v1","sx_recording_queue",
                 "sx_auto_capture","sx_recording_folders","sx_recordings","sx_outcomes","sx_permission_asks","sx_capture_health"})
