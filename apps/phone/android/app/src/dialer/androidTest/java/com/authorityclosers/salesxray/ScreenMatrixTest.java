@@ -163,11 +163,30 @@ public class ScreenMatrixTest {
         step(prompt, PROMPT + "===1");
     }
 
+    private void checkChannel() throws Exception {
+        boolean early = androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT);
+        assertEquals(Boolean.toString(!early), phone.js("document.scripts[0].textContent.includes('sx-phone-port')"));
+        assertEquals("true", phone.js("typeof SXPhone.page==='string' && window===top && SXPhone.callLogHealth().state==='unsupported'"));
+        phone.js("window.replyOk=false; SXPhone.addEventListener('message',e=>{const r=JSON.parse(e.data);"
+            + "if(r.id==='probe' && r.ok && r.result.calling && r.result.signIn) window.replyOk=true});"
+            + "SXPhone.postMessage(JSON.stringify({id:'probe',method:'status'}))");
+        phone.waitFor("window.replyOk");
+        append("channel.txt", "pid=" + android.os.Process.myPid() + " documentStart=" + early + " status=ok");
+    }
+
+    @Test public void coldStart() throws Exception {
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        phone.launch();
+        step("01-sign-in", "window.offlineDemo && window.writes && " + LOGIN);
+        checkChannel();
+    }
+
     private void throughSignOut() throws Exception {
         assertTrue(dir.isDirectory() || dir.mkdirs());
         phone.launch();
         phone.waitFor("window.offlineDemo");
         step("01-sign-in", "window.writes && " + LOGIN);
+        checkChannel();
         contrast("light");
         feature("company_theme");
         contrast("dark");
@@ -185,6 +204,16 @@ public class ScreenMatrixTest {
         phone.waitFor("document.querySelectorAll('[data-lead-row]').length===6");
         tap(row);
         step("05-lead", CALL + "?.getClientRects().length && window.SXPhone && document.querySelector('[data-sx-feature=lead_log_call]')");
+        try {
+            assertTrue(ui.setRotation(UiAutomation.ROTATION_FREEZE_90));
+            step("05-landscape", "innerWidth>innerHeight && " + CALL);
+            assertTrue(ui.setRotation(UiAutomation.ROTATION_FREEZE_0));
+            step("05-upright", "innerWidth<innerHeight && " + CALL);
+            feature("lead_log_call");
+            phone.waitFor(PROMPT + "===1");
+            back();
+            step("05-back", PROMPT + "===0 && !writes.length && " + CALL);
+        } finally { ui.setRotation(UiAutomation.ROTATION_UNFREEZE); }
         roundTrip("06-dial", "07-return");
         feature("wrap_up_didnt_call");
         step("08-cancel", PROMPT + "===0 && writes.length===0 && " + CALL);

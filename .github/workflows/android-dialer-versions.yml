@@ -1,0 +1,97 @@
+name: Android component compatibility
+on:
+  push:
+    branches: [feat/company-dialer-versions]
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      API: 35
+      SIZE: 720x1280
+      DPI: 320
+      FONT: "1.0"
+      SX_VERSION_CODE: "100219"
+      SX_VERSION_NAME: "1.0.219"
+    defaults:
+      run:
+        working-directory: apps/phone
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: authorityclosers/authority-closers-platform
+          ref: 21cd615c64a0b0bef2637a7714fbb7e56395840a
+          path: platform
+          persist-credentials: false
+      - name: Prepare the offline company pages
+        run: |
+          node --test ../../scripts/demo-events.test.mjs ../../scripts/dialer.test.mjs
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx cap sync android
+          node ../../scripts/dialer-web.mjs "$GITHUB_WORKSPACE/platform"
+          bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
+          node ../../scripts/dialer-assets.mjs "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web
+          (cd android && python3 ../../../scripts/dialer-demo.py)
+      - name: Check and pair offline test packages
+        run: |
+          (cd android && ./gradlew -PsxDialer -PsxDemo testPlayDebugUnitTest :app:assemblePlayDemo :app:assemblePlayDemoAndroidTest)
+          mkdir pair
+          cp android/app/build/outputs/apk/play/demo/app-play-demo.apk pair/app.apk
+          cp android/app/build/outputs/apk/androidTest/play/demo/app-play-demo-androidTest.apk pair/test.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "${tools}aapt" dump badging pair/app.apk > pair/badging.txt
+          grep -F "package: name='com.authorityclosers.salesxray.demo'" pair/badging.txt
+          if grep -E 'INTERNET|READ_CALL_LOG|WRITE_CALL_LOG|RECORD_AUDIO' pair/badging.txt; then exit 1; fi
+          (cd pair && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paired-demo
+          path: apps/phone/pair/
+          if-no-files-found: error
+          retention-days: 7
+  provider:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [83, 96, 97, 101]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: paired-demo
+          path: apps/phone/pair
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check provider and offline screens
+        working-directory: apps/phone
+        env:
+          VERSION: ${{ matrix.version }}
+          API: 29
+          SIZE: 720x1280
+          DPI: 320
+          FONT: "1.3"
+        run: bash ../../scripts/dialer-versions.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: provider-${{ matrix.version }}
+          path: apps/phone/real-screens/
+          if-no-files-found: error
+          retention-days: 7
