@@ -149,7 +149,10 @@ test("failed saves cannot open the first page and a retry finishes before openin
 test("a reload creates a new phone address and subframes get no channel", () => {
   const sent = [];
   function load(id, top) {
-    const window = { SXRequest: { postMessage: data => sent.push(data) } };
+    const window = { addEventListener(type, receive) {
+      assert.equal(type, "message");
+      this.attach = source => receive({source, data: "sx-phone-port", ports: [{postMessage: data => sent.push(data)}]});
+    } };
     window.top = top ?? window;
     const page = { window, crypto: { randomUUID: () => id }, EventTarget };
     vm.runInNewContext(script("dialer-channel"), page);
@@ -160,7 +163,12 @@ test("a reload creates a new phone address and subframes get no channel", () => 
   assert.equal(load("frame", next).SXPhone, undefined);
   first.SXPhone.postMessage("status");
   next.SXPhone.postMessage("status");
-  assert.deepEqual(sent, ["first:status", "next:status"]);
+  first.attach(next);
+  assert.deepEqual(sent, []);
+  first.attach(null);
+  next.attach(null);
+  next.SXPhone.postMessage("theme");
+  assert.deepEqual(sent, ["first:status", "next:status", "next:theme"]);
   assert.throws(() => { next.SXPhone.page = first.SXPhone.page; }, TypeError);
   assert.notEqual(next.SXPhone.page, first.SXPhone.page);
 });
