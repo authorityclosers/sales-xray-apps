@@ -124,8 +124,22 @@ public class DialerUpdateTest {
         waitFor("document.hasFocus() && document.fonts.status==='loaded'");
         SystemClock.sleep(1200);
         assertTrue(MainActivity.inFront);
-        assertEquals(app.getPackageName(), test.getUiAutomation().getRootInActiveWindow().getPackageName().toString());
-        android.graphics.Bitmap frame = test.getUiAutomation().takeScreenshot();
+        // The accessibility root can be absent momentarily when Android changes night mode.
+        android.app.UiAutomation ui = test.getUiAutomation();
+        long deadline = SystemClock.uptimeMillis() + 10000;
+        String owner = null;
+        while (SystemClock.uptimeMillis() < deadline) {
+            android.view.accessibility.AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            if (root != null) {
+                owner = String.valueOf(root.getPackageName());
+                if (app.getPackageName().equals(owner)) break;
+            }
+            SystemClock.sleep(150);
+        }
+        assertEquals("Foreground window before offline capture", app.getPackageName(), owner);
+        assertTrue(MainActivity.inFront);
+        assertEquals("true", js("document.hasFocus()"));
+        android.graphics.Bitmap frame = ui.takeScreenshot();
         assertNotNull(frame);
         File dir = app.getExternalFilesDir(null);
         try (java.io.FileOutputStream stream = new java.io.FileOutputStream(new File(dir, "offline.png"))) {
