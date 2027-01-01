@@ -36,8 +36,11 @@ def inspect(bundle, out):
             if path.endswith(".dex"):
                 data = archive.read(path)
                 names.update(classes(data))
-                if b"Landroid/provider/CallLog" in data or b"content://call_log" in data:
-                    sys.exit("Unexpected call provider")
+                if any(symbol in data for symbol in (
+                    b"Landroid/provider/CallLog", b"content://call_log", b"android.permission.READ_CALL_LOG",
+                    b"Landroid/media/MediaRecorder;", b"Landroid/media/AudioRecord;", b"Landroidx/work/WorkManager;",
+                )):
+                    sys.exit("Unexpected phone provider, audio recorder or worker runtime")
     (out / "classes.txt").write_text("\n".join(sorted(names)) + "\n")
     package = "com.authorityclosers.salesxray."
     own = {name[len(package):] for name in names if name.startswith(package)}
@@ -45,6 +48,16 @@ def inspect(bundle, out):
     expected = {"MainActivity", "DialerApplication", "LeadDials", "PhoneBridge", "AppUserAgent"}
     if expected - own:
         sys.exit("Missing company classes")
+    # Pin the reviewed top-level types too, including generated resources and Play helpers.
+    reviewed = set("""
+        AlertRules AppLinkRules AppShortcuts AppUserAgent BuildConfig BundledWeb BundledWebRules ConnectFlow
+        ConnectRules DialerApplication Ed25519 FontScale FontScaleRules GoogleSignIn HapticRules Haptics
+        LeadAlertService LeadAlerts LeadDials LiveWebRules MainActivity NativeSignIn NativeSignInRules
+        NightMode PhoneBridge R ReviewAlertRules ReviewAlerts SafeArea SessionCookies SignInRules StoreReview
+        StoreUpdateRules StoreUpdates SystemBarColors ThemeRules UserAgentRules WebViewStart
+    """.split())
+    if {name.split("$")[0] for name in own} - reviewed:
+        sys.exit("Unreviewed class in the company app")
     forbidden = re.compile(
         r"AfterCall|Audio|AutoCapture|CallCheck|CallLog|CallRecord|CallTracker|Capture|Mic|"
         r"OldCalls|Outcome|PendingCall|PhoneSetup|PickRules|Record|ShareIn|ShareRules|Speech|TrackedCall"

@@ -31,7 +31,7 @@ test("the phone reports unsupported before and after a repeated page load", () =
 });
 
 test("cleanup waits for a durable mirror write and does not delete later edits", async () => {
-  const old = [{url: "/v1/lead-desk/leads/id/calls/phone", body: "old duration"}, {url: "/v1/lead-desk/phone-log"}];
+  const old = [{url: "/v1/lead-desk/leads/id/calls/phone", body: "old duration"}, {url: "/v1/lead-desk/phone-log"}, {url: "/calls/phone/?retry=1"}];
   const edits = [{url: "/leads/id/dispose"}, {url: "/leads/id/notes"}];
   const rows = [...old, ...edits];
   const localStorage = {
@@ -60,4 +60,24 @@ test("cleanup waits for a durable mirror write and does not delete later edits",
   localStorage["sx-writes:v1"] = JSON.stringify([{ url: old[0].url, body: "new seller entry" }]);
   await run();
   assert.match(localStorage["sx-writes:v1"], /new seller entry/);
+});
+
+test("an unreadable local queue cannot strand a valid mirror and other drafts", async () => {
+  const localStorage = {
+    "sx-writes:v1": "[", "sx-after-call-state:v1": "draft",
+    getItem(k) { return this[k]; }, setItem(k, v) { this[k] = v; }, removeItem(k) { delete this[k]; },
+  };
+  const note = {url: "/notes"};
+  const read = {result: [note, {url: "/calls/phone"}]};
+  let mirror;
+  const tx = {objectStore: () => ({get: () => read, put: rows => { mirror = rows; }})};
+  const open = {result: {transaction: () => tx, close() {}}};
+  const migrated = vm.runInNewContext(script("upgrade"), {localStorage, indexedDB: {open: () => open}});
+  open.onsuccess();
+  read.onsuccess();
+  tx.oncomplete();
+  await migrated;
+  assert.equal(localStorage["sx-writes:v1"], undefined);
+  assert.equal(localStorage["sx-after-call-state:v1"], "draft");
+  assert.deepEqual(mirror, [note]);
 });

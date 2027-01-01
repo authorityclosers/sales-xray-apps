@@ -5,10 +5,16 @@
   if (store.getItem(done)) return true;
 
   const keep = (rows) => rows.filter((row) =>
-    !/\/(calls\/phone|phone-log)(?:[?#]|$)/.test(row?.url ?? ""));
+    !/\/(calls\/phone|phone-log)\/?(?:[?#]|$)/.test(row?.url ?? ""));
   const key = "sx-writes:v1";
   const raw = store.getItem(key);
-  if (raw) store.setItem(key, JSON.stringify(keep(JSON.parse(raw))));
+  if (raw) {
+    // A truncated local copy must not strand a valid IndexedDB mirror behind the first screen.
+    let rows;
+    try { rows = JSON.parse(raw); } catch { rows = null; }
+    if (Array.isArray(rows)) store.setItem(key, JSON.stringify(keep(rows)));
+    else store.removeItem(key);
+  }
   for (const name of Object.keys(store)) {
     if (/^(?:sx-capture-setup:|sx-recordings-later:|sx\.capture:|sx\.recording-terms\.)/.test(name)
         || ["sx.recordingLine.today", "sx-fix-recording", "sx-phone-onboarded", "sx:leads-cache:v1",
@@ -23,7 +29,7 @@
     open.onupgradeneeded = () => open.result.createObjectStore("queue");
     open.onsuccess = () => {
       const db = open.result;
-      const tx = db.transaction("queue", "readwrite");
+      const tx = db.transaction("queue", "readwrite", { durability: "strict" });
       tx.oncomplete = () => { db.close(); resolve(); };
       tx.onabort = tx.onerror = reject;
       const queue = tx.objectStore("queue");
