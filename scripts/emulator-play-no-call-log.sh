@@ -73,6 +73,8 @@ exercise routes
 adb shell pm clear "$package"
 exercise offlineNavigation
 adb shell pm clear "$package"
+exercise rendererLoss
+adb shell pm clear "$package"
 exercise backFromManualEntry
 adb shell pm clear "$package"
 exercise answer

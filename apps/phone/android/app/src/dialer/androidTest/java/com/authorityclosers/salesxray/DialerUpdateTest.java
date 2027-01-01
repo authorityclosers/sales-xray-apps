@@ -216,6 +216,58 @@ public class DialerUpdateTest {
         }
     }
 
+    @Test public void rendererLoss() throws Exception {
+        launch();
+        for (boolean signIn : new boolean[]{true, false}) {
+            WebView previous = web;
+            String oldPage = js("SXPhone.page");
+            test.runOnMainSync(() -> {
+                if (signIn) {
+                    // Exercise the popup independently, even when both views share a renderer.
+                    WebView.WebViewTransport transport = web.new WebViewTransport();
+                    android.os.Message result = new android.os.Handler(android.os.Looper.getMainLooper())
+                        .obtainMessage(0, transport);
+                    assertTrue(web.getWebChromeClient().onCreateWindow(web, false, true, result));
+                    WebView popup = transport.getWebView();
+                    assertTrue(popup.isAttachedToWindow());
+                    assertTrue(popup.getWebViewClient().onRenderProcessGone(popup, null));
+                    assertNull(popup.getParent());
+                } else {
+                    android.webkit.WebViewRenderProcess renderer = web.getWebViewRenderProcess();
+                    assertNotNull(renderer);
+                    assertTrue(renderer.terminate());
+                }
+            });
+            android.view.View[] retry = new android.view.View[1];
+            for (int i = 0; i < 100 && retry[0] == null; i++) {
+                SystemClock.sleep(100);
+                test.runOnMainSync(() -> retry[0] = activity.findViewById(R.id.webview_retry));
+            }
+            assertNotNull("Native retry after renderer loss", retry[0]);
+            Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
+            test.runOnMainSync(() -> {
+                assertFalse(previous.isAttachedToWindow());
+                if (!signIn) assertNull(activity.getBridge());
+                android.widget.TextView message = activity.findViewById(R.id.webview_message);
+                assertTrue(message.isShown() && message.getText().toString().contains("This page closed"));
+                assertTrue(retry[0].isShown() && retry[0].performClick());
+            });
+            MainActivity again = (MainActivity) test.waitForMonitorWithTimeout(monitor, 15000);
+            assertNotNull(again);
+            assertNotSame(activity, again);
+            activity = again;
+            test.runOnMainSync(() -> web = activity.getBridge().getWebView());
+            assertNotSame(previous, web);
+            waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function'");
+            assertNotEquals(oldPage, js("SXPhone.page"));
+            js("SXPhone.addEventListener('message',e=>{const r=JSON.parse(e.data);"
+                + "if(r.id==='retry-status')window.retryStatus=r});"
+                + "SXPhone.postMessage(JSON.stringify({id:'retry-status',method:'status'}))");
+            waitFor("window.retryStatus?.ok && retryStatus.result.platform==='android'"
+                + " && document.body.innerText.includes('Check your internet connection')");
+        }
+    }
+
     @Test public void failedCleanup() throws Exception {
         // An incompatible queue cannot be upgraded. Neither a shortcut nor a second intent may bypass it.
         test.runOnMainSync(() -> {

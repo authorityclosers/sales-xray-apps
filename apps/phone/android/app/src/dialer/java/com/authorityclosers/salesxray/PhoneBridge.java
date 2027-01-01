@@ -143,6 +143,7 @@ final class PhoneBridge {
 
     void close() {
         replies.close();
+        main.removeCallbacksAndMessages(null);
         disconnect();
         if (current.get() == this) current.clear();
     }

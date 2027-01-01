@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Message;
 import android.os.SystemClock;
 import android.view.ViewGroup;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -98,17 +99,39 @@ public class MainActivity extends BridgeActivity {
     // leave the system error and the requested address visible between frames.
     private void pageUnavailable(WebView view) {
         if (pageFailed || isDestroyed()) return;
+        view.setVisibility(android.view.View.GONE);
+        showRetry("Couldn’t open this page. Check your internet connection and try again.");
+    }
+
+    private void showRetry(String message) {
+        if (pageFailed || isDestroyed()) return;
         pageFailed = true;
         pageReady = false;
-        view.setVisibility(android.view.View.GONE);
-        phone.navigate();
+        phone.close();
+        phone = null;
+        google = null;
         setContentView(R.layout.dialer_webview_update);
         findViewById(R.id.webview_store).setVisibility(android.view.View.GONE);
         android.widget.TextView hint = findViewById(R.id.webview_message);
-        hint.setText("Couldn’t open this page. Check your internet connection and try again.");
+        hint.setText(message);
         // Start at the embedded home page without replaying a sign-in POST.
         findViewById(R.id.webview_retry).setOnClickListener(button -> recreate());
         painted = true;
+    }
+
+    private boolean rendererGone(WebView view) {
+        // A shared renderer can report both windows, in either order.
+        showRetry("This page closed. Try again.");
+        if (bridge != null && bridge.getWebView() == view) {
+            if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
+            // Retire Capacitor now so it cannot use or destroy this view again on detach.
+            if (!isDestroyed()) bridge.onDestroy();
+            bridge = null;
+            view.destroy();
+        } else {
+            closeSignInWindow(view);
+        }
+        return true;
     }
 
     private void unavailable() {
@@ -158,8 +181,8 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                WebView page = getBridge().getWebView();
-                if (!pageFailed && page.canGoBack()) page.goBack();
+                WebView page = pageFailed ? null : getBridge().getWebView();
+                if (page != null && page.canGoBack()) page.goBack();
                 else moveTaskToBack(true);
             }
         });
@@ -223,7 +246,7 @@ public class MainActivity extends BridgeActivity {
 
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                        if (preparing) return true;
+                        if (preparing || pageFailed) return true;
                         Uri url = request.getUrl();
                         if (!request.isForMainFrame()) return true;
                         if (supportEmail(url)) return true;
@@ -234,6 +257,7 @@ public class MainActivity extends BridgeActivity {
 
                     @Override
                     public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                        if (pageFailed) return;
                         phone.navigate(); // A reload can replace the document without changing its URL.
                         super.onPageStarted(view, url, favicon);
                     }
@@ -243,6 +267,10 @@ public class MainActivity extends BridgeActivity {
                         super.onPageCommitVisible(view, url);
                         painted = true;
                         reportFullyDrawn();
+                    }
+
+                    @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                        return rendererGone(view);
                     }
 
                     @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -276,7 +304,7 @@ public class MainActivity extends BridgeActivity {
         webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
                 @Override
                 public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
-                    if (!isUserGesture) return false;
+                    if (pageFailed || !isUserGesture) return false;
                     WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
                     transport.setWebView(openSignInWindow(view));
                     resultMsg.sendToTarget();
@@ -338,10 +366,14 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         // Capacitor dispatches the initial intent from super.onCreate, before attach.
+        if (pageFailed) {
+            setIntent(intent);
+            return;
+        }
         if (phone == null) return;
         phone.signal("launch");
         takeOpen(intent);
-        if (preparing || pageFailed) {
+        if (preparing) {
             setIntent(intent);
             return;
         }
@@ -439,6 +471,10 @@ public class MainActivity extends BridgeActivity {
         window.setAlpha(0f);
         window.setWebViewClient(
             new WebViewClient() {
+                @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    return rendererGone(view);
+                }
+
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                     return routeSignInWindow(view, request.getUrl());
@@ -457,6 +493,7 @@ public class MainActivity extends BridgeActivity {
 
     /** True when the sign-in window must not load this URL itself. */
     private boolean routeSignInWindow(WebView window, Uri url) {
+        if (pageFailed) return true;
         if (url == null || "about".equals(url.getScheme())) return false;
         String site = LeadAlerts.serverUrl(this);
         if (url.toString().startsWith(site + "/") && google.intercept(url, window)) return true;
@@ -470,7 +507,7 @@ public class MainActivity extends BridgeActivity {
     private void closeSignInWindow(WebView window) {
         if (window.getParent() == null) return;
         ((ViewGroup) window.getParent()).removeView(window);
-        google.signInWindowClosed(window);
+        if (google != null) google.signInWindowClosed(window);
         window.destroy();
     }
 }
