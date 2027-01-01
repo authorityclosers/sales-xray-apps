@@ -153,6 +153,17 @@ public class CompanyJourneyTest {
         return answer.get();
     }
 
+    private void environment(String name, Object value) throws Exception {
+        PhoneEnvironment.class.getDeclaredField(name).set(null, value);
+    }
+
+    private void worker(Fixture f) throws Exception {
+        environment("endpoint", f);
+        try {
+            androidx.work.testing.TestWorkerBuilder.from(c, CallLogWorker.class, Runnable::run).build().doWork();
+        } finally { environment("endpoint", null); }
+    }
+
     private void enable() {
         assertFalse(CallLogSync.setOn(c, true, ""));
         assertTrue(CallLogSync.accept(c, tap(SCOPE), SCOPE));
@@ -211,8 +222,7 @@ public class CompanyJourneyTest {
         CallLogSync.setOn(c, false, "");
         CallLogSync.run(c, 365, f);
         assertEquals(1, f.checks);
-        CallLogSync.sendOff(c, SCOPE, f);
-        assertEquals(2, f.beats);
+        assertEquals(1, f.beats);
         SystemClock.sleep(50);
         enable();
         assertTrue(CallLogSync.status(c).optLong("fromMs") > f.start);
@@ -243,13 +253,11 @@ public class CompanyJourneyTest {
         a.person = "seller";
         CallLogSync.run(c, 365, a);
         assertEquals(0, a.posts);
-        CallLogSync.signOut(c, true);
-        CallLogSync.run(c, 365, a);
-        assertFalse(CallLogSync.isOn(c));
-        CallLogSync.signOut(c, false);
+        CallLogSync.signOut(c);
+        assertEquals("paused_signed_out", CallLogHealth.read(c).getString("state"));
         a.person = "second";
         CallLogSync.run(c, 365, a);
-        assertFalse(CallLogSync.isOn(c));
+        assertEquals("paused_other_company", CallLogHealth.read(c).getString("state"));
         a.person = "seller";
         CallLogSync.run(c, 365, a);
         assertTrue(CallLogSync.isOn(c));
@@ -258,6 +266,43 @@ public class CompanyJourneyTest {
         Fixture resumed = new Fixture();
         CallLogSync.run(c, 365, resumed);
         assertEquals(1, resumed.posts);
+    }
+
+    @Test public void confirmedCallsAndNewSignIn() throws Exception {
+        CallLogSync.setOn(c, false, "");
+        enable();
+        Fixture prior = new Fixture();
+        prior.sendCode = 503;
+        worker(prior);
+        assertEquals(1, prior.posts);
+        Fixture second = new Fixture();
+        second.localRow = 8;
+        assertTrue(CallLogSync.providerChanged(c, second));
+        assertEquals(2, CallLogHealth.read(c).getInt("waiting"));
+        second.bookCode = 401;
+        int scans = second.scans;
+        worker(second);
+        assertEquals(scans, second.scans);
+        assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+        assertFalse(CallLogSync.providerChanged(c, new Fixture()));
+        Fixture other = new Fixture();
+        other.person = "second";
+        worker(other);
+        assertEquals(0, other.posts + other.scans);
+        Fixture owner = new Fixture();
+        owner.rows = false;
+        worker(owner);
+        assertEquals(1, owner.received.size());
+        assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
+        environment("session", "next");
+        assertFalse(CallLogSync.providerChanged(c, new Fixture()));
+        assertEquals("paused_signed_out", CallLogHealth.read(c).getString("state"));
+        environment("session", "");
+        worker(owner);
+        assertEquals(1, owner.checks);
+        environment("session", "first");
+        worker(owner);
+        assertTrue(CallLogSync.status(c).getLong("fromMs") > prior.start);
     }
 
     @Test public void localChangeAndOfflineCall() throws Exception {

@@ -39,16 +39,16 @@
   window.SXPhone.checkCallsNow = function () { return call("checkCallsNow"); };
 
   // The account menu waits for this exact success before discarding the page.
-  // A login redirect, expired session or failed sign-out must leave logging enabled.
+  // Session boundaries retain approval and confirmed receipts.
   var fetchPage = window.fetch;
   if (fetchPage && !window.__sxCallSession) window.fetch = async function (input, init) {
     var response = await fetchPage.apply(this, arguments);
     var method = (init && init.method) || (input && input.method) || "GET";
-    if (response.status === 204 && method.toUpperCase() === "POST") {
+    if (response.status === 401 || (response.status === 204 && method.toUpperCase() === "POST")) {
       var url = new URL(input.url || input, location.href);
-      if (url.origin === location.origin && url.pathname === "/v1/auth/logout") {
+      if (url.origin === location.origin && (response.status === 401 || url.pathname === "/v1/auth/logout")) {
         await Promise.race([
-          call("callLogSetup", { on: false }).catch(function () {}),
+          call("callLogSignOut", {}).catch(function () {}),
           new Promise(function (done) { setTimeout(done, 1500); }),
         ]);
       }

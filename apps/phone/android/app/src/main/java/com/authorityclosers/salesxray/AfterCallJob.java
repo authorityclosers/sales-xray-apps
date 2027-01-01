@@ -25,7 +25,7 @@ public class AfterCallJob extends JobService {
     @Override public synchronized boolean onStartJob(JobParameters params) {
         Context c = getApplicationContext();
         if (BuildConfig.DIRECT || !CallLogSync.isOn(c)) return false;
-        CallLogSource source = new CallLogSource(c);
+        CallLogSource source = PhoneEnvironment.source(c);
         running = source;
         new Thread(() -> {
             boolean matched = false;

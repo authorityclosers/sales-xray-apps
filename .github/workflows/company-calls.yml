@@ -71,6 +71,6 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npx cap sync android
           cd android
-          SX_VERSION_CODE=100219 SX_VERSION_NAME=1.0.219 ./gradlew --no-daemon :app:testPlayDebugUnitTest :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest
+          SX_VERSION_CODE=100219 SX_VERSION_NAME=1.0.219 ./gradlew --no-daemon -PsxJourney :app:testPlayDebugUnitTest :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest
       - name: Allow once, match on device, recover after a restart
         run: bash scripts/emulator-company-calls.sh

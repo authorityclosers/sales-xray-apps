@@ -65,6 +65,8 @@ android {
     }
     // Staging uses the Play permission/service overlay, never a fork of native code.
     sourceSets {
+        debug.java.srcDir(project.hasProperty("sxJourney") ? "src/journey/java" : "src/device/java")
+        release.java.srcDir "src/device/java"
         staging {
             manifest.srcFile 'src/play/AndroidManifest.xml'
             java.srcDir 'src/play/java'

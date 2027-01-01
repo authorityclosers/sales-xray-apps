@@ -54,9 +54,9 @@ final class CallLogSync {
     static final String WORK = "sx-call-log";
     private static final String PREFS = "sx_call_log";
     private static final String DISCLOSURE = "company_native_disclosure_v2";
-    private static final String RESUME = "resume_after_login";
-    private static final String LOGOUT_PENDING = "logout_pending";
-    private static final String CHANGED = "other_account_seen";
+    static final String SESSION = "confirmed_session";
+    private static final String PROVISIONAL = "offline_matches";
+    private static final String CONFIRMED = "confirmed_at";
     private static final String LOCAL_ID = "checked_provider_id";
     private static final String INSERTION = "provider_boundary";
     private static final String CLOCK = "window_clock";
@@ -213,57 +213,46 @@ final class CallLogSync {
         return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED;
     }
 
-    /** Opt-in starts now, also on first enable; repairs never read before that cutoff. */
-    static boolean loggedOut(Context c) {
-        return prefs(c).getBoolean(LOGOUT_PENDING, false) || prefs(c).getBoolean(RESUME, false);
+    static long epoch(Context c) { return prefs(c).getLong(EPOCH, 0); }
+
+    static void signOut(Context c) {
+        if (BuildConfig.DIRECT) setOn(c, false, "");
+        else synchronized (SCOPE_LOCK) { close(c, epoch(c), "signed_out"); }
     }
 
-    static void signOut(Context c, boolean pending) {
+    // Approval survives a session. Only the verified outbox survives the end of its interval.
+    static void close(Context c, long epoch, String reason) {
         synchronized (SCOPE_LOCK) {
+            if (BuildConfig.DIRECT || !isOn(c) || epoch != epoch(c)) return;
             SharedPreferences p = prefs(c);
-            boolean resume = !BuildConfig.DIRECT && (isOn(c) || p.getBoolean(RESUME, false));
-            if (isOn(c)) setOnLocked(c, false, "", true, 0);
-            p.edit().putBoolean(RESUME, resume).putBoolean(LOGOUT_PENDING, pending).commit();
+            if (checking != null) checking.cancel();
+            if (!p.edit().remove(SESSION).remove(PROVISIONAL).remove(LeadIndex.KEY).remove(LOCAL_ID)
+                    .remove(IN_APP).putLong(EPOCH, epoch + 1).putString(STATE, reason).commit())
+                throw new IllegalStateException("session_not_saved");
+            AfterCallNotice.clear(c);
+            CallLogHealth.publish(c);
         }
     }
 
-    /** A verified account can also change between scheduled checks, during a page read. */
-    static void verifiedSeller(Context c, String verified) {
-        if (BuildConfig.DIRECT || verified.isEmpty()) return;
+    static void observeCookies(Context c, String token) {
         synchronized (SCOPE_LOCK) {
             SharedPreferences p = prefs(c);
-            if (!isOn(c) || verified.equals(p.getString("workspace_identity", "")) || p.getBoolean(CHANGED, false)) return;
-            if (checking != null) checking.cancel();
-            AfterCallNotice.clear(c);
-            p.edit().putLong(EPOCH, p.getLong(EPOCH, 0) + 1).putBoolean(CHANGED, true)
-                .putString(STATE, "other_company").remove(LeadIndex.KEY).remove(LOCAL_ID).commit();
-            CallLogHealth.publish(c);
+            if (p.contains(SESSION) && !token.equals(p.getString(SESSION, "")))
+                close(c, epoch(c), "signed_out");
+        }
+    }
+
+    static void verifiedSeller(Context c, String verified) {
+        synchronized (SCOPE_LOCK) {
+            if (!verified.equals(prefs(c).getString("workspace_identity", "")))
+                close(c, epoch(c), "other_company");
         }
     }
 
     static void sessionChanged(Context context) {
         Context app = context.getApplicationContext();
-        if (isOn(app) || prefs(app).getBoolean(RESUME, false)) IO.execute(() -> run(app));
-    }
-
-    private static boolean resumeSession(Context c, CallLogSource source) {
-        SharedPreferences p = prefs(c);
-        if (BuildConfig.DIRECT || !p.getBoolean(RESUME, false) || p.getBoolean(LOGOUT_PENDING, false)
-                || !p.getBoolean(DISCLOSURE, false) || !p.getString("consent_origin", "").equals(LeadAlerts.serverUrl(c))) return false;
-        long epoch = p.getLong(EPOCH, 0);
-        try {
-            Response r = source.book();
-            if (r.code != 200 || r.body == null) return false;
-            String who = CaptureRules.identity(new JSONObject(r.body));
-            if (!who.equals(p.getString("workspace_identity", "")) || !hasHistoryAccess(c)) return false;
-            long insertion = source.newestId();
-            if (insertion < 0) return false;
-            synchronized (SCOPE_LOCK) {
-                return !who.isEmpty() && who.equals(p.getString("workspace_identity", ""))
-                    && epoch == p.getLong(EPOCH, 0) && p.getBoolean(RESUME, false)
-                    && !p.getBoolean(LOGOUT_PENDING, false) && setOnLocked(c, true, "", false, insertion);
-            }
-        } catch (RuntimeException | JSONException unavailable) { return false; }
+        observeCookies(app, CompanySession.token(app));
+        if (isOn(app)) IO.execute(() -> run(app));
     }
 
     static boolean setOn(Context context, boolean on, String sim) {
@@ -272,7 +261,7 @@ final class CallLogSync {
     }
 
     static boolean accept(Context c, CompanyConsent.Yes yes, String verified) {
-        return accept(c, yes, verified, new CallLogSource(c));
+        return accept(c, yes, verified, PhoneEnvironment.source(c));
     }
 
     static boolean accept(Context c, CompanyConsent.Yes yes, String verified, CallLogSource source) {
@@ -282,28 +271,30 @@ final class CallLogSync {
 
     static boolean acceptAt(Context c, CompanyConsent.Yes yes, String verified, long insertion) {
         synchronized (SCOPE_LOCK) {
-            if (prefs(c).getBoolean(LOGOUT_PENDING, false) || yes == null || !yes.consume(verified, LeadAlerts.serverUrl(c)) || !hasAccess(c) || insertion < 0) return false;
+            if (CompanySession.token(c).isEmpty() || yes == null || !yes.consume(verified, LeadAlerts.serverUrl(c)) || !hasAccess(c) || insertion < 0) return false;
             authorize(c, verified);
-            return setOnLocked(c, true, "", false, insertion);
+            return setOnLocked(c, true, "", insertion);
         }
     }
 
     private static boolean setOnLocked(Context context, boolean on, String sim) {
-        return setOnLocked(context, on, sim, false, 0);
+        return setOnLocked(context, on, sim, 0);
     }
 
-    private static boolean setOnLocked(Context context, boolean on, String sim, boolean signingOut, long insertion) {
+    private static boolean setOnLocked(Context context, boolean on, String sim, long insertion) {
         SharedPreferences prefs = prefs(context);
         String chosen = sim == null ? "" : sim;
         if (on && !supported(context)) return false;
         if (on && prefs.getString("workspace_identity", "").isEmpty()) return false;
         boolean wasOn = isOn(context);
         if (on && !BuildConfig.DIRECT && !hasAccess(context)) return false;
-        if (!prefs.getBoolean(ON, false) && !on && !prefs.getBoolean(RESUME, false)) return false;
+        if (!prefs.getBoolean(ON, false) && !on) return false;
         SharedPreferences.Editor edit = prefs.edit().putBoolean(ON, on);
-        if (!BuildConfig.DIRECT) edit.putBoolean(DISCLOSURE, on || signingOut)
-            .putString("consent_origin", on || signingOut ? LeadAlerts.serverUrl(context) : "")
-            .remove(LeadIndex.KEY).remove(LOCAL_ID).putBoolean(RESUME, signingOut).remove(CHANGED).remove(READ_FROM);
+        if (!BuildConfig.DIRECT) {
+            edit.putBoolean(DISCLOSURE, on).putString("consent_origin", on ? LeadAlerts.serverUrl(context) : "")
+                .remove(LeadIndex.KEY).remove(LOCAL_ID).remove(READ_FROM).remove(PROVISIONAL).remove(SESSION).remove(CONFIRMED);
+            if (on) edit.putString(SESSION, CompanySession.token(context)).putLong(CONFIRMED, System.currentTimeMillis());
+        }
         if (on) {
             long now = System.currentTimeMillis();
             if (!wasOn) {
@@ -349,7 +340,7 @@ final class CallLogSync {
                 work.cancelUniqueWork(LeadIndex.KEY);
             }
             String scope = prefs.getString("workspace_identity", "");
-            if (wasOn && !signingOut) IO.execute(() -> {
+            if (BuildConfig.DIRECT && wasOn) IO.execute(() -> {
                 synchronized (LOCK) {
                     if (prefs.getLong(EPOCH, 0) == epoch) sendOff(app, scope, new CallLogSource(app));
                 }
@@ -411,12 +402,12 @@ final class CallLogSync {
                 if (!valid) return false;
                 edit.putString(SIM, id).putString(SIM_ALT, subscriptionOf(c, id));
             } else {
-                if (verified.isEmpty() || !verified.equals(p.getString("workspace_identity", "")) || p.getBoolean(CHANGED, false)
+                if (verified.isEmpty() || !verified.equals(p.getString("workspace_identity", "")) || !p.contains(SESSION)
                         || WorkSim.lookup(WorkSim.stored(p), id).isEmpty()) return false;
                 String previous = p.getString(WorkSim.CHOICE, "");
                 if (!previous.isEmpty() && !previous.equals(id)) {
                     long now = System.currentTimeMillis();
-                    long insertion = new CallLogSource(c).newestId();
+                    long insertion = PhoneEnvironment.source(c).newestId();
                     if (insertion < 0) return false;
                     edit.putLong(INSERTION, insertion).putLong(READ_FROM, now).putLong(SINCE, now).putLong(SINCE_ID, -1).remove(DEEP_DONE);
                 }
@@ -443,9 +434,9 @@ final class CallLogSync {
             status.put("lastLogged", prefs.getInt(LAST_LOGGED, 0));
             status.put("state", prefs.getString(STATE, "never"));
             status.put("message", CallLogHealth.message(status.optString("state")));
-            status.put("fromMs", prefs.getLong(CONSENT_FROM, 0));
+            status.put("fromMs", Math.max(prefs.getLong(CONSENT_FROM, 0), prefs.getLong(READ_FROM, 0)));
             String scope = prefs.getString("workspace_identity", "");
-            status.put("pending", isOn(context) ? new JSONArray(prefs.getString(OUTBOX + scope, "[]")).length() : 0);
+            status.put("pending", isOn(context) ? new JSONArray(prefs.getString(OUTBOX + scope, "[]")).length() + new JSONArray(prefs.getString(PROVISIONAL, "[]")).length() : 0);
             // The read of the whole call history: going on (from where), and when it last finished.
             long deepAt = prefs.getLong(DEEP_AT, -1);
             status.put("deepAtMs", deepAt >= 0 ? deepAt : JSONObject.NULL);
@@ -586,11 +577,7 @@ final class CallLogSync {
         IO.execute(() -> { schedule(app); run(app); });
     }
 
-    /** The page shows a sign-in screen: a look says whether this phone still has its session; without one nothing is read. */
-    static void signInShown(Context context) {
-        Context app = context.getApplicationContext();
-        if (isOn(app)) IO.execute(() -> run(app));
-    }
+    static void signInShown(Context context) { signOut(context); }
 
     /** Looks now (blocking) and says how it went. */
     static JSONObject run(Context context) {
@@ -605,13 +592,18 @@ final class CallLogSync {
      * days, the whole history is still read again once a day by itself (DEEP_*).
      */
     static JSONObject run(Context context, int days) {
-        return run(context, days, new CallLogSource(context));
+        return run(context, days, PhoneEnvironment.source(context));
     }
 
     static JSONObject run(Context context, int days, CallLogSource source) {
         synchronized (LOCK) {
             SharedPreferences p = prefs(context);
-            if (!isOn(context) && !resumeSession(context, source)) return status(context);
+            if (!isOn(context)) return status(context);
+            String token = CompanySession.token(context);
+            if (!BuildConfig.DIRECT) {
+                observeCookies(context, token);
+                if (token.isEmpty()) { signOut(context); return status(context); }
+            }
             long epoch;
             String scope;
             synchronized (SCOPE_LOCK) {
@@ -623,22 +615,28 @@ final class CallLogSync {
             try {
                 if (!BuildConfig.DIRECT && hasHistoryAccess(context)) AfterCallJob.restoreMissing(context);
                 Response book = source.book();
+                if (!BuildConfig.DIRECT && !token.equals(CompanySession.token(context))) {
+                    close(context, epoch, "signed_out");
+                    return status(context);
+                }
                 if (book.code != 200 || book.body == null) {
-                    if (!BuildConfig.DIRECT && (book.code == 0 || book.code == 401 || book.code >= 500))
+                    if (!BuildConfig.DIRECT && (book.code == 0 || book.code >= 500))
                         stageLocal(context, source, scope, epoch);
                     state(context, epoch, failure(book.code));
                 } else if (scope.isEmpty() || !scope.equals(CaptureRules.identity(new JSONObject(book.body)))) {
                     state(context, epoch, "other_company");
                 } else if (active(context, scope, epoch)) {
-                    if (p.getBoolean(CHANGED, false)) {
+                    if (!BuildConfig.DIRECT && !p.contains(SESSION)) {
                         if (!hasHistoryAccess(context)) { state(context, epoch, "no_access"); return status(context); }
                         long insertion = BuildConfig.DIRECT ? 0 : source.newestId();
                         if (insertion < 0) { state(context, epoch, "clock"); return status(context); }
                         long boundary = System.currentTimeMillis();
-                        if (!checkpoint(context, scope, epoch, p.edit().remove(CHANGED).putLong(INSERTION, insertion).putLong(READ_FROM, boundary)
+                        if (!token.equals(CompanySession.token(context)) || !checkpoint(context, scope, epoch, p.edit().putString(SESSION, token).putLong(INSERTION, insertion).putLong(READ_FROM, boundary)
                                 .putLong(SINCE, boundary).putLong(SINCE_ID, -1).remove(DEEP_AT).remove(DEEP_ID).remove(DEEP_FULL)
                                 .remove(DEEP_DONE).remove(IN_APP).remove(BACKFILL_UNTIL))) return status(context);
                     }
+                    if (!BuildConfig.DIRECT && !checkpoint(context, scope, epoch,
+                            p.edit().putLong(CONFIRMED, System.currentTimeMillis()))) return status(context);
                     int logged = sync(context, days, source, book, scope, epoch, null);
                     if (logged > 0) PhoneBridge.signalActive("calls");
                     if (!active(context, scope, epoch)) return status(context);
@@ -694,6 +692,7 @@ final class CallLogSync {
     }
 
     private static boolean active(Context c, String scope, long epoch) {
+        if (!BuildConfig.DIRECT && prefs(c).contains(SESSION)) observeCookies(c, CompanySession.token(c));
         return isOn(c) && epoch == prefs(c).getLong(EPOCH, 0) && scope.equals(prefs(c).getString("workspace_identity", ""));
     }
 
@@ -733,7 +732,8 @@ final class CallLogSync {
     }
 
     private static int stageLocal(Context c, CallLogSource source, String scope, long epoch) {
-        if (!hasHistoryAccess(c) || prefs(c).getBoolean(CHANGED, false)) return 0;
+        observeCookies(c, CompanySession.token(c));
+        if (!hasHistoryAccess(c) || !prefs(c).contains(SESSION)) return 0;
         expireIndex(c);
         LeadIndex local = LeadIndex.open(prefs(c), scope);
         if (local == null || !active(c, scope, epoch)) return 0;
@@ -939,7 +939,7 @@ final class CallLogSync {
                     call.put("in_app", true);
                 }
                 JSONObject pin = null;
-                if ("outgoing".equals(direction)) {
+                if (local == null && "outgoing".equals(direction)) {
                     int type = cursor.getInt(4);
                     long seconds = cursor.getLong(3);
                     synchronized (SCOPE_LOCK) {
@@ -974,16 +974,20 @@ final class CallLogSync {
             if (item != null && !sentRows.containsKey(item.optString("log_id"))) calls.add(CallLogRules.sendable(item));
         }
 
-        String outboxKey = OUTBOX + scope;
+        String outboxKey = local == null ? OUTBOX + scope : PROVISIONAL;
         JSONArray outbox;
         try {
-            outbox = PendingCallRules.merge(new JSONArray(prefs.getString(outboxKey, "[]")), new JSONArray(calls));
+            JSONArray saved = new JSONArray(prefs.getString(outboxKey, "[]"));
+            if (local == null && !BuildConfig.DIRECT)
+                saved = PendingCallRules.merge(saved, new JSONArray(prefs.getString(PROVISIONAL, "[]")));
+            outbox = PendingCallRules.merge(saved, new JSONArray(calls));
         } catch (JSONException corrupt) {
             // Preserve unreadable storage for recovery; never advance the cursor over it.
             return state(context, epoch, "error");
         }
         SharedPreferences.Editor staged = prefs.edit().putString(outboxKey, outbox.toString());
         if (source.cancellation.isCanceled()) return 0;
+        if (local == null) staged.remove(PROVISIONAL);
         if (rows < MAX_ROWS) staged.putLong(LOCAL_ID, observed);
         if (!checkpoint(context, scope, epoch, staged)) return state(context, epoch, "error");
         if (local != null) return calls.size();
@@ -1075,12 +1079,11 @@ final class CallLogSync {
         synchronized (SCOPE_LOCK) {
             SharedPreferences p = prefs(context);
             if (p.getLong(EPOCH, 0) == epoch && isOn(context)) {
-                SharedPreferences.Editor edit = p.edit().putString(STATE, state);
-                if ("other_company".equals(state)) {
-                    edit.putBoolean(CHANGED, true).remove(LeadIndex.KEY).remove(LOCAL_ID);
-                    AfterCallNotice.clear(context);
+                if (!BuildConfig.DIRECT && ("signed_out".equals(state) || "other_company".equals(state))) {
+                    close(context, epoch, state);
+                } else if (BuildConfig.DIRECT || p.contains(SESSION) || !"offline".equals(state) && !"server".equals(state)) {
+                    p.edit().putString(STATE, state).commit();
                 }
-                edit.commit();
             }
         }
         return 0;

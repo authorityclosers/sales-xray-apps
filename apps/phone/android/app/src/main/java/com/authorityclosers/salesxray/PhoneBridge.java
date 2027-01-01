@@ -140,7 +140,7 @@ final class PhoneBridge {
                 CompanySession session = CompanySession.verify(activity, false);
                 main.post(() -> {
                     if (sameSeller(requested, session.scope, generation, setupGeneration)
-                            && currentCompanyPage(generation, session) && !CallLogSync.loggedOut(activity)) deliver.run();
+                            && currentCompanyPage(generation, session)) deliver.run();
                     else denied.run();
                 });
             } catch (Exception unavailable) { main.post(denied); }
@@ -654,7 +654,7 @@ final class PhoneBridge {
                     if (logReply != null) fail(logReply, logId, "cancelled");
                     logReply = null;
                     approval = null;
-                    CallLogSync.signOut(activity, args.optBoolean("pending"));
+                    CallLogSync.signOut(activity);
                     if (BuildConfig.DIRECT) AutoCapture.stop(activity, CaptureRules.SIGNED_OUT);
                     AfterCallNotice.clear(activity);
                     reply(reply, id, new JSONObject().put("on", false));
@@ -1144,21 +1144,13 @@ final class PhoneBridge {
     }
 
     private void pageStatus(JavaScriptReplyProxy proxy, String id, boolean health) {
-        if (BuildConfig.DIRECT || (!CallLogSync.isOn(activity) && !CallLogSync.loggedOut(activity))) {
+        if (BuildConfig.DIRECT || (!CallLogSync.isOn(activity))) {
             reply(proxy, id, CallLogHealth.page(activity, "", health));
             return;
         }
         final int generation = setupGeneration;
         io.execute(() -> {
             try {
-                // A complete navigation can replace the document that observed sign-in.
-                if (CallLogSync.loggedOut(activity)) {
-                    CallLogSync.run(activity);
-                    if (!CallLogSync.isOn(activity)) {
-                        reply(proxy, id, CallLogHealth.page(activity, "", health));
-                        return;
-                    }
-                }
                 CompanySession session = CompanySession.verify(activity, false);
                 main.post(() -> reply(proxy, id, CallLogHealth.page(activity,
                     currentCompanyPage(generation, session) ? session.scope : "", health)));
@@ -1227,7 +1219,7 @@ final class PhoneBridge {
         io.execute(() -> {
             try {
                 CompanySession fresh = CompanySession.verify(activity, false);
-                if (!yes.scope.equals(fresh.scope) || generation != setupGeneration) { fail(reply, id, "unavailable"); return; }
+                if (!yes.scope.equals(fresh.scope) || !fresh.current() || generation != setupGeneration) { fail(reply, id, "unavailable"); return; }
                 long insertion = new CallLogSource(activity).newestId();
                 main.post(() -> {
                     if (!currentCompanyPage(generation, fresh) || !CallLogSync.acceptAt(activity, yes, fresh.scope, insertion)) {

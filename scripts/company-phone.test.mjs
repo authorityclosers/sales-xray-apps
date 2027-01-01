@@ -45,17 +45,17 @@ test("settings explicitly switches off without a setup request on load", async (
   assert.deepEqual(messages[1].args, { on: false });
 });
 
-test("only the confirmed same-origin sign-out switches off", async () => {
+test("same-origin expiry and logout close the interval and keep approval", async () => {
   const { window, messages } = page();
   const path = "/v1/auth/logout";
-  for (const [url, method, status] of [[path, "POST", 401], [path, "GET", 204],
+  for (const [url, method, status] of [[path, "GET", 204],
     ["https://other.invalid" + path, "POST", 204], ["/v1/auth/login", "POST", 204]]) {
     await window.fetch(url, { method, status });
   }
   assert.equal(messages.length, 1);
   await window.fetch(path, { method: "POST", status: 204 });
-  assert.equal(messages[1].method, "callLogSetup");
-  assert.deepEqual(messages[1].args, { on: false });
+  await window.fetch("/v1/me", { method: "GET", status: 401 });
+  assert.deepEqual(messages.slice(1).map(m => m.method), ["callLogSignOut", "callLogSignOut"]);
 });
 
 test("both flavours await native sign-out even with fetch saved before page injection", async () => {

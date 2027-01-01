@@ -103,7 +103,7 @@ public class DirectCallWindowTest {
         assertFalse(TrackedCalls.find(context, SCOPE, "dial").has("logId"));
         assertEquals(2, f.receipts);
         assertTrue(CallLogSync.setOn(context, true, ""));
-        CallLogSync.signOut(context, false);
+        CallLogSync.signOut(context);
         CallLogSync.run(context, 0, f);
         assertFalse(CallLogSync.isOn(context));
     }

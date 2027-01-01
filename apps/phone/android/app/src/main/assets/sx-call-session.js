@@ -21,16 +21,17 @@
     });
   }
   window.addEventListener("sx:pending-logout", function () {
-    transition("callLogSignOut", {pending: true});
+    transition("callLogSignOut", {});
   });
   var request = window.fetch;
   window.fetch = async function (input, init) {
     var result = await request.apply(this, arguments);
     var method = (init && init.method) || (input && input.method) || "GET";
-    if (method.toUpperCase() !== "POST") return result;
     var url = new URL(input.url || input, location.href);
     if (url.origin !== location.origin) return result;
-    if (url.pathname === "/v1/auth/logout" && result.status === 204)
+    if (result.status === 401) await transition("callLogSignOut", {});
+    else if (method.toUpperCase() !== "POST") return result;
+    else if (url.pathname === "/v1/auth/logout" && result.status === 204)
       await transition("callLogSignOut", {});
     else if (result.ok && (url.pathname === "/v1/context" || url.pathname.startsWith("/v1/auth/")))
       await transition("callLogSession", {});
