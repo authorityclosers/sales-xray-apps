@@ -286,8 +286,19 @@ test("the next seller cannot resume an old attachment outbox, even after interru
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(sent, []);
     assert.equal(localStorage["sx.dialer.migrated.v2"], undefined);
-    if (event === "onsuccess") outbox.length = 0;
-    deletion[event]();
+    if (event === "onblocked") {
+      deletion.onblocked?.();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(localStorage["sx.dialer.migrated.v2"], undefined);
+      assert.deepEqual(sent, []);
+      deletion.onerror();
+    } else {
+      if (event === "onsuccess") {
+        deletion.onblocked?.();
+        outbox.length = 0;
+      }
+      deletion[event]();
+    }
     if (event !== "onsuccess") await assert.rejects(firstPage);
     else await firstPage;
   }

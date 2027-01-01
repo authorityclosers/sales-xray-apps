@@ -195,7 +195,9 @@
         await new Promise((resolve, reject) => {
           const deletion = indexedDB.deleteDatabase("sx-outbox");
           deletion.onerror = () => reject(deletion.error);
-          deletion.onblocked = reject;
+          // blocked is advisory. WebView can report it while the last
+          // connection closes, then deliver success for this same request.
+          // The native startup deadline bounds a genuinely held connection.
           deletion.onsuccess = resolve;
         });
       }
