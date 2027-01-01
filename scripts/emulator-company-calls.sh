@@ -36,6 +36,7 @@ journey() {
 journey firstStart
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 journey twoHundredLeadCallsAndOneHundredOthers
+journey twoLinesWaitForChoice
 journey pausedAndTwoLines
 # Reinstall in place with the same signature while a call is waiting.
 adb install -r "$outputs/play/debug/app-play-debug.apk"

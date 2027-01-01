@@ -31,7 +31,7 @@ public class CompanyJourneyTest {
     private static final String OTHER = "4".repeat(10);
 
     private final class Fixture extends CallLogSource {
-        int bookCode = 200, sendCode = 200, slots = 1, checks, posts, beats;
+        int bookCode = 200, sendCode = 200, slots = 1, checks, scans, posts, beats;
         String workspace = "workspace";
         final Set<String> received = new HashSet<>();
         long start;
@@ -47,6 +47,7 @@ public class CompanyJourneyTest {
             return lines;
         }
         @Override Cursor history(String[] columns, long floor, long from, long id) {
+            scans++;
             assertTrue(floor >= start);
             MatrixCursor result = new MatrixCursor(columns);
             if (volume) {
@@ -171,6 +172,34 @@ public class CompanyJourneyTest {
         CallLogSync.run(c, 365, f);
         assertEquals(200, f.received.size());
         assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
+    }
+
+    @Test public void twoLinesWaitForChoice() throws Exception {
+        CallLogSync.setOn(c, false, "");
+        assertTrue(CallLogSync.setOn(c, true, ""));
+        Fixture f = new Fixture();
+        f.slots = 2;
+        SystemClock.sleep(50);
+        for (int days : new int[]{0, 365}) {
+            CallLogSync.run(c, days, f);
+            JSONObject health = CallLogHealth.read(c);
+            assertEquals("ask", health.getString("sim"));
+            assertEquals(2, health.getJSONArray("sims").length());
+            assertFalse(CallLogSync.chooseSim(c, "unknown"));
+            assertEquals(0, health.getInt("waiting"));
+            assertFalse(CallLogSync.prefs(c).contains("pending_rows_v1:" + SCOPE));
+            assertEquals(0, f.scans);
+            assertEquals(0, f.posts);
+        }
+        assertEquals(2, f.beats);
+        assertTrue(f.received.isEmpty());
+        String work = CallLogHealth.read(c).getJSONArray("sims").getJSONObject(1).getString("id");
+        assertTrue(CallLogSync.chooseSim(c, work));
+        CallLogSync.run(c, 0, f);
+        assertEquals(1, f.scans);
+        assertEquals(1, f.received.size());
+        CallLogSync.setOn(c, false, "");
+        assertTrue(CallLogSync.setOn(c, true, ""));
     }
 
     @Test public void pausedAndTwoLines() throws Exception {
