@@ -84,3 +84,4 @@ adb reboot
 sleep 6
 wait_for_boot
 journey staysOff
+journey oneReceiptForTwoDialAttempts

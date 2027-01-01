@@ -622,4 +622,28 @@ public class CompanyJourneyTest {
         assertFalse(hasWork());
         assertNull(jobs.getPendingJob(AfterCallJob.JOB_ID));
     }
+
+    @Test public void oneReceiptForTwoDialAttempts() throws Exception {
+        enable();
+        Fixture f = new Fixture();
+        for (int n = 0; n < 2; n++) {
+            TrackedCalls.save(c, new JSONObject().put("identity", SCOPE).put("appCallId", "attempt-" + n)
+                .put("number", LEAD).put("leadId", "lead").put("startedMs", f.start - n * 30_000L));
+        }
+        assertTrue(TrackedCalls.covers(c, SCOPE, LEAD, f.start, "2"));
+        f.sendCode = 503;
+        CallLogSync.run(c, 0, f);
+        JSONArray queue = new JSONArray(CallLogSync.prefs(c).getString("pending_rows_v1:" + SCOPE, "[]"));
+        assertEquals(1, queue.length());
+        JSONObject receipt = queue.getJSONObject(0);
+        assertEquals("2", receipt.getString("log_id"));
+        assertEquals(CallLogRules.iso(f.start), receipt.getString("started_at"));
+        assertFalse(receipt.has("app_call_id") || receipt.optBoolean("in_app"));
+        f.sendCode = 200;
+        f.rows = false;
+        CallLogSync.run(c, 0, f);
+        assertEquals(1, f.received.size());
+        assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
+        CallLogSync.setOn(c, false, "");
+    }
 }

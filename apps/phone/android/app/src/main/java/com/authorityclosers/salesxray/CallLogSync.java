@@ -908,7 +908,9 @@ final class CallLogSync {
                         pin = TrackedCalls.observe(context, scope, number, date, String.valueOf(rowId), type, seconds);
                     }
                 }
-                if (pin == null && "outgoing".equals(direction) && TrackedCalls.covers(context, scope, number, date, String.valueOf(rowId))) continue;
+                // Direct can reconcile the dial independently. Company keeps the provider
+                // receipt in its outbox without assigning it to either possible dial.
+                if (BuildConfig.DIRECT && pin == null && "outgoing".equals(direction) && TrackedCalls.covers(context, scope, number, date, String.valueOf(rowId))) continue;
                 if (pin != null) {
                     // The pin's stable UUID joins worker-first and browser-first arrivals.
                     TrackedCalls.decorate(call, pin);
