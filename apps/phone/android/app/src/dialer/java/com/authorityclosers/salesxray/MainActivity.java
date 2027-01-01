@@ -148,9 +148,9 @@ public class MainActivity extends BridgeActivity {
                 String cleanup = phone.asset("upgrade.js");
                 if (cleanup == null) throw new IllegalStateException("missing_upgrade");
                 String html = "<!doctype html><meta name=viewport content='width=device-width'><body><script>"
-                    + cleanup + ".then(()=>location.replace('/dashboard/')).catch(()=>{"
+                    + "function prepare(){" + cleanup + ".then(()=>location.replace('/dashboard/')).catch(()=>{"
                     + "document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
-                    + "<button onclick=location.reload()>Try again</button>'})</script>";
+                    + "<button onclick=prepare()>Try again</button>'})}prepare()</script>";
                 webView.loadDataWithBaseURL(site + "/", html, "text/html", "utf-8", null);
             }
         }

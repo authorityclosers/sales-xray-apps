@@ -31,7 +31,7 @@ public class DialerUpdateTest {
     private static final String SITE = "https://app.salesxray.in";
     private static final String SCOPE = "fixture:member";
     private static final String LEAD = "11111111-1111-4111-8111-111111111111";
-    private static final String QUESTION = "document.querySelectorAll('[data-after-call]').length";
+    private static final String QUESTION = "document.querySelectorAll('section[data-after-call]').length";
     private final Instrumentation test = InstrumentationRegistry.getInstrumentation();
     private final Context app = test.getTargetContext();
     private SharedPreferences prefs(String name) { return app.getSharedPreferences(name, 0); }
@@ -181,7 +181,7 @@ public class DialerUpdateTest {
         waitFor(QUESTION + "===1 && document.body.innerText.includes('How did it go?')"
             + " && /Time away from the app: [0-9]+:[0-9]{2}/.test(document.body.innerText)");
         assertEquals("0", js("writes.length"));
-        assertEquals("false", js("/logged automatically|talked for|recordings folder|call logging|set up call/i.test(document.body.innerText)"));
+        assertEquals("false", js("/logged automatically|talked for|recordings folder|call logging|set up call|logged, with their recording/i.test(document.body.innerText)"));
         assertEquals("true", js("document.documentElement.scrollWidth<=innerWidth+1"));
     }
 

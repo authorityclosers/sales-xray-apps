@@ -103,7 +103,9 @@ for archive, prefix in [(bundle, "base/"), (out / "universal.apk", "")]:
             required = {phrase for phrase in required if phrase not in content}
             if any(phrase in content for phrase in [b"Save calls to leads automatically", b"Calls with leads are logged automatically",
                     b"Call logged automatically from call history", b"Log work calls by themselves",
-                    b"Saved to leads automatically", b"log the call by itself", b"it can check call history in the background"]):
+                    b"Saved to leads automatically", b"log the call by itself", b"Calls made here are logged",
+                    b"Calls and recordings log themselves", b"Tap Call on a lead; we log it", b"every call is logged",
+                    b"Each call with a lead is saved to that lead by itself", b"Calls from Leads come in by themselves", b"it can check call history in the background"]):
                 sys.exit("Automatic call logging copy in " + name)
         if required:
             sys.exit("Missing dialer sign-in or outcome copy")

@@ -1,6 +1,8 @@
 package com.authorityclosers.salesxray;
 
 import android.app.Application;
+import android.app.NotificationManager;
+import android.os.Build;
 import android.app.job.JobScheduler;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -30,13 +32,28 @@ public final class DialerApplication extends Application {
         SharedPreferences target = prefs("sx_lead_dials");
         if (target.getBoolean("clean", false)) return;
         // These releases only scheduled phone work. No WorkManager runtime in this build.
-        getSystemService(JobScheduler.class).cancelAll();
+        JobScheduler scheduler = getSystemService(JobScheduler.class);
+        for (android.app.job.JobInfo job : scheduler.getAllPendingJobs()) {
+            String service = job.getService().getClassName();
+            if (service.equals("androidx.work.impl.background.systemjob.SystemJobService")
+                    || service.endsWith(".CaptureTriggerJob") || service.endsWith(".AfterCallJob"))
+                scheduler.cancel(job.getId());
+        }
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        if (Build.VERSION.SDK_INT >= 26) {
+            for (String channel : new String[] {"after_call", "auto_capture", "capture_attention",
+                    "call_recordings", "call_recorder", "in_app_recorder"})
+                notifications.deleteNotificationChannel(channel);
+        } else {
+            for (int id : new int[] {42, 43, 44, 45}) notifications.cancel(id);
+        }
         String db = "androidx.work.workdb";
         for (File file : new File[] {getDatabasePath(db), new File(getNoBackupFilesDir(), db)}) {
             SQLiteDatabase.deleteDatabase(file);
             if (file.exists()) throw new IllegalStateException("work_cleanup");
         }
         for (UriPermission grant : getContentResolver().getPersistedUriPermissions()) {
+            if (!android.provider.DocumentsContract.isTreeUri(grant.getUri())) continue;
             int flags = (grant.isReadPermission() ? Intent.FLAG_GRANT_READ_URI_PERMISSION : 0)
                 | (grant.isWritePermission() ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : 0);
             try {

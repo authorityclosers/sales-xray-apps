@@ -13,9 +13,22 @@ function edit(path, before, after, count = 1) {
 const manual = "This version does not read your phone's call history. If you called outside the app, open the lead and log the call by hand.";
 edit("company-door.tsx", "Save calls to leads automatically.", "Call a lead, then save how it went.");
 const home = "calls/company-calls.tsx";
-edit(home, "Saved to leads automatically", "Saved to leads");
-edit(home, "Open a lead and tap Log a call. Saved calls will appear here.", manual);
-edit(home, "Calls with your company’s leads will appear here after your phone checks.", manual);
+edit(home, 'history\n                  ? "Saved to leads automatically"\n                  : "Saved to leads"', '"Saved to leads"');
+edit(home, 'history\n                  ? "Calls with your company’s leads will appear here after your phone checks."\n                  : "Open a lead and tap Log a call. Saved calls will appear here."', JSON.stringify(manual));
+edit("leads/call-hint.tsx", "Calls made here are logged, with their recording.", manual);
+edit("guide-registry.ts", "Calls from Leads come in by themselves", "Call a lead");
+edit("guide-registry.ts", "In the Sales XRay phone app, tap Call on a lead. Once call recording is set up, the recording comes in after the call. Any other call, you add here.", manual);
+for (const dashboard of ["dashboard/home-v2.tsx", "dashboard/classic/home-v2.tsx"]) {
+  edit(dashboard, "Calls and recordings log themselves", "Keep calls and leads together");
+  edit(dashboard, "Tap Call on a lead; we log it", "Tap Call on a lead and save the result");
+}
+edit("leads/phone-setup-words.ts", "Calls with your leads from the phone dialer show on the lead.", manual);
+edit("leads/phone-setup-words.ts", "So every call is logged and the after-call answer is filled in for you.", manual);
+edit("leads/phone-setup-words.ts", "So every call you make from Sales XRay is logged on the lead and the after-call answer is filled in for you.", manual);
+edit("leads/phone-setup-words.ts", "to log your calls and show alerts", "to show alerts");
+edit("capture-setup/permissions-rules.ts", "Logs your calls with leads on the lead. Other numbers stay on your phone.", manual);
+edit("capture-setup/setup-walk-words.ts", "Each call with a lead is saved to that lead by itself. Your phone asks once: tap Allow.", manual);
+edit("leads/phone-log-card.tsx", "Calls with your leads are logged", "Log calls from a lead");
 edit("leads/phone-log-card.tsx", "Log work calls by themselves", "Calls with leads");
 edit("leads/phone-setup-flow.tsx", "So your calls are logged and alerts arrive on time.", "So alerts arrive on time.");
 edit("leads/phone-setup-words.ts", "Call a lead in one tap and log the call by itself.", "Tap Call to open the dialer.");
@@ -27,6 +40,7 @@ if (!android) throw Error("Check Android help");
 edit("policy-content.tsx", android[0], `title: "Android app: calling leads", paragraphs: ["${manual}"]`);
 
 const sheet = "leads/lead-sheet.tsx";
+edit(sheet, 'reportExpected={wrapDone.saved.call_mode === "phone"}', 'reportExpected={false}');
 edit(sheet, "function heardLine(call: NativeCall): string {", `function heardLine(call: NativeCall): string {
   if (call.confirmation === "dialer" && call.endedMs !== null) {
     const elapsed = Math.max(0, Math.floor((call.endedMs - call.startedMs) / 1000));

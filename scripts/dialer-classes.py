@@ -31,7 +31,7 @@ def inspect(bundle, out):
         for path in archive.namelist():
             if re.match(r"^META-INF/.*\.(RSA|DSA|EC|SF)$", path, re.I):
                 sys.exit("Expected an unsigned bundle")
-            if path.endswith(("/call_recorder_service.xml", "/file_paths.xml")) and "call_recorder" in path:
+            if path.endswith("/call_recorder_service.xml"):
                 sys.exit("Unexpected service resource")
             if path.endswith(".dex"):
                 data = archive.read(path)
