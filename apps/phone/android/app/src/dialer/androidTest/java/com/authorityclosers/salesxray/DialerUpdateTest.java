@@ -30,6 +30,7 @@ import org.junit.runner.RunWith;
 public class DialerUpdateTest {
     private static final String SITE = "https://app.salesxray.in";
     private static final String SCOPE = "fixture:member";
+    static final String PRIOR_LEAD = "33333333-3333-4333-8333-333333333333";
     private static final String LEAD = "11111111-1111-4111-8111-111111111111";
     private static final String QUESTION = "document.querySelectorAll('section[data-after-call]').length";
     private final Instrumentation test = InstrumentationRegistry.getInstrumentation();
@@ -88,7 +89,7 @@ public class DialerUpdateTest {
         for (String name : new String[]{"sx_recording_queue","sx_auto_capture","sx_recording_folders",
                 "sx_recordings","sx_outcomes","sx_permission_asks","sx_capture_health"})
             assertTrue(prefs(name).edit().putBoolean("on", true).putString("job:waiting", "old").commit());
-        JSONObject pin = new JSONObject().put("leadId", "prior").put("startedMs", System.currentTimeMillis() - 60000)
+        JSONObject pin = new JSONObject().put("leadId", PRIOR_LEAD).put("startedMs", System.currentTimeMillis() - 60000)
             .put("durationSeconds", 47).put("endedMs", System.currentTimeMillis()).put("ringSeconds", 11)
             .put("connected", true).put("recording", "suggestion").put("logId", "old").put("number", "unused");
         if (!older) {
@@ -131,7 +132,7 @@ public class DialerUpdateTest {
         JSONObject row = rows.getJSONObject(0);
         assertEquals(4, row.length());
         assertEquals(SCOPE, row.getString("identity"));
-        assertEquals("prior", row.getString("leadId"));
+        assertEquals(PRIOR_LEAD, row.getString("leadId"));
         assertTrue(row.getLong("startedMs") > 0);
         assertFalse(row.getString("appCallId").isEmpty());
         String cookie = CookieManager.getInstance().getCookie(SITE + "/");

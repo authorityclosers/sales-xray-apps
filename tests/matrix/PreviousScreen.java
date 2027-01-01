@@ -41,9 +41,9 @@ public class PreviousScreen {
         assertTrue(CookieManager.getInstance().getCookie(site + "/").contains("sx_fixture=present"));
         phone.launch();
         String script = phone.fixture("company.js").replace("MEMBER", "member")
-            .replace("11111111-1111-4111-8111-111111111111", "prior");
+            .replace("11111111-1111-4111-8111-111111111111", DialerUpdateTest.PRIOR_LEAD);
         runner.runOnMainSync(() -> WebViewCompat.addDocumentStartJavaScript(phone.web, script, Collections.singleton(site)));
-        phone.page("/leads/?lead=prior");
+        phone.page("/leads/?lead=" + DialerUpdateTest.PRIOR_LEAD);
         String dismiss = "document.querySelector('[data-sx-feature=wrap_up_didnt_call]')";
         try {
             phone.waitFor("document.querySelectorAll('section[data-after-call]').length===1 && " + dismiss
