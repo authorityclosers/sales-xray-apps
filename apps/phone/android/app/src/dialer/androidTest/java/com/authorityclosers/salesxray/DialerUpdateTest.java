@@ -186,13 +186,38 @@ public class DialerUpdateTest {
         assertEquals(JobScheduler.RESULT_SUCCESS, scheduler.schedule(new JobInfo.Builder(716, service)
             .setMinimumLatency(3600000).build()));
         assertNotNull(scheduler.getPendingJob(716));
-        SystemClock.sleep(1600);
+        // localStorage has no flush API. Give the old WebView time to write,
+        // then verify from another process before replacing the package.
+        waitFor("location.origin===" + JSONObject.quote(SITE)
+            + " && JSON.parse(localStorage['sx.last-access']).choices.selected_tenant_id==='fixture'");
+        SystemClock.sleep(6000);
         NotificationManager notices = app.getSystemService(NotificationManager.class);
         notices.createNotificationChannel(new NotificationChannel("call_outcomes", "Outcomes", NotificationManager.IMPORTANCE_LOW));
         notices.notify(7480, new Notification.Builder(app, "call_outcomes")
             .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Outcome").build());
         assertNotNull(notices.getNotificationChannel("call_outcomes"));
         seedFiles();
+    }
+
+    @Test public void verifySeed() throws Exception {
+        boolean older = version().equals("1.0.154");
+        assertTrue(older || version().equals("1.0.218"));
+        test.runOnMainSync(() -> {
+            web = new WebView(app);
+            web.getSettings().setJavaScriptEnabled(true);
+            web.getSettings().setDomStorageEnabled(true);
+            web.loadDataWithBaseURL(SITE + "/", "<body id=stored>", "text/html", "UTF-8", null);
+        });
+        waitFor("document.getElementById('stored')");
+        assertEquals("true", js("location.origin===" + JSONObject.quote(SITE)
+            + " && JSON.parse(localStorage['sx.last-access']).choices.selected_tenant_id==='fixture'"));
+        if (older) {
+            assertEquals("true", js("!localStorage['sx-writes:v1']"));
+            test.runOnMainSync(() -> web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=source>", "text/html", "UTF-8", null));
+            waitFor("document.getElementById('source')");
+        }
+        assertEquals("true", js("location.origin===" + JSONObject.quote(older ? PREVIOUS : SITE)
+            + " && JSON.parse(localStorage['sx-writes:v1']).length===4 && localStorage['sx-draft:lead']==='unfinished'"));
     }
 
     private Intent open() {
