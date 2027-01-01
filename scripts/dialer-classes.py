@@ -38,7 +38,7 @@ def inspect(bundle, out, signed=False):
                 data = archive.read(path)
                 names.update(classes(data))
                 if any(symbol in data for symbol in (
-                    b"Landroid/provider/CallLog", b"content://call_log", b"android.permission.READ_CALL_LOG",
+                    b"Lcom/google/firebase/crashlytics/", b"Landroid/provider/CallLog", b"content://call_log", b"android.permission.READ_CALL_LOG",
                     b"Landroid/media/MediaRecorder;", b"Landroid/media/AudioRecord;", b"Landroidx/work/WorkManager;",
                 )):
                     sys.exit("Unexpected phone provider, audio recorder or worker runtime")
@@ -46,12 +46,12 @@ def inspect(bundle, out, signed=False):
     package = "com.authorityclosers.salesxray."
     own = {name[len(package):] for name in names if name.startswith(package)}
     (out / "app-classes.txt").write_text("\n".join(sorted(own)) + "\n")
-    expected = {"MainActivity", "DialerApplication", "LeadDials", "PhoneBridge", "AppUserAgent"}
+    expected = {"MainActivity", "DialerApplication", "DialerRoutes", "DialerWebView", "LeadDials", "PhoneBridge", "AppUserAgent"}
     if expected - own:
         sys.exit("Missing company classes")
     # Pin the reviewed top-level types too, including generated resources and Play helpers.
     reviewed = set("""
-        AlertRules AppLinkRules AppShortcuts AppUserAgent BuildConfig BundledWeb BundledWebRules ConnectFlow
+        AlertRules AppLinkRules AppUserAgent BuildConfig BundledWeb BundledWebRules DialerRoutes
         ConnectRules DialerApplication DialerWebView Ed25519 FontScale FontScaleRules GoogleSignIn HapticRules Haptics
         LeadAlertService LeadAlerts LeadDials LiveWebRules MainActivity NativeSignIn NativeSignInRules
         NightMode PhoneBridge R ReviewAlertRules ReviewAlerts SafeArea SessionCookies SignInRules StoreReview

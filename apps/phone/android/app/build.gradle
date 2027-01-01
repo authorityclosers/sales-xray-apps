@@ -4,7 +4,7 @@ apply plugin: 'com.google.firebase.crashlytics'
 // Opt-in build from the shared shell and the dialer implementations only.
 def dialer = project.hasProperty("sxDialer")
 def sharedShell = """
-    AlertRules AppLinkRules AppShortcuts AppUserAgent BundledWeb BundledWebRules ConnectFlow ConnectRules
+    AlertRules AppLinkRules AppUserAgent BundledWeb BundledWebRules ConnectRules
     Ed25519 FontScale FontScaleRules GoogleSignIn HapticRules Haptics LeadAlertService LeadAlerts LiveWebRules
     NativeSignIn NativeSignInRules NightMode ReviewAlertRules ReviewAlerts SafeArea SessionCookies SignInRules
     StoreUpdateRules SystemBarColors ThemeRules UserAgentRules WebViewStart
@@ -112,7 +112,7 @@ android {
             }
             androidTest.java.setSrcDirs(['src/dialer/androidTest/java'])
             androidTest.assets.srcDir 'src/dialer/androidTest/assets'
-            test.java.setSrcDirs([new File(shellDir, "test")])
+            test.java.setSrcDirs([new File(shellDir, "test"), "src/dialer/test"])
             debug.java.setSrcDirs([])
             debug.manifest.srcFile 'src/dialer/debug.xml'
         }

@@ -1,6 +1,5 @@
 package com.authorityclosers.salesxray;
 
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -33,7 +32,6 @@ public class MainActivity extends BridgeActivity {
     static volatile boolean inFront;
     private PhoneBridge phone;
     private GoogleSignIn google;
-    private ConnectFlow connect;
     private StoreUpdates updates;
     private String pendingOpen;
     private boolean pageReady;
@@ -94,8 +92,7 @@ public class MainActivity extends BridgeActivity {
                 else moveTaskToBack(true);
             }
         });
-        connect = new ConnectFlow(this, webView);
-        phone = new PhoneBridge(this, webView, connect);
+        phone = new PhoneBridge(this, webView);
         google = new GoogleSignIn(this, webView);
         updates = new StoreUpdates(this);
 
@@ -105,16 +102,30 @@ public class MainActivity extends BridgeActivity {
                 new BridgeWebViewClient(getBridge()) {
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                        if (preparing) return new WebResourceResponse("text/plain", "UTF-8", null);
+                        String url = request.getUrl().toString();
+                        if (preparing || !url.startsWith(site + "/")) return blocked();
+                        if (DialerRoutes.auth(url, site)) return super.shouldInterceptRequest(view, request);
+                        if (request.isForMainFrame() && !url.equals(site + "/") && DialerRoutes.link(url, site) == null)
+                            return blocked();
                         WebResourceResponse local = bundled.serve(request);
-                        return local != null ? local : super.shouldInterceptRequest(view, request);
+                        if (local != null) return local;
+                        // No live fallback for a missing screen, script or stylesheet.
+                        String path = request.getUrl().getEncodedPath();
+                        if (request.isForMainFrame() || path == null || !path.startsWith("/v1/")
+                                || path.startsWith("/v1/telemetry/") || path.contains("/diagnostics")
+                                || path.contains("/capture-") || path.contains("/uploads")) return blocked();
+                        return super.shouldInterceptRequest(view, request);
                     }
 
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                         if (preparing) return true;
-                        if (request.isForMainFrame() && google.intercept(request.getUrl(), view)) return true;
-                        return super.shouldOverrideUrlLoading(view, request);
+                        Uri url = request.getUrl();
+                        if (!request.isForMainFrame()) return true;
+                        if (supportEmail(url)) return true;
+                        if (!url.toString().startsWith(site + "/")) return true;
+                        if (google.intercept(url, view)) return true;
+                        return !DialerRoutes.auth(url.toString(), site) && DialerRoutes.link(url.toString(), site) == null;
                     }
 
                     @Override
@@ -126,15 +137,18 @@ public class MainActivity extends BridgeActivity {
 
                     @Override public void onPageFinished(WebView view, String url) {
                         super.onPageFinished(view, url);
-                        if (preparing || (site + "/").equals(url)) return;
+                        if (preparing) return;
+                        if ((site + "/").equals(url)) {
+                            if (!firstPage) view.loadUrl(site + "/dashboard/");
+                            return;
+                        }
                         if (firstPage) {
                             view.clearHistory();
                             firstPage = false;
                         }
                         phone.inject(view, url);
                         google.onPageFinished(view, url);
-                        Uri page = Uri.parse(url);
-                        pageReady = "https".equals(page.getScheme()) && PhoneBridge.HOSTS.contains(page.getHost());
+                        pageReady = DialerRoutes.link(url, site) != null;
                         deliverOpen();
                     }
                 }
@@ -156,6 +170,13 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 @Override
+                public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> callback,
+                        android.webkit.WebChromeClient.FileChooserParams params) {
+                    callback.onReceiveValue(null);
+                    return true;
+                }
+
+                @Override
                 public void onPermissionRequest(android.webkit.PermissionRequest request) {
                     request.deny();
                 }
@@ -174,7 +195,7 @@ public class MainActivity extends BridgeActivity {
                 phone.attach();
                 phone.onResume();
                 webView.openHome(site + "/dashboard/");
-                AppShortcuts.publish(this);
+                androidx.core.content.pm.ShortcutManagerCompat.removeAllDynamicShortcuts(this);
                 google.take(getIntent());
                 webView.postDelayed(updates::start, 4000);
             });
@@ -245,45 +266,38 @@ public class MainActivity extends BridgeActivity {
         if (phone != null) phone.onPermissionResult(requestCode);
     }
 
-    /** Screens an alert or a long-press shortcut may open: Leads, Calls, Chats and Home. */
-    static boolean opensInApp(String path) {
-        for (String start : new String[] { "/leads", "/analysis/calls", "/chats", "/dashboard", "/settings" }) {
-            if (path.equals(start) || path.startsWith(start + "/") || path.startsWith(start + "#") || path.startsWith(start + "?")) return true;
+    private static WebResourceResponse blocked() {
+        return new WebResourceResponse("text/plain", "UTF-8", 403, "Unavailable", null, null);
+    }
+
+    private boolean supportEmail(Uri uri) {
+        if (!"mailto".equals(uri.getScheme()) ||
+                !"admin@authorityclosers.com".equals(uri.getSchemeSpecificPart().split("[?]", 2)[0])) return false;
+        try {
+            startActivity(new Intent(Intent.ACTION_SENDTO, uri));
+        } catch (android.content.ActivityNotFoundException ignored) {
+            // The help page also displays the address.
         }
-        return false;
+        return true;
     }
 
     private void takeOpen(Intent intent) {
         if (intent == null) return;
-        String path = intent.getStringExtra(LeadAlerts.EXTRA_OPEN);
+        String path = DialerRoutes.screen(intent.getStringExtra(LeadAlerts.EXTRA_OPEN));
         intent.removeExtra(LeadAlerts.EXTRA_OPEN);
-        if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
-            String linked = AppLinkRules.path(intent.getData().toString(), LeadAlerts.serverUrl(this));
-            if (linked != null) pendingOpen = linked;
-        }
-        if (path != null && (opensInApp(path) || ReviewAlertRules.isPath(path))) pendingOpen = path;
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null)
+            path = DialerRoutes.link(intent.getDataString(), LeadAlerts.serverUrl(this));
+        if (path != null) pendingOpen = path;
     }
 
-    /** Opens the alert's lead or Report in the page (a fresh mark each time, so the same one opens again). */
     private void deliverOpen() {
         if (pendingOpen == null || !pageReady) return;
-        // A plain anchor (#calls-setup) is a place on the page, not a list of marks: it stays as it is.
-        int hash = pendingOpen.indexOf('#');
-        String path = hash >= 0 && !pendingOpen.substring(hash).contains("=") ? pendingOpen
-            : pendingOpen + (hash >= 0 ? "&" : "#") + "n=" + System.currentTimeMillis();
+        String path = pendingOpen;
         pendingOpen = null;
-        Uri parsed = Uri.parse("https://x" + path.replace('#', '?'));
-        if (ReviewAlertRules.isPath(path)) ReviewAlerts.clear(this);
-        else LeadAlerts.clear(this, parsed.getQueryParameter("lead"));
+        LeadAlerts.clear(this, Uri.parse("https://x" + path).getQueryParameter("lead"));
         getBridge().getWebView().evaluateJavascript("location.assign(" + JSONObject.quote(path) + ")", null);
     }
 
-    /**
-     * A window the page opened (window.open). It stays invisible: it only hosts
-     * Google sign-in's start, which goes to a Custom Tab, and its /auth/complete,
-     * which messages the page. Any other page it tries to show goes to the app
-     * (Sales Xray) or the browser (anything else).
-     */
     private WebView openSignInWindow(WebView opener) {
         WebView window = new WebView(this);
         WebSettings settings = window.getSettings();
@@ -313,18 +327,12 @@ public class MainActivity extends BridgeActivity {
     /** True when the sign-in window must not load this URL itself. */
     private boolean routeSignInWindow(WebView window, Uri url) {
         if (url == null || "about".equals(url.getScheme())) return false;
-        if (google.intercept(url, window)) return true;
-        if (GoogleSignIn.staysInSignInWindow(url)) return false;
+        String site = LeadAlerts.serverUrl(this);
+        if (url.toString().startsWith(site + "/") && google.intercept(url, window)) return true;
+        if (DialerRoutes.auth(url.toString(), site)) return false;
         window.post(() -> closeSignInWindow(window));
-        if ("https".equals(url.getScheme()) && PhoneBridge.HOSTS.contains(url.getHost())) {
-            getBridge().getWebView().loadUrl(url.toString());
-        } else {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, url));
-            } catch (ActivityNotFoundException ignored) {
-                // Nothing on the phone opens it; the page stays as it is.
-            }
-        }
+        if (DialerRoutes.link(url.toString(), site) != null) getBridge().getWebView().loadUrl(url.toString());
+        else supportEmail(url);
         return true;
     }
 

@@ -144,7 +144,9 @@ final class BundledWeb {
         if (!"https".equals(url.getScheme()) || !host.equals(url.getHost())) return null;
         Map<String, String> headers = request.getRequestHeaders();
         boolean rsc = "1".equals(headerOf(headers, "RSC")) || url.getQueryParameter("_rsc") != null;
-        String file = BundledWebRules.resolve(url.getEncodedPath(), rsc, files);
+        // The company invitation page reads invite_id in the client and confirms it with the server.
+        String file = BuildConfig.NO_CALL_LOG && !rsc && url.getEncodedPath().matches("/organisation/invites/?")
+            ? "organisation/invites/index.html" : BundledWebRules.resolve(url.getEncodedPath(), rsc, files);
         if (file == null) return null;
         try {
             InputStream stream = root != null ? new FileInputStream(new File(root, file)) : context.getAssets().open(DIR + file);

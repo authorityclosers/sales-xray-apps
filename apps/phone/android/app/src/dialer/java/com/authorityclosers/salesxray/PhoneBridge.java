@@ -34,17 +34,15 @@ final class PhoneBridge {
     private final AppCompatActivity activity;
     private final WebView webView;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ConnectFlow connect;
     private final NativeSignIn nativeSignIn;
     private final LeadDials calls;
     private JavaScriptReplyProxy pushReply;
     private String pushId;
     private String script;
 
-    PhoneBridge(AppCompatActivity activity, WebView webView, ConnectFlow connect) {
+    PhoneBridge(AppCompatActivity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;
-        this.connect = connect;
         nativeSignIn = new NativeSignIn(activity);
         calls = new LeadDials(activity);
     }
@@ -202,13 +200,6 @@ final class PhoneBridge {
                     SystemBarColors.paint(activity, args.optString("status"), args.optString("nav"));
                     reply(reply, id, new JSONObject());
                     break;
-                case "openConnect": {
-                    // Facebook or Google sign-in for a Connect, in the phone's browser (ConnectFlow).
-                    JSONObject result = new JSONObject();
-                    result.put("opened", connect.open(args.optString("url"), webView.getUrl()));
-                    reply(reply, id, result);
-                    break;
-                }
                 default:
                     fail(reply, id, "unknown_method");
             }
@@ -222,7 +213,7 @@ final class PhoneBridge {
             .put("store", "play").put("calling", true).put("callAccess", true).put("audio", false)
             .put("callLog", false).put("autoAttach", false).put("autoCapture", false)
             .put("theme", NightMode.saved(activity)).put("dark", NightMode.dark(activity))
-            .put("connect", true).put("signIn", true).put("push", true)
+            .put("connect", false).put("signIn", true).put("push", true)
             .put("inAppReview", StoreReview.available()).put("nativeSignIn", new JSONArray(NativeSignIn.providers()))
             .put("haptics", new JSONArray(Arrays.asList(HapticRules.TOKENS)))
             .put("nativeContract", LiveWebRules.NATIVE_CONTRACT);
