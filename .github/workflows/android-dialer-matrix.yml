@@ -15,7 +15,16 @@ jobs:
       max-parallel: 4
       matrix:
         include:
+          - {id: from154, api: 35, size: 720x1280, dpi: 320, night: "yes", font: "1.3", prior: 154}
+          - {id: from218, api: 36, size: 1440x3120, dpi: 480, night: "no", font: "1.0", prior: 218}
+          - {id: a10-small, api: 29, size: 720x1280, dpi: 320, night: "yes", font: "1.3", prior: 0}
           - {id: a15-small, api: 35, size: 720x1280, dpi: 320, night: "no", font: "1.0", prior: 0}
+          - {id: a10-large, api: 29, size: 1440x3120, dpi: 480, night: "no", font: "1.0", prior: 0}
+          - {id: a16-large, api: 36, size: 1440x3120, dpi: 480, night: "no", font: "1.3", prior: 0}
+          - {id: a15-large, api: 35, size: 1440x3120, dpi: 480, night: "yes", font: "1.3", prior: 0}
+          - {id: a13-large, api: 33, size: 1440x3120, dpi: 480, night: "yes", font: "1.0", prior: 0}
+          - {id: a13-small, api: 33, size: 720x1280, dpi: 320, night: "no", font: "1.3", prior: 0}
+          - {id: a16-small, api: 36, size: 720x1280, dpi: 320, night: "yes", font: "1.0", prior: 0}
     name: ${{ matrix.id }}
     env:
       API: ${{ matrix.api }}
@@ -33,21 +42,54 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Reuse matched test packages for clean installs
+        id: inputs
+        if: matrix.prior == 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN: "53171007859"
+          INPUT_SHA: "07ab7b22f05be951e797ac48d163cda38137a79c"
+          SCREEN: ${{ matrix.id }}
+        run: |
+          # Any app or script edit, different page pin or expired input uses a fresh build.
+          if [[ "$HOME_REF" != 42a554615d8fbbff465b08425f275526c310b3b9 || "$DOOR_REF" != 9209b39b87d7c4d8b723950c117aaeaf3e090613 ]]; then exit 0; fi
+          test "$(gh run view "$INPUT_RUN" -R "$GITHUB_REPOSITORY" --json headSha --jq .headSha)" = "$INPUT_SHA" || exit 0
+          folder="$RUNNER_TEMP/screen-inputs"
+          gh run download "$INPUT_RUN" -R "$GITHUB_REPOSITORY" -n screen-inputs -D "$folder" || exit 0
+          git fetch --depth=1 --no-tags origin "$INPUT_SHA" || exit 0
+          git rev-parse HEAD:apps/phone "$INPUT_SHA:scripts" | cmp - "$folder/trees.txt" || exit 0
+          # Runner-only orchestration and report rendering aren't packaged in either APK.
+          git -C "$GITHUB_WORKSPACE" diff --quiet "$INPUT_SHA" HEAD -- scripts ':!scripts/dialer-matrix.sh' ':!scripts/dialer-results.py' || exit 0
+          (cd "$folder" && sha256sum -c SHA256SUMS)
+          if [[ "$SCREEN" == a15-small ]]; then
+            gh run download "$INPUT_RUN" -R "$GITHUB_REPOSITORY" -n device-inputs -D "$RUNNER_TEMP/device" || exit 0
+            (cd "$RUNNER_TEMP/device" && sha256sum -c SHA256SUMS)
+            mv "$RUNNER_TEMP/device" device
+          fi
+          target=android/app/build/outputs/apk/androidTest/play/debug
+          mkdir -p "$target" proof
+          cp "$folder/test.apk" "$target/app-play-debug-androidTest.apk"
+          cp "$folder/universal.apk" proof/
+          echo "ready=yes" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: steps.inputs.outputs.ready != 'yes'
         with:
           repository: authorityclosers/authority-closers-platform
           ref: ${{ env.HOME_REF }}
           path: platform
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: steps.inputs.outputs.ready != 'yes'
         with:
           node-version: 24.19.0
       - name: Prepare phone
+        if: steps.inputs.outputs.ready != 'yes'
         run: |
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           npm ci --ignore-scripts --no-audit --no-fund
           npx cap sync android
       - name: Combine the pinned company pages
+        if: steps.inputs.outputs.ready != 'yes'
         working-directory: platform
         run: |
           git fetch --no-tags --depth=1 origin "$DOOR_REF"
@@ -60,10 +102,15 @@ jobs:
           # Home already carries the same phoneHistory adapter plus its own guard.
           diff <(git show "$door:$app/leads/native-phone.ts" | sed -n '/^export async function phoneHistory(/,/^}/p') <(sed -n '/^export async function phoneHistory(/,/^}/p' "$app/leads/native-phone.ts")
       - name: Company web shell
+        if: steps.inputs.outputs.ready != 'yes'
         run: |
           node ../../scripts/dialer-web.mjs "$GITHUB_WORKSPACE/platform"
           bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
+      - name: Include prior-session screen in the two update jobs
+        if: matrix.prior != 0
+        run: cp ../../tests/matrix/PreviousScreen.java android/app/src/dialer/androidTest/java/
       - name: Build the app and instrumentation
+        if: steps.inputs.outputs.ready != 'yes'
         working-directory: apps/phone/android
         env:
           SX_VERSION_CODE: "100219"
@@ -71,6 +118,7 @@ jobs:
         run: |
           ./gradlew --no-daemon -PsxDialer :app:assemblePlayDebugAndroidTest bundlePlayRelease
       - name: Verify bundle and derive installable test APK
+        if: steps.inputs.outputs.ready != 'yes'
         working-directory: apps/phone/android
         env:
           BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
@@ -81,22 +129,8 @@ jobs:
           cp app/build/outputs/bundle/playRelease/app-play-release.aab ../proof/
           bash ../../../scripts/check-play-bundle.sh ../proof/app-play-release.aab ../proof --no-call-log
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify ../proof/universal.apk
-      - name: Record screen inputs
-        run: |
-          mkdir screen-inputs
-          cp proof/universal.apk screen-inputs/
-          cp android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk screen-inputs/test.apk
-          git rev-parse HEAD:apps/phone HEAD:scripts > screen-inputs/trees.txt
-          (cd screen-inputs && sha256sum *.apk > SHA256SUMS)
-      - name: Keep matched screen inputs
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: screen-inputs
-          path: apps/phone/screen-inputs/
-          if-no-files-found: error
-          retention-days: 7
       - name: Prepare offline device pair
-        if: matrix.id == 'a15-small'
+        if: steps.inputs.outputs.ready != 'yes' && matrix.id == 'a15-small'
         working-directory: apps/phone/android
         env:
           SX_VERSION_CODE: "100219"
@@ -119,7 +153,7 @@ jobs:
           ! grep -E 'INTERNET|READ_CALL_LOG|WRITE_CALL_LOG|RECORD_AUDIO' "$RUNNER_TEMP/demo.txt" || exit 1
           (cd ../device && sha256sum *.apk > SHA256SUMS)
       - name: Keep device inputs
-        if: matrix.id == 'a15-small'
+        if: steps.inputs.outputs.ready != 'yes' && matrix.id == 'a15-small'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: device-inputs
@@ -140,12 +174,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p upgrade
-          gh run download 51766770312 -R "$GITHUB_REPOSITORY" -n sales-xray-play-218 -D "$RUNNER_TEMP/previous"
-          previous=$(find "$RUNNER_TEMP/previous" -name '*.aab' -print -quit)
-          test -s "$previous"
-          java -jar "$RUNNER_TEMP/bundletool.jar" build-apks --bundle="$previous" --mode=universal --output="$RUNNER_TEMP/previous.apks"
-          unzip -p "$RUNNER_TEMP/previous.apks" universal.apk > upgrade/218.apk
+          # Use the same runner-debug conversion as the original update checks.
+          ruby -ryaml -e '
+            steps = YAML.load_file("../../.github/workflows/android-dialer.yml").fetch("jobs").fetch("bundle").fetch("steps")
+            step = steps.find { |s| s["name"] == "Derive previous APK from the 1.0.218 bundle" }
+            exec("bash", "-euo", "pipefail", "-c", step.fetch("run"))
+          '
+      - name: Check update package pair
+        if: matrix.prior != 0
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          for apk in "upgrade/$PRIOR.apk" proof/universal.apk; do
+            "${tools}apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256' > "$apk.certs"
+            test -s "$apk.certs"
+          done
+          cmp "upgrade/$PRIOR.apk.certs" proof/universal.apk.certs
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -153,7 +196,6 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Exercise installed pages
         run: |
-          (cd android && ./gradlew --stop)
           bash ../../scripts/dialer-matrix.sh
       - name: Tabulate frames
         if: always()

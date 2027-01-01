@@ -29,13 +29,41 @@ adb shell wm size "$SIZE"
 adb shell wm density "$DPI"
 adb shell settings put system font_scale "$FONT"
 frames=real-screens
-mkdir -p "$frames"
+mkdir -p "$frames/system"
+# Keep every buffer starting before the first install, including the earliest process starts.
+system="$frames/system"
+adb root > "$system/adb.txt" 2>&1 || true
+adb wait-for-device
+adb shell id >> "$system/adb.txt"
+adb logcat -b all -v threadtime > "$system/logcat.txt" 2>&1 &
+logger_pid=$!
+snapshot() {
+  adb shell dumpsys activity exit-info > "$system/$1-exit-info.txt" 2>&1 || true
+  adb shell ls -l /data/tombstones > "$system/$1-tombstones.txt" 2>&1 || true
+}
+finish() {
+  set +e
+  snapshot final
+  adb shell dumpsys dropbox --print SYSTEM_TOMBSTONE > "$system/dropbox.txt" 2>&1
+  adb pull /data/tombstones "$system/tombstones" > "$system/pull.txt" 2>&1
+  kill "$logger_pid"
+  wait "$logger_pid"
+  gzip -f "$system/logcat.txt"
+}
+trap finish EXIT
+snapshot baseline
 if [ "$API" = 29 ]; then
   # Test a current web platform on the older OS as well as recording the original provider.
   adb shell dumpsys webviewupdate > "$frames/original-provider.txt"
   source_url=https://android.googlesource.com/platform/external/chromium-webview/+/27ac2bdb9a1a4e55dc65bb6cdc752dbfdea3b9f4
   provider="$out/webview.apk"
-  curl --max-time 150 --retry 2 -fsSL "$source_url/128.0.6613.88/x86_64/webview.apk?format=TEXT" | base64 --decode > "$provider"
+  if ! curl --max-time 150 --retry 1 -fsSL "$source_url/128.0.6613.88/x86_64/webview.apk?format=TEXT" | base64 --decode > "$provider"; then
+    git init -q "$out/provider"
+    git -C "$out/provider" fetch --depth=1 --filter=blob:none https://android.googlesource.com/platform/external/chromium-webview 27ac2bdb9a1a4e55dc65bb6cdc752dbfdea3b9f4
+    git -C "$out/provider" remote add origin https://android.googlesource.com/platform/external/chromium-webview
+    git -C "$out/provider" config remote.origin.promisor true
+    git -C "$out/provider" show FETCH_HEAD:128.0.6613.88/x86_64/webview.apk > "$provider"
+  fi
   test "$(git hash-object "$provider")" = fcd919744aaba4ff5f9d30701e0f1e135cbf0ad6
   adb install -r "$provider"
   adb shell cmd webviewupdate set-webview-implementation com.android.webview > "$frames/provider-selection.txt"
@@ -61,8 +89,11 @@ permissions() {
 exercise() {
   local name="$1" suite="${2:-ScreenMatrixTest}"
   local log="$frames/$name.txt"
+  local rc=0
   timeout 360 adb shell am instrument -w -e class "$package.$suite#$name" \
-    "$package.test/androidx.test.runner.AndroidJUnitRunner" > "$log" 2>&1 || return 1
+    "$package.test/androidx.test.runner.AndroidJUnitRunner" > "$log" 2>&1 || rc=$?
+  snapshot "$name"
+  test "$rc" = 0 || return 1
   grep -q '^OK (1 test)' "$log"
 }
 if [ "$PRIOR" != 0 ]; then
@@ -75,15 +106,26 @@ if [ "$PRIOR" != 0 ]; then
   exercise seed DialerUpdateTest || status=1
   adb install -r proof/universal.apk
   exercise verifyUpdate DialerUpdateTest || status=1
+  exercise previous PreviousScreen || status=1
 else
   adb install proof/universal.apk
   adb install "$test_apk"
 fi
 permissions > "$frames/permissions.txt"
 adb shell dumpsys package "$package" | grep -E 'versionName|versionCode|granted=true' > "$frames/installed.txt"
-adb logcat -c
+sleep 6
 for part in journey offlineBefore offlineAfter turn; do
-  exercise "$part" || status=1
+  if ! exercise "$part"; then
+    status=1
+    if [ "$part" = journey ] && grep -q 'shortMsg=Process crashed' "$frames/journey.txt" && ! adb shell test -e "$remote/01-sign-in.png"; then
+      # Retain the original failure and collect later screens separately.
+      cp "$system/journey-exit-info.txt" "$system/initial-exit-info.txt"
+      mv "$frames/journey.txt" "$frames/initial.txt"
+      exercise journey || true
+      mv "$frames/journey.txt" "$frames/retry.txt"
+      mv "$frames/initial.txt" "$frames/journey.txt"
+    fi
+  fi
 done
 # Keep instrumentation alive until a focused dialer, saved start and matching PID are observed.
 exercise interrupt &
@@ -107,7 +149,10 @@ test "$stopped" = 1 || status=1
 exercise restore || status=1
 adb pull "$remote/." "$frames/" || status=1
 adb logcat -d -b crash | grep -E 'FATAL EXCEPTION|Process: com.authorityclosers.salesxray|at com.authorityclosers.salesxray|Fatal signal|Caused by: ' > "$frames/crashes.txt" || true
-grep -h 'shortMsg=Process crashed' "$frames/"*.txt > "$out/process-events.txt" || true
+for record in "$frames/"*.txt; do
+  if [ "$record" = "$frames/interrupt.txt" ] && [ "$stopped" = 1 ]; then continue; fi
+  grep 'shortMsg=Process crashed' "$record" >> "$out/process-events.txt" || true
+done
 cat "$out/process-events.txt" >> "$frames/crashes.txt"
 
 if [ -s device/demo.apk ]; then

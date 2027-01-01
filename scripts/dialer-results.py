@@ -30,6 +30,10 @@ def report(root):
     if os.environ['PRIOR'] != '0':
         row('seed', passed('seed'))
         row('update', passed('verifyUpdate'))
+        for name in ('00-pending', '00-resolved'):
+            png = name + '.png'
+            exists = (root / png).is_file()
+            row(name, exists and passed('previous'), png if exists else '')
     requested = read('permissions.txt')
     installed = read('installed.txt')
     row('permissions', 'android.permission.INTERNET' in requested and 'versionName=1.0.219' in installed
