@@ -471,10 +471,10 @@ public class MainActivity extends BridgeActivity {
 
     private void takeOpen(Intent intent) {
         if (intent == null) return;
-        String path = DialerRoutes.screen(intent.getStringExtra(LeadAlerts.EXTRA_OPEN));
+        String path = DialerRoutes.alert(intent.getStringExtra(LeadAlerts.EXTRA_OPEN));
         intent.removeExtra(LeadAlerts.EXTRA_OPEN);
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null)
-            path = DialerRoutes.link(intent.getDataString(), LeadAlerts.serverUrl(this));
+            path = DialerRoutes.intentLink(intent.getDataString(), LeadAlerts.serverUrl(this));
         if (path != null) pendingOpen = path;
     }
 

@@ -456,6 +456,13 @@ public class DialerUpdateTest {
             .setData(android.net.Uri.parse(SITE + "/organisation/invites?invite_id=" + LEAD))));
         waitFor("location.pathname.startsWith('/organisation/invites') && document.body.innerText.includes('Join Example')");
         assertEquals("0", js("writes.length"));
+        test.runOnMainSync(() -> activity.startActivity(open().putExtra("sx_open", "/leads#lead=" + LEAD + "&call=1")));
+        waitFor("location.search==='?lead=" + LEAD + "' && !location.hash && document.querySelector('[aria-label=\"Call Sample\"]')");
+        assertTrue(MainActivity.inFront);
+        assertEquals("[]", prefs("sx_lead_dials").getString("rows", ""));
+        test.runOnMainSync(() -> activity.startActivity(open().putExtra("sx_open", "/leads?due=late")));
+        waitFor("location.pathname.replace(/[/]$/, '')==='/leads' && !location.search && !location.hash");
+        assertEquals("0", js("writes.length"));
     }
 
     private void dial() throws Exception {

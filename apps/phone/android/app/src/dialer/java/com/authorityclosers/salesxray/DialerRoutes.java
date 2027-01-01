@@ -11,6 +11,22 @@ final class DialerRoutes {
         + "|/organisation/invites/?(?:\\?invite_id=" + ID + ")?"
         + "|/leads/?(?:\\?(?:lead=" + ID + "|view=follow_ups|nudge=1))?");
 
+    // Only Android intents get translated. Never load an alert's action in the WebView.
+    private static final Pattern LEAD_ALERT = Pattern.compile("/leads/?[?#]lead=(" + ID + ")(?:&.*)?");
+
+    static String alert(String path) {
+        if (path == null) return null;
+        java.util.regex.Matcher lead = LEAD_ALERT.matcher(path);
+        if (lead.matches()) return "/leads?lead=" + lead.group(1);
+        if (path.matches("/leads/?[?]due=[a-z_]+(?:&.*)?")) return "/leads";
+        return screen(path);
+    }
+
+    static String intentLink(String url, String site) {
+        if (site == null || url == null || !url.startsWith(site + "/")) return null;
+        return alert(url.substring(site.length()));
+    }
+
     static String screen(String path) {
         if (path == null) return null;
         if (path.startsWith("/leads#lead=")) path = path.replace('#', '?');
