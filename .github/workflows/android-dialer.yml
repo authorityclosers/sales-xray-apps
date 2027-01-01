@@ -15,7 +15,7 @@ on:
     paths: [".github/workflows/android-dialer.yml", "apps/phone/**", "scripts/*dialer*", "scripts/*play*"]
 # Shared company screens and sign-in from one reviewed platform commit.
 env:
-  COMPANY_WEB: d1008dd5758fdf8a7648557b7f04cb8155503a02
+  COMPANY_WEB: 21cd615c64a0b0bef2637a7714fbb7e56395840a
 permissions:
   contents: read
   actions: read

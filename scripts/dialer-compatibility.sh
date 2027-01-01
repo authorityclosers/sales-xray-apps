@@ -48,7 +48,8 @@ else
   exercise below ProviderTest#updatePage
   grep -E 'Current WebView package .* 96\.' "$frames/below/provider.txt" || status=1
   provider 20d965d43b2be06ca8df5889d83361145ad927c7 b07ba357223b3a3b6dc3f9ec1ae34853475ff218
-  exercise shell ProviderTest#updatePage
+  exercise shell ProviderTest#embeddedChannel
+  grep -qx status=ok "$frames/shell/channel.txt" || status=1
   grep -E 'Current WebView package .* 97\.' "$frames/shell/provider.txt" || status=1
   # First version with the AndroidX DOCUMENT_START_SCRIPT:1 interface.
   provider d87ab7af6a94f073acfea01933c03683db20da69 bff9b24b50c2aeec7f975025777048021f6b3911

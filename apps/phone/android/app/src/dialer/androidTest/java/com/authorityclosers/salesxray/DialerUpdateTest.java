@@ -10,6 +10,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.webkit.CookieManager;
 import android.webkit.WebView;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -154,6 +156,52 @@ public class DialerUpdateTest {
         }
     }
 
+    @Test public void offlineNavigation() throws Exception {
+        launch();
+        waitFor("document.body.innerText.includes('Check your internet connection')");
+        // Failed API calls and blocked links must leave the embedded page usable.
+        js("location.assign('/growth/')");
+        SystemClock.sleep(500);
+        assertEquals("true", js("location.pathname==='/dashboard/' && typeof SXPhone.callLogHealth==='function'"));
+        java.util.concurrent.atomic.AtomicBoolean raw = new java.util.concurrent.atomic.AtomicBoolean();
+        android.app.UiAutomation ui = test.getUiAutomation();
+        ui.setOnAccessibilityEventListener(event -> {
+            String text = event.getText() + " " + event.getContentDescription();
+            if (text.contains("Webpage not available") || text.contains("net::ERR_")) raw.set(true);
+        });
+        try {
+            // Sign-in completion is a network document, even with an embedded shell.
+            test.runOnMainSync(() -> {
+                assertTrue(web.isShown());
+                web.getSettings().setBlockNetworkLoads(true);
+                web.loadUrl(SITE + "/auth/complete?auth_result=failed");
+            });
+            android.view.View[] retry = new android.view.View[1];
+            for (int i = 0; i < 100 && retry[0] == null; i++) {
+                SystemClock.sleep(100);
+                test.runOnMainSync(() -> retry[0] = activity.findViewById(R.id.webview_retry));
+            }
+            assertNotNull("Native retry after a failed navigation", retry[0]);
+            test.waitForIdleSync();
+            Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
+            test.runOnMainSync(() -> {
+                assertFalse(web.isShown());
+                assertFalse(web.isAttachedToWindow());
+                android.widget.TextView message = activity.findViewById(R.id.webview_message);
+                assertTrue(message.isShown() && message.getText().toString().contains("Check your internet connection"));
+                assertTrue(retry[0].isShown() && retry[0].performClick());
+            });
+            MainActivity again = (MainActivity) test.waitForMonitorWithTimeout(monitor, 15000);
+            assertNotNull(again);
+            assertNotSame(activity, again);
+            test.runOnMainSync(() -> web = again.getBridge().getWebView());
+            waitFor("location.pathname==='/dashboard/' && document.body.innerText.includes('Check your internet connection')");
+            assertFalse("System error text", raw.get());
+        } finally {
+            ui.setOnAccessibilityEventListener(null);
+        }
+    }
+
     @Test public void failedCleanup() throws Exception {
         // An incompatible queue cannot be upgraded. Neither a shortcut nor a second intent may bypass it.
         test.runOnMainSync(() -> {
@@ -255,7 +303,7 @@ public class DialerUpdateTest {
             + " && document.body.innerText.includes('Delete account') && !document.querySelector('input[type=file]')"));
         assertEquals("false", js("/Private|Your team|Apps & devices|App updates|Coaching|Reports/.test(document.body.innerText)"
             + " || checks.some(p=>/telemetry|diagnostics|capture-|uploads/.test(p))"));
-        for (String path : new String[]{"/settings/team", "/apps", "/review", "/chats", "/settings/plan", "/leads#report=" + LEAD,
+        for (String path : new String[]{"/growth/", "/settings/team", "/apps", "/review", "/chats", "/settings/plan", "/leads#report=" + LEAD,
                 "/analysis/new", "/ask-dipak", "/analysis/calls?view=reports"}) {
             test.runOnMainSync(() -> activity.startActivity(open().putExtra("sx_open", path)));
             js("location.assign(" + JSONObject.quote(path) + ")");
@@ -302,10 +350,31 @@ public class DialerUpdateTest {
 
     @Test public void backFromManualEntry() throws Exception {
         lead("member");
-        waitFor("document.querySelector('[data-sx-feature=lead_log_call]')");
-        js("document.querySelector('[data-sx-feature=lead_log_call]').click()");
-        waitFor(QUESTION + "===1");
+        // WebView can skip history entries added before the first user gesture.
+        // Hit the visible button as the seller does, including the screen offset.
+        String button = "document.querySelector('[data-sx-feature=lead_log_call]')";
+        waitFor(button + "?.getClientRects().length");
+        js(button + ".scrollIntoView({block:'center',behavior:'instant'})");
         SystemClock.sleep(500);
+        String center = "(()=>{const b=" + button + ",r=b.getBoundingClientRect();"
+            + "const x=r.left+r.width/2,y=r.top+r.height/2;"
+            + "return b.contains(document.elementFromPoint(x,y))?[x,y,innerWidth]:null})()";
+        waitFor(center);
+        JSONArray point = new JSONArray(js(center));
+        int[] origin = new int[2];
+        test.runOnMainSync(() -> web.getLocationOnScreen(origin));
+        double scale = web.getWidth() / point.getDouble(2);
+        long down = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                (float)(origin[0] + scale * point.getDouble(0)), (float)(origin[1] + scale * point.getDouble(1)), 0);
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { assertTrue(test.getUiAutomation().injectInputEvent(event, true)); }
+            finally { event.recycle(); }
+            SystemClock.sleep(80);
+        }
+        waitFor(QUESTION + "===1 && history.state?.sxOverlayDepth >= 2");
+        assertEquals("0", js("writes.length"));
         assertTrue(test.getUiAutomation().performGlobalAction(
             android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK));
         waitFor(QUESTION + "===0 && document.querySelector('[aria-label=\"Call Sample\"]')");

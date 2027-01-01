@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Message;
 import android.os.SystemClock;
 import android.view.ViewGroup;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -35,6 +36,7 @@ public class MainActivity extends BridgeActivity {
     private StoreUpdates updates;
     private String pendingOpen;
     private boolean pageReady;
+    private boolean pageFailed;
     private boolean painted;
     private boolean firstPage = true;
     private volatile boolean preparing = true;
@@ -52,18 +54,34 @@ public class MainActivity extends BridgeActivity {
     private boolean webAvailable() {
         android.content.pm.PackageInfo provider = WebViewCompat.getCurrentWebViewPackage(this);
         return provider != null && supportedProvider(provider.versionName)
-            && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
-            && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+            // SXUpgrade must finish before the first company document can open.
+            && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
+    }
+
+    static String providerName(String id) {
+        if ("com.android.chrome".equals(id)) return "Google Chrome";
+        if ("com.google.android.webview".equals(storePackage(id))) return "Android System WebView";
+        return id;
     }
 
     private void updateWebView() {
         setContentView(R.layout.dialer_webview_update);
         SafeArea.apply(this);
+        findViewById(R.id.webview_title).setVisibility(android.view.View.VISIBLE);
+        android.widget.TextView component = findViewById(R.id.webview_component);
+        android.content.pm.PackageInfo active = WebViewCompat.getCurrentWebViewPackage(this);
+        component.setText(providerName(active == null ? null : active.packageName));
+        component.setVisibility(android.view.View.VISIBLE);
         findViewById(R.id.webview_store).setOnClickListener(button -> {
+            android.content.pm.PackageInfo provider = null;
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW,
-                    Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.webview")));
-            } catch (android.content.ActivityNotFoundException missingStore) {
+                provider = WebViewCompat.getCurrentWebViewPackage(this);
+            } catch (RuntimeException | LinkageError missing) {
+                // A missing provider can still be installed from the store.
+            }
+            String id = storePackage(provider == null ? null : provider.packageName);
+            if (!openListing("market://details?id=" + id)
+                    && !openListing("https://play.google.com/store/apps/details?id=" + id)) {
                 findViewById(R.id.webview_help).setVisibility(android.view.View.VISIBLE);
             }
         });
@@ -74,6 +92,23 @@ public class MainActivity extends BridgeActivity {
     @Override protected void load() {
         if (((DialerApplication) getApplication()).ready() && config != null && webAvailable()
                 && findViewById(com.getcapacitor.android.R.id.webview) instanceof DialerWebView) super.load();
+    }
+
+    // Replace the failed document synchronously. A second WebView navigation can
+    // leave the system error and the requested address visible between frames.
+    private void pageUnavailable(WebView view) {
+        if (pageFailed || isDestroyed()) return;
+        pageFailed = true;
+        pageReady = false;
+        view.setVisibility(android.view.View.GONE);
+        phone.navigate();
+        setContentView(R.layout.dialer_webview_update);
+        findViewById(R.id.webview_store).setVisibility(android.view.View.GONE);
+        android.widget.TextView hint = findViewById(R.id.webview_message);
+        hint.setText("Couldn’t open this page. Check your internet connection and try again.");
+        // Start at the embedded home page without replaying a sign-in POST.
+        findViewById(R.id.webview_retry).setOnClickListener(button -> recreate());
+        painted = true;
     }
 
     private void unavailable() {
@@ -124,7 +159,7 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void handleOnBackPressed() {
                 WebView page = getBridge().getWebView();
-                if (page.canGoBack()) page.goBack();
+                if (!pageFailed && page.canGoBack()) page.goBack();
                 else moveTaskToBack(true);
             }
         });
@@ -133,7 +168,9 @@ public class MainActivity extends BridgeActivity {
         updates = new StoreUpdates(this);
 
         String cleanup = phone.asset("upgrade.js");
-        if (cleanup == null) {
+        String channel = phone.asset("dialer-channel.js");
+        boolean documentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+        if (cleanup == null || channel == null) {
             unavailable();
             return;
         }
@@ -162,7 +199,18 @@ public class MainActivity extends BridgeActivity {
                         if (request.isForMainFrame() && !url.equals(site + "/") && DialerRoutes.link(url, site) == null)
                             return blocked();
                         WebResourceResponse local = bundled.serve(request);
-                        if (local != null) return local;
+                        if (local != null) {
+                            if (!documentStart && DialerRoutes.inlineChannel(url, site, request.isForMainFrame(), local.getMimeType())) {
+                                try (java.io.InputStream input = local.getData()) {
+                                    String page = DialerRoutes.withChannel(PhoneBridge.read(input), channel);
+                                    if (page == null) return blocked();
+                                    local.setData(new java.io.ByteArrayInputStream(page.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                                } catch (java.io.IOException error) {
+                                    return blocked();
+                                }
+                            }
+                            return local;
+                        }
                         // No live fallback for a missing screen, script or stylesheet.
                         String path = request.getUrl().getEncodedPath();
                         if (request.isForMainFrame() || path == null || !path.startsWith("/v1/")
@@ -195,7 +243,16 @@ public class MainActivity extends BridgeActivity {
                         reportFullyDrawn();
                     }
 
+                    @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                        if (request.isForMainFrame()) pageUnavailable(view);
+                    }
+
+                    @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                        if (request.isForMainFrame()) pageUnavailable(view);
+                    }
+
                     @Override public void onPageFinished(WebView view, String url) {
+                        if (pageFailed) return;
                         super.onPageFinished(view, url);
                         if (preparing) return;
                         if ((site + "/").equals(url)) {
@@ -206,7 +263,7 @@ public class MainActivity extends BridgeActivity {
                             view.clearHistory();
                             firstPage = false;
                         }
-                        phone.inject(view, url);
+                        if (documentStart || DialerRoutes.link(url, site) != null) phone.inject(view, url);
                         google.onPageFinished(view, url);
                         pageReady = DialerRoutes.link(url, site) != null;
                         deliverOpen();
@@ -244,10 +301,10 @@ public class MainActivity extends BridgeActivity {
         );
         WebViewCompat.addWebMessageListener(webView, "SXUpgrade", java.util.Collections.singleton(site),
             (view, message, origin, main, reply) -> {
-                if (!preparing || !main || !"complete".equals(message.getData())) return;
+                if (pageFailed || !preparing || !main || !"complete".equals(message.getData())) return;
                 WebViewCompat.removeWebMessageListener(webView, "SXUpgrade");
                 preparing = false;
-                phone.attach();
+                phone.attach(site, documentStart ? channel : null);
                 phone.onResume();
                 webView.openHome(site + "/dashboard/");
                 androidx.core.content.pm.ShortcutManagerCompat.removeAllDynamicShortcuts(this);
@@ -277,7 +334,7 @@ public class MainActivity extends BridgeActivity {
         if (phone == null) return;
         phone.signal("launch");
         takeOpen(intent);
-        if (preparing) {
+        if (preparing || pageFailed) {
             setIntent(intent);
             return;
         }
@@ -316,6 +373,21 @@ public class MainActivity extends BridgeActivity {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (phone != null) phone.onPermissionResult(requestCode);
+    }
+
+    static String storePackage(String provider) {
+        // The AOSP system image has no Play listing of its own.
+        return provider == null || provider.isEmpty() || "com.android.webview".equals(provider)
+            ? "com.google.android.webview" : provider;
+    }
+
+    private boolean openListing(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            return true;
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            return false;
+        }
     }
 
     private static WebResourceResponse blocked() {

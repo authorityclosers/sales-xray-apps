@@ -36,10 +36,10 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npx cap sync android
-          run=53179331705
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = 400b7b459d563cf28692cc2d5b6ca2529259eca4
+          run=53195645542
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = 70b84c2768e6af23e7f95754bd6b1d2661562150
           for attempt in {1..30}; do
-            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[]|select(.name=="sales-xray-android-19-test")|[.id,.digest]|@tsv')
+            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[]|select(.name=="sales-xray-android-21-test")|[.id,.digest]|@tsv')
             if [[ -n "$artifact" ]]; then break; fi
             sleep 15
           done
@@ -61,6 +61,23 @@ jobs:
           bash ../../scripts/check-play-bundle.sh previous/app-play-release.aab proof --no-call-log
           cmp previous/classes.txt proof/classes.txt
           cmp previous/apk-permissions.txt proof/apk-permissions.txt
+          # Test APKs use the instrumentation runner's debug identity. Every packaged file must match.
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import json
+          original, = Path("previous").glob("*.apk")
+          with ZipFile(original) as a, ZipFile("proof/universal.apk") as b:
+              if sorted(a.namelist()) != sorted(b.namelist()) or len(a.namelist()) != len(set(a.namelist())):
+                  raise SystemExit("APK inventories differ or contain duplicate paths")
+              for name in a.namelist():
+                  if a.read(name) != b.read(name):
+                      raise SystemExit("APK entry differs: " + name)
+              if json.loads(b.read("assets/web/sx-web.json"))["sha"] != "21cd615c64a0b0bef2637a7714fbb7e56395840a":
+                  raise SystemExit("Web revision differs")
+              print("Matching APK entries:", len(a.namelist()))
+          PYTHON
+          sha256sum previous/app-play-release.aab previous/*.apk > pair/source-sha256.txt
           cp proof/universal.apk pair/app.apk
           cp android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk pair/test.apk
           (cd pair && sha256sum *.apk | tee SHA256SUMS)

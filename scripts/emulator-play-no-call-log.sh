@@ -70,6 +70,8 @@ exercise failedCleanup
 adb shell pm clear "$package"
 exercise routes
 adb shell pm clear "$package"
+exercise offlineNavigation
+adb shell pm clear "$package"
 exercise backFromManualEntry
 adb shell pm clear "$package"
 exercise answer
