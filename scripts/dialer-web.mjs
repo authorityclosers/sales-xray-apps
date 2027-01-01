@@ -355,23 +355,32 @@ edit("sync/write-queue.ts", "      const request = indexedDB.open(MIRROR_DB, 1);
 // The page can open before either store was prepared. Apply the same rules to
 // both queue readers, including a mirror that becomes readable after startup.
 const queue = "sync/write-queue.ts";
-edit(queue, "function items(): QueuedWrite[] {", String.raw`function companyWrites(values: unknown[]): QueuedWrite[] {
+edit(queue, "function items(): QueuedWrite[] {", String.raw`function companyBody(url: string, body: RequestInit["body"]): RequestInit["body"] | false {
+  let path;
+  try { path = decodeURIComponent(new URL(url, window.location.href).pathname); }
+  catch { return false; }
+  if (/\/phone-log(?:\/|$)/.test(path)) return false;
+  if (!/\/calls\/phone\/*$/.test(path)) return body;
+  const parsed = parseBody(body);
+  if (!parsed) return false;
+  delete parsed.duration_seconds;
+  return JSON.stringify(parsed);
+}
+
+function companyWrites(values: unknown[]): QueuedWrite[] {
   const closed = (window as Window & { sxClosedPerson?: string }).sxClosedPerson;
   return values.filter(isWrite).flatMap(item => {
     if (!/^[^:\s]+:[^:\s]+$/.test(item.identity) || (closed && item.identity.startsWith(closed + ":"))) return [];
-    let path;
-    try { path = decodeURIComponent(new URL(item.url, window.location.href).pathname); }
-    catch { return []; }
-    if (/\/phone-log(?:\/|$)/.test(path)) return [];
-    if (!/\/calls\/phone\/*$/.test(path)) return [item];
-    const body = parseBody(item.body);
-    if (!body) return [];
-    delete body.duration_seconds;
-    return [{ ...item, body: JSON.stringify(body) }];
+    const body = companyBody(item.url, item.body);
+    return typeof body === "string" ? [{ ...item, body }] : [];
   });
 }
 
 function items(): QueuedWrite[] {`);
+edit(queue, "  const label = writeLabel(method, url);", `  const safeBody = companyBody(url, init.body);
+  if (safeBody === false) throw new Error("Unsupported request");
+  init = { ...init, body: safeBody };
+  const label = writeLabel(method, url);`);
 edit(queue, "parsed.filter(isWrite)", "companyWrites(parsed)");
 edit(queue, "value.filter(isWrite)", "companyWrites(value)");
 edit(queue, "        if (!item || item.state !== \"waiting\") continue;",
@@ -400,3 +409,8 @@ edit("leads/add-task-sheet.tsx", "    const value = JSON.parse(localStorage.getI
     const value = JSON.parse(localStorage.getItem(TITLES_KEY)`);
 edit("leads/add-task-sheet.tsx", "    localStorage.setItem(TITLES_KEY,", `    if (!localStorage.getItem("sx:typed-by")?.trim()) return;
     localStorage.setItem(TITLES_KEY,`);
+
+
+// The native list is authoritative for questions brought over from a prior build.
+edit("leads/pending-answer.ts", 'const KEY = "sx-after-call-pending";', 'const KEY = "sx-dialer-pending";');
+edit("leads/pending-answer.ts", 'const DIAL_KEY = "sx-after-call-dialled";', 'const DIAL_KEY = "sx-dialer-started";');

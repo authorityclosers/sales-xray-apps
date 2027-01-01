@@ -32,7 +32,7 @@ for (const first of ["a", "b"]) {
     return {ok: true};
   };
   const queue = evaluate(read("sync/write-queue.ts") +
-    "\n;({setWriteIdentity,unsentWrites,replayWrites,setWriteMirror,loadWriteMirror})", env);
+    "\n;({sendWrite,setWriteIdentity,unsentWrites,replayWrites,setWriteMirror,loadWriteMirror})", env);
   const call = {url: "/v1/lead-desk/leads/lead/calls/phone/", method: "POST", state: "waiting",
     at: Date.now(), nextAt: 0, identity: "a:team", id: "call", body: '{"duration_seconds":47,"command_id":"call"}'};
   const rows = [call, {...call, id:"log", url:"/v1/lead-desk/phone-log"},
@@ -58,6 +58,9 @@ for (const first of ["a", "b"]) {
   assert.equal(queue.unsentWrites().length, 1);
   await queue.replayWrites({force:true});
   assert.deepEqual(sent, [[call.url, {command_id:"call"}]]);
+  await assert.rejects(queue.sendWrite("/v1/lead-desk/phone-log", {method:"POST", body:call.body}));
+  await queue.sendWrite(call.url, {method:"POST", body:call.body});
+  assert.deepEqual(sent, [[call.url, {command_id:"call"}], [call.url, {command_id:"call"}]]);
   queue.setWriteIdentity("b:team");
   assert.equal(queue.unsentWrites().length, 1);
 }
