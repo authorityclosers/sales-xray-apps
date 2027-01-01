@@ -63,6 +63,8 @@ for version in 154 218; do
 done
 adb shell pm clear "$package"
 version=journey
+exercise failedNativeSave
+adb shell pm clear "$package"
 exercise failedCleanup
 adb shell pm clear "$package"
 exercise routes

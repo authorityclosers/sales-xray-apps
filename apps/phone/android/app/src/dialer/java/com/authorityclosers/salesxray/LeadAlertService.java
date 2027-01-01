@@ -10,6 +10,7 @@ public class LeadAlertService extends FirebaseMessagingService {
 
     @Override
     public void onMessageReceived(@NonNull RemoteMessage message) {
+        if (!((DialerApplication) getApplication()).ready()) return;
         Map<String, String> data = message.getData();
         if (!"lead_desk".equals(data.get("type"))) return;
         // urgency "urgent": a nudge back to work or an urgent alert (Lead OS), on the Urgent work channel.
@@ -27,6 +28,6 @@ public class LeadAlertService extends FirebaseMessagingService {
     @Override
     public void onNewToken(@NonNull String token) {
         // The page sends the new address to Sales Xray on its next visit.
-        LeadAlerts.saveToken(getApplicationContext(), token);
+        if (((DialerApplication) getApplication()).ready()) LeadAlerts.saveToken(getApplicationContext(), token);
     }
 }
