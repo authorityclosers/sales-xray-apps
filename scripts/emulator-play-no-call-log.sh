@@ -87,8 +87,9 @@ exercise cancelAfterRestart
 kill "$trace" "$shot" 2>/dev/null || true
 for theme in no yes; do
   adb shell input keyevent KEYCODE_HOME
-  adb shell cmd uimode night "$theme"
   adb shell am force-stop "$package"
+  adb shell cmd uimode night "$theme"
+  sleep 3
   version=offline-$theme
   exercise offlineStart
   adb pull "/sdcard/Android/data/$package/files/focus.txt" "$out/focus-$theme.txt"
