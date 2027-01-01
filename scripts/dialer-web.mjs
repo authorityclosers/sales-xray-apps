@@ -401,7 +401,12 @@ export function claimTyped(person?: string | null, company?: string | null) {
   scope = person && company && !person.includes(":") && !company.includes(":")
     ? "sx-company:" + person + ":" + company + ":" : "";
 }
-export function typedKey(kind: string) {
+export function typedKey(kind: string, account?: string) {
+  if (account !== undefined) {
+    const [company, person, extra] = account.split(":");
+    if (!company || !person || extra !== undefined) throw Error("Invalid call account");
+    return "sx-company:" + person + ":" + company + ":" + kind;
+  }
   if (!scope) throw Error("No confirmed company");
   return scope + kind;
 }
@@ -430,6 +435,10 @@ scoped("leads/drafts.ts", "DRAFTS", "sx-draft:", "draft:", 3);
 scoped("leads/add-task-sheet.tsx", "TITLES_KEY", "sx:task-titles", "titles", 2);
 scoped("leads/after-call-draft.ts", "KEY", "sx-after-call-state:v1", "picks", 3);
 scoped("leads/pending-answer.ts", "KEY", "sx-after-call-pending", "question", 2);
+// The call already carries its confirmed company:person identity. Its answer
+// can arrive before the rest of the page restores its active draft scope.
+edit("leads/pending-answer.ts", 'getItem(typedKey("question"))', 'getItem(typedKey("question", account))');
+edit("leads/pending-answer.ts", 'setItem(typedKey("question"),', 'setItem(typedKey("question", store.account),');
 scoped("leads/pending-answer.ts", "DIAL_KEY", "sx-after-call-dialled", "dialled", 3);
 scoped("leads/pending-answer.ts", "SHUT_KEY", "sx-after-call-shut", "shut", 3);
 scoped("leads/leads-client.ts", "PENDING_CALL", "sx-leads-pending-call", "pending", 4);
