@@ -47,7 +47,7 @@ import org.junit.runner.RunWith;
 public class DialerUpdateTest {
     private static final String SITE = "https://app.salesxray.in";
     private static final String PREVIOUS = "https://salesxray.authorityclosers.com";
-    private static final String NOTICE = "Some unsent items from the old version could not be kept";
+    private static final String NOTICE = "Some items from the old version can't be sent or opened in this version.";
     private static final String SCOPE = "fixture:member";
     private static final String LEAD = "11111111-1111-4111-8111-111111111111";
     private static final String CALL_ID = "22222222-2222-4222-8222-222222222222";
@@ -388,8 +388,11 @@ public class DialerUpdateTest {
         });
         waitFor("document.getElementById('seed')");
         js("localStorage.setItem('sx-writes:v1',JSON.stringify([{id:'a',identity:'other:team',method:'POST',"
-            + "url:'/v1/lead-desk/leads/test/notes',body:'{}'}]));"
-            + "const blocked=indexedDB.open('sx-outbox',1);blocked.onsuccess=()=>{window.hold=blocked.result;window.seeded=true}");
+            + "state:'waiting',at:1,nextAt:2,url:'/v1/lead-desk/leads/test/notes',body:JSON.stringify({command_id:'a'})}]));"
+            // Queue a version change ahead of the read, holding the first connection open.
+            + "const first=indexedDB.open('sx-writes',1);first.onupgradeneeded=()=>first.result.createObjectStore('queue');"
+            + "first.onsuccess=()=>{window.hold=first.result;const next=indexedDB.open('sx-writes',2);"
+            + "next.onblocked=()=>window.seeded=true;next.onsuccess=()=>next.result.close()}");
         waitFor("window.seeded");
         WebView held = web;
         long deadline = ((DialerApplication) app.getApplicationContext()).deadline();
@@ -400,10 +403,10 @@ public class DialerUpdateTest {
         assertEquals("true", js("!window.SXUpgrade && typeof window.SXPhone.callLogHealth==='function'"));
         if (release > 10000) SystemClock.sleep(Math.max(0, target + 400 - SystemClock.uptimeMillis()));
         assertEquals(release == 9000, prefs("sx_local_copies").contains("previousOrigin"));
-        assertEquals(release == 9000, "true".equals(js("localStorage['sx-writes:v1']?.includes('other:team')")));
+        assertEquals(release == 9000, "true".equals(js("localStorage['sx-company-writes:v1']?.includes('other:team')")));
         WebView home = web;
         web = held;
-        assertEquals(release != 9000, "true".equals(js("!!localStorage['sx-writes:v1']")));
+        assertEquals("true", js("localStorage['sx-writes:v1'].includes('other:team')"));
         test.runOnMainSync(() -> { held.destroy(); web = home; });
         resume();
         waitFor("location.pathname==='/dashboard/' && !window.SXUpgrade");
@@ -450,7 +453,7 @@ public class DialerUpdateTest {
         waitFor("window.seeded");
         test.runOnMainSync(() -> web.destroy());
         launch();
-        waitFor("localStorage['sx.dialer.mirror-off']==='1' && !localStorage['sx-writes:v1']");
+        waitFor("!localStorage['sx.dialer.mirror-off'] && !localStorage['sx-company-writes:v1'] && !window.SXUpgrade");
         js("const probe=indexedDB.open('sx-writes',1);probe.onerror=()=>window.denied=probe.error.name");
         waitFor("window.denied==='VersionError'");
     }
@@ -478,6 +481,44 @@ public class DialerUpdateTest {
         confirmedMember("member");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/leads/?lead=" + LEAD));
         waitFor("location.pathname.startsWith('/leads') && window.writes && typeof window.SXPhone?.callLogHealth==='function'");
+    }
+
+    private void inspectEarlier(boolean tracked, boolean retired) throws Exception {
+        WebView current = web;
+        if (!tracked) {
+            test.runOnMainSync(() -> {
+                web = new WebView(app);
+                web.getSettings().setJavaScriptEnabled(true);
+                web.getSettings().setDomStorageEnabled(true);
+                web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=original>", "text/html", "UTF-8", null);
+            });
+            waitFor("document.getElementById('original')");
+        }
+        assertEquals("true", js("localStorage['sx-draft:lead']==='unfinished' && localStorage['sx.chats.out:one']==='pending'"));
+        if (retired) {
+            waitFor("!localStorage['sx-writes:v1'] && !localStorage['sx.recordingLine.today']");
+            js("window.probe=()=>indexedDB.databases().then(list=>{if(list.some(d=>['sx-writes','sx-outbox'].includes(d.name)))"
+                + "setTimeout(probe,100);else window.retired=true});probe()");
+            waitFor("window.retired");
+        } else {
+            assertEquals("true", js("localStorage['sx-writes:v1'].includes('duration_seconds')"));
+            js("indexedDB.databases().then(list=>window.hasOutbox=list.some(d=>d.name==='sx-outbox'));"
+                + "const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
+                + ".objectStore('queue').get('list');r.onsuccess=()=>{window.originalRows=r.result;db.result.close()}}");
+            waitFor("window.hasOutbox && window.originalRows?.length===4 && originalRows.some(r=>r.body.includes('duration_seconds'))");
+        }
+        if (!tracked) test.runOnMainSync(() -> {web.destroy();web=current;});
+    }
+
+    @Test public void verifyRetired() throws Exception {
+        launch();
+        boolean tracked = "218".equals(InstrumentationRegistry.getArguments().getString("fixture"));
+        inspectEarlier(tracked, true);
+        boolean sent = tracked || queuedLegacy();
+        assertEquals(!sent, "true".equals(js("!!localStorage['sx-company-writes:v1']")));
+        js("const db=indexedDB.open('sx-company-writes',1);db.onsuccess=()=>{const q=db.result.transaction('queue').objectStore('queue');"
+            + "const ids=q.get('imported'),rows=q.get('list');rows.onsuccess=()=>{window.receipts=ids.result;window.remaining=rows.result;db.result.close()}}");
+        waitFor("window.receipts?.length===2 && window.remaining?.length===" + (sent ? 0 : 2));
     }
 
     @Test public void verifyUpdate() throws Exception {
@@ -519,39 +560,20 @@ public class DialerUpdateTest {
         assertTrue("session persisted", cookie != null && cookie.contains("sx_fixture=present"));
         launch();
         waitFor("navigator.userAgent.includes('SalesXrayApp/1.0.219 SalesXrayCompany/1')");
-        js("indexedDB.databases().then(list=>window.outboxGone=!list.some(d=>d.name==='sx-outbox'))");
-        waitFor("window.outboxGone");
         assertTrue(prefs("sx_local_copies").contains("previousOrigin"));
         assertEquals(7L, prefs("sx_local_copies").getLong("notice", 0));
-        assertEquals("true", js("!localStorage['sx-draft:lead'] && !window.SXUpgrade"));
-        if (tracked) {
-            assertEquals("true", js("localStorage['sx.dialer.locked:sx-draft:lead']==='unfinished' && localStorage['sx.chats.out:one']==='pending'"));
-        } else {
-            WebView current = web;
-            test.runOnMainSync(() -> {
-                web = new WebView(app);
-                web.getSettings().setJavaScriptEnabled(true);
-                web.getSettings().setDomStorageEnabled(true);
-                web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=original>", "text/html", "UTF-8", null);
-            });
-            waitFor("document.getElementById('original')");
-            assertEquals("true", js("!localStorage['sx-writes:v1'] && localStorage['sx-draft:lead']==='unfinished' && localStorage['sx.chats.out:one']==='pending'"));
-            js("indexedDB.databases().then(list=>window.outboxGone=!list.some(d=>d.name==='sx-outbox'));"
-                + "const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
-                + ".objectStore('queue').get('list');r.onsuccess=()=>{window.empty=r.result===undefined;db.result.close()}}");
-            waitFor("window.outboxGone && window.empty");
-            test.runOnMainSync(() -> {web.destroy();web=current;});
-        }
+        assertEquals("true", js("!window.SXUpgrade && !localStorage['sx-company:member:fixture:draft:lead']"));
+        inspectEarlier(tracked, false);
         waitFor("SXPhone.callLogHealth().state==='unsupported'");
         waitFor("JSON.parse(localStorage.getItem('sx.last-access')).choices.selected_tenant_id==='fixture'");
-        waitFor("!localStorage.getItem('sx.recordingLine.today') && !localStorage.getItem('sx-writes:v1').includes('old')");
-        js("const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
+        waitFor("!localStorage.getItem('sx-company-recordingLine.today') && !localStorage.getItem('sx-company-writes:v1').includes('old')");
+        js("const db=indexedDB.open('sx-company-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
             + ".objectStore('queue').get('list');r.onsuccess=()=>window.mirror=r.result}");
         js("window.intact=rows=>rows?.length===2 && rows[0].id==='" + CALL_ID + "'"
             + " && rows[0].url.endsWith('/calls/phone') && JSON.parse(rows[0].body).command_id===rows[0].id"
             + " && !('duration_seconds' in JSON.parse(rows[0].body)) && rows[1].url.endsWith('/notes')"
             + " && JSON.parse(rows[1].body).note==='edit'");
-        waitFor("intact(JSON.parse(localStorage.getItem('sx-writes:v1'))) && intact(window.mirror)");
+        waitFor("intact(JSON.parse(localStorage.getItem('sx-company-writes:v1'))) && intact(window.mirror)");
         assertFalse(prefs("sx_lead_dials").contains("legacy"));
         if (!tracked) assertEquals("[]", prefs("sx_lead_dials").getString("rows", ""));
         String oldPage = new JSONArray(js("[SXPhone.page]")).getString(0);
@@ -598,7 +620,7 @@ public class DialerUpdateTest {
             assertEquals("true", js("!sessionStorage.callRequests && !sessionStorage.savedNote"));
             return;
         }
-        waitFor("sessionStorage.savedNote==='edit' && sessionStorage.callCount==='1' && !localStorage.getItem('sx-writes:v1')");
+        waitFor("sessionStorage.savedNote==='edit' && sessionStorage.callCount==='1' && !localStorage.getItem('sx-company-writes:v1')");
         if (tracked) {
             // The queued write already went. The pending question must reuse its command.
             js("document.querySelector('[data-sx-feature=wrap_up_no_answer]').click()");
@@ -697,9 +719,9 @@ public class DialerUpdateTest {
         test.runOnMainSync(session::remove);
         confirmedMember("b");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/dashboard/"));
-        for (int i = 0; i < 80 && LocalChoiceTest.find(test, "1 more recording will not be uploaded") == null; i++)
+        for (int i = 0; i < 80 && LocalChoiceTest.find(test, "1 more recording may not have been uploaded") == null; i++)
             SystemClock.sleep(150);
-        assertNotNull(LocalChoiceTest.find(test, "1 more recording will not be uploaded"));
+        assertNotNull(LocalChoiceTest.find(test, "1 more recording may not have been uploaded"));
         assertNull(LocalChoiceTest.find(test, lockedTitle));
         LocalChoiceTest.press(test, "OK");
         LocalChoiceTest.press(test, "Delete");
@@ -750,10 +772,10 @@ public class DialerUpdateTest {
         }
         assertTrue(prefs("sx_local_copies").edit().putString("items", copies.toString())
             .putLong("later:member", Long.MAX_VALUE).commit());
-        js("const rows=['member:fixture','member:second','member2:fixture'].map(identity=>({identity,body:'note'}));"
-            + "localStorage.setItem('sx-draft:sample','draft');localStorage.setItem('sx.recents:fixture','recent');"
-            + "localStorage.setItem('sx-writes:v1',JSON.stringify(rows));"
-            + "const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const tx=db.result.transaction('queue','readwrite');"
+        js("const rows=['member:fixture','member:second','member2:fixture'].map(identity=>({id:identity,identity,body:'note'}));"
+            + "localStorage.setItem('sx-company:member:fixture:draft:sample','draft');localStorage.setItem('sx-company:member:second:recents','recent');"
+            + "localStorage.setItem('sx-company-writes:v1',JSON.stringify(rows));"
+            + "const db=indexedDB.open('sx-company-writes',1);db.onupgradeneeded=()=>db.result.createObjectStore('queue');db.onsuccess=()=>{const tx=db.result.transaction('queue','readwrite');"
             + "tx.objectStore('queue').put(rows,'list');tx.oncomplete=()=>{db.result.close();window.seeded=true}};"
             + "const field=document.querySelector('[data-sx-feature=account_delete_typed]');"
             + "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'DELETE');"
@@ -765,9 +787,9 @@ public class DialerUpdateTest {
         waitFor("window.deleteAttempts===1 && !" + submit + ".disabled");
         assertTrue(new File(folder, "member").exists());
         assertNotNull(LeadAlerts.token(app));
-        assertEquals("true", js("localStorage['sx-draft:sample']==='draft' && localStorage['sx.recents:fixture']==='recent'"));
+        assertEquals("true", js("localStorage['sx-company:member:fixture:draft:sample']==='draft' && localStorage['sx-company:member:second:recents']==='recent'"));
         assertEquals(starts.toString(), prefs("sx_lead_dials").getString("rows", ""));
-        assertEquals("3", js("JSON.parse(localStorage.getItem('sx-writes:v1')).length"));
+        assertEquals("3", js("JSON.parse(localStorage.getItem('sx-company-writes:v1')).length"));
         Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
         js("window.acceptDeletion=true;" + submit + ".click()");
         MainActivity again = (MainActivity) test.waitForMonitorWithTimeout(monitor, 15000);
@@ -778,15 +800,16 @@ public class DialerUpdateTest {
         assertFalse(new File(folder, "member").exists());
         assertNull(LeadAlerts.token(app));
         assertTrue(LeadAlertService.signedOut(app));
-        assertEquals("true", js("!localStorage['sx-draft:sample'] && !localStorage['sx.recents:fixture']"));
+        assertEquals("true", js("!localStorage['sx-company:member:fixture:draft:sample'] && !localStorage['sx-company:member:second:recents']"
+            + " && !localStorage['sx-company-close:member']"));
         assertTrue(new File(folder, "member2").exists());
         assertEquals(1, new JSONArray(prefs("sx_local_copies").getString("items", "")).length());
         JSONArray kept = new JSONArray(prefs("sx_lead_dials").getString("rows", ""));
         assertEquals(1, kept.length());
         assertEquals("fixture:member2", kept.getJSONObject(0).getString("identity"));
-        js("const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
+        js("const db=indexedDB.open('sx-company-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
             + ".objectStore('queue').get('list');r.onsuccess=()=>{window.mirror=r.result;db.result.close()}}");
-        waitFor("window.mirror && [mirror,JSON.parse(localStorage.getItem('sx-writes:v1'))]"
+        waitFor("window.mirror && [mirror,JSON.parse(localStorage.getItem('sx-company-writes:v1'))]"
             + ".every(rows=>rows.length===1 && rows[0].identity==='member2:fixture')");
     }
 

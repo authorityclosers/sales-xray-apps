@@ -27,3 +27,14 @@ for (const page of pages) {
       /content-security-policy/i.test(html)) throw Error("Unexpected dialer document " + page);
 }
 writeFileSync(manifest, JSON.stringify(web));
+
+// Scan all shipped chunks, including lazily loaded and navigation payloads.
+const retired = ["sx-writes", "sx-outbox", "sx.chats.out:", "sx-draft:", "sx:typed-by", "sx:task-titles",
+  "sx.recents", "sx:recents-of", "sx-after-call-state:", "sx-after-call-pending", "sx-after-call-dialled",
+  "sx-after-call-shut", "sx-leads-app-call", "sx-leads-asked-calls", "sx-leads-pending-call",
+  "sx.dialer.mirror-off", "sx:leads-cache:v1", "sx-phone-onboarded", "sx.recordingLine.today",
+  "sx-fix-recording", "sx.recording-terms.", "sx.capture:", "sx-recordings-later:", "sx-capture-setup:"];
+for (const file of web.files) {
+  const content = readFileSync(join(output, file));
+  for (const key of retired) if (content.includes(key)) throw Error("Earlier store in " + file + ": " + key);
+}

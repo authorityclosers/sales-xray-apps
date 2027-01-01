@@ -6,7 +6,7 @@ import vm from "node:vm";
 
 const read = file => readFileSync(process.argv[2] + "/" + file, "utf8");
 function evaluate(source, env) {
-  return vm.runInNewContext("{" + stripTypeScriptTypes(source.replace(/^import .*;$/gm, "").replaceAll("export ", "")) + "}", env);
+  return vm.runInNewContext("{" + stripTypeScriptTypes(source.replace(/^import [^;]+;$/gm, "").replaceAll("export ", "")) + "}", env);
 }
 for (const first of ["a", "b"]) {
   const localStorage = {
@@ -14,18 +14,38 @@ for (const first of ["a", "b"]) {
     getItem(key) { return this[key] ?? null; }, setItem(key, value) { this[key] = value; }, removeItem(key) { delete this[key]; },
   };
   const env = {localStorage, location: {href: "https://app.salesxray.in/dashboard/"}, URL, Headers, AbortController,
-    setTimeout, clearTimeout, sxClosedPerson: "closed", onWorkspaceChange() {}};
+    setTimeout, clearTimeout, sxClosedPerson: "another,closed", onWorkspaceChange() {}};
   env.window = env;
-  const typed = evaluate(read("leads/typed-text.ts") + "\n;({claimTyped,forgetTyped})", env);
+  const typed = evaluate(read("leads/typed-text.ts") + "\n;({claimTyped,forgetTyped,typedKey})", env);
+  env.typedKey = typed.typedKey;
+  env.inPhoneApp = () => false;
   const drafts = evaluate(read("leads/drafts.ts") + "\n;({readDraft,keepDraft})", env);
-  for (const person of [first, first === "a" ? "b" : "a"]) {
-    typed.claimTyped(person);
+  const picks = evaluate(read("leads/after-call-draft.ts") + "\n;({readAnswerState,keepAnswerState})", env);
+  const other = first === "a" ? "b" : "a";
+  localStorage["sx:typed-by"] = other;
+  const set = localStorage.setItem;
+  localStorage.setItem = () => { throw Error("full"); };
+  typed.claimTyped(first, "team");
+  assert.equal(drafts.readDraft("lead"), "");
+  localStorage.setItem = set;
+  drafts.keepDraft("lead", "private");
+  picks.keepAnswerState("team:" + first, {key:"call", leadId:"lead"}, {note:"answer"});
+  for (const [seller, team] of [[other,"team"],[first,"second"],[null,null]]) {
+    typed.claimTyped(seller, team);
     assert.equal(drafts.readDraft("lead"), "");
-    drafts.keepDraft("lead", "replacement");
-    typed.forgetTyped();
-    assert.equal(localStorage["sx-draft:lead"], "earlier");
-    assert.equal(localStorage["sx:task-titles"], '["earlier"]');
+    assert.equal(picks.readAnswerState("team:" + first, "call"), null);
+    drafts.keepDraft("lead", "other");
   }
+  typed.claimTyped(first, "team");
+  assert.equal(drafts.readDraft("lead"), "private");
+  assert.equal(picks.readAnswerState("team:" + first, "call").note, "answer");
+  typed.forgetTyped();
+  typed.claimTyped(first, "team");
+  assert.equal(drafts.readDraft("lead"), "");
+  typed.claimTyped(other, "team");
+  assert.equal(drafts.readDraft("lead"), "other");
+  assert.equal(localStorage["sx-draft:lead"], "earlier");
+  assert.equal(localStorage["sx:task-titles"], '["earlier"]');
   const sent = [];
   env.fetch = async (url, init) => {
     sent.push([url, JSON.parse(init.body)]);
@@ -38,9 +58,11 @@ for (const first of ["a", "b"]) {
   const rows = [call, {...call, id:"log", url:"/v1/lead-desk/phone-log"},
     {...call, id:"bad", body:"{"}, {...call, id:"foreign", identity:"b:team"},
     {...call, id:"deleted", identity:"closed:team"}];
-  localStorage["sx-writes:v1"] = JSON.stringify(first === "a" ? rows : []);
+  localStorage["sx-writes:v1"] = JSON.stringify([{...call, id:"old"}]);
+  localStorage["sx-company-writes:v1"] = JSON.stringify(first === "a" ? rows : []);
   const mirror = evaluate(read("sync/write-queue.ts") + "\n;INDEXED_MIRROR", env);
-  env.indexedDB = {open() {
+  env.indexedDB = {open(name) {
+    assert.equal(name, "sx-company-writes");
     const open = {result: {transaction: () => ({objectStore: () => ({get() {
       const read = {result: rows};
       queueMicrotask(() => read.onsuccess());

@@ -43,8 +43,8 @@ exercise() {
     exit 1
   fi
 }
-for version in 154 154-queued 218; do
-  adb install "$dir/${version%-queued}.apk"
+upgrade() {
+  adb install "$dir/${version%%-*}.apk"
   adb install -r "$dir/instrumentation.apk"
   requested > "$out/before-$version.txt"
   grep -q 'android.permission.READ_CALL_LOG' "$out/before-$version.txt"
@@ -67,8 +67,11 @@ for version in 154 154-queued 218; do
   exercise verifyUpdate
   adb pull "/sdcard/Android/data/$package/files/choice.png" "$out/choice-$version.png"
   test -s "$out/choice-$version.png"
+  adb shell am force-stop "$package"
+  exercise verifyRetired
   if [ "$version" != 218 ]; then adb uninstall "$package"; fi
-done
+}
+for version in 154 154-queued 218; do upgrade; done
 adb shell pm clear "$package"
 version=journey
 exercise emptyUpdate
@@ -135,4 +138,7 @@ for theme in no yes; do
   test -s "$out/first-screen-$theme.png"
 done
 if adb logcat -d -b crash | grep -F "Process: $package"; then exit 1; fi
+# Also repeat the earlier-origin update on twenty independent installations.
+adb uninstall "$package"
+for version in 154-{01..20}; do upgrade; done
 echo "PASS: 154 and 218 updates, session, company, scoped lead, dialer, outcome, follow-up, cancellation and restart"

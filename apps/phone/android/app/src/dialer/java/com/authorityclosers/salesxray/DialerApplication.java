@@ -195,7 +195,8 @@ public final class DialerApplication extends Application {
         }
         for (int i = 0; i < earlier.length(); i++) {
             JSONObject row = earlier.optJSONObject(i);
-            if (row != null && !row.optString("identity").endsWith(":" + closed)
+            if (row != null && !java.util.Arrays.asList(closed.split(",")).contains(
+                    row.optString("identity").substring(row.optString("identity").indexOf(':') + 1))
                     && ids.add(row.optString("appCallId"))) rows.put(row);
         }
         return rows;
