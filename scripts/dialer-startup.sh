@@ -39,12 +39,30 @@ adb shell cmd uimode night "$NIGHT"
 sleep 3
 adb logcat -b all -v threadtime > "$out/logcat.txt" 2>&1 &
 logger=$!
+adb shell wm size > "$out/display.txt"
+adb shell wm density >> "$out/display.txt"
+adb shell settings get system font_scale >> "$out/display.txt"
+adb shell cmd uimode night >> "$out/display.txt"
 adb shell dumpsys webviewupdate > "$out/webview.txt"
-adb install proof/universal.apk
-adb install android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk
+adb shell dumpsys connectivity | grep 'Active default network' > "$out/network.txt" || true
+# A transport failure before installation must not discard later observations.
+install_fresh() {
+  local apk=$1 id=$2
+  if timeout 60 adb install "$apk" > "$out/$id-install.txt" 2>&1; then return 0; fi
+  timeout 20 adb wait-for-device || return 1
+  timeout 10 adb shell pm path "$id" > "$out/$id-path.txt" || true
+  if grep -q '^package:' "$out/$id-path.txt"; then return 1; fi
+  timeout 60 adb install "$apk" > "$out/$id-retry.txt" 2>&1
+}
+if install_fresh proof/universal.apk "$package" &&
+   install_fresh android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk "$package.test"; then
+adb shell dumpsys package "$package" | sed -n '/requested permissions:/,/install permissions:/p' > "$out/permissions.txt"
 adb shell dumpsys package "$package" > "$out/installed.txt"
 timeout 95 adb shell am instrument -w -e class "$package.ScreenMatrixTest#firstFrame" \
   "$package.test/androidx.test.runner.AndroidJUnitRunner" > "$out/result.txt" 2>&1 || true
+else
+  echo "Install did not complete" > "$out/result.txt"
+fi
 sleep 3
 timeout 10 adb shell dumpsys activity exit-info "$package" > "$out/exits.txt" || true
 timeout 10 adb shell dumpsys activity processes > "$out/processes.txt" || true
