@@ -34,11 +34,11 @@ public class DialerUpdateTest {
     private static final String QUESTION = "document.querySelectorAll('section[data-after-call]').length";
     private final Instrumentation test = InstrumentationRegistry.getInstrumentation();
     private final Context app = test.getTargetContext();
-    private SharedPreferences prefs(String name) { return app.getSharedPreferences(name, 0); }
-    private WebView web;
+    SharedPreferences prefs(String name) { return app.getSharedPreferences(name, 0); }
+    WebView web;
     private MainActivity activity;
 
-    private String js(String script) throws Exception {
+    String js(String script) throws Exception {
         ArrayBlockingQueue<String> result = new ArrayBlockingQueue<>(1);
         test.runOnMainSync(() -> web.evaluateJavascript(script, result::offer));
         String value = result.poll(8, TimeUnit.SECONDS);
@@ -46,7 +46,7 @@ public class DialerUpdateTest {
         return value;
     }
 
-    private void waitFor(String condition) throws Exception {
+    void waitFor(String condition) throws Exception {
         for (int i = 0; i < 125; i++) {
             if ("true".equals(js("Boolean(" + condition + ")"))) return;
             SystemClock.sleep(200);
@@ -111,7 +111,7 @@ public class DialerUpdateTest {
         return new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
 
-    private void launch() throws Exception {
+    void launch() throws Exception {
         activity = (MainActivity) test.startActivitySync(open());
         test.runOnMainSync(() -> web = activity.getBridge().getWebView());
         waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function'");
@@ -179,7 +179,7 @@ public class DialerUpdateTest {
         SystemClock.sleep(1800);
     }
 
-    private void question() throws Exception {
+    void question() throws Exception {
         waitFor(QUESTION + "===1 && document.body.innerText.includes('How did it go?')"
             + " && /Time away from the app: [0-9]+:[0-9]{2}/.test(document.body.innerText)");
         assertEquals("0", js("writes.length"));
@@ -243,13 +243,13 @@ public class DialerUpdateTest {
         assertEquals("[]", prefs("sx_lead_dials").getString("rows", ""));
     }
 
-    private String fixture(String name) throws Exception {
+    String fixture(String name) throws Exception {
         try (InputStream file = test.getContext().getAssets().open(name)) {
             return new Scanner(file, "UTF-8").useDelimiter("\\A").next();
         }
     }
 
-    private void page(String route) {
+    void page(String route) {
         test.runOnMainSync(() -> web.loadUrl(SITE + route));
     }
 
