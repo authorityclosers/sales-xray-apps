@@ -145,3 +145,22 @@ test("failed saves cannot open the first page and a retry finishes before openin
     assert.equal(opened, 1);
   }
 });
+
+test("a reload creates a new phone address and subframes get no channel", () => {
+  const sent = [];
+  function load(id, top) {
+    const window = { SXRequest: { postMessage: data => sent.push(data) } };
+    window.top = top ?? window;
+    const page = { window, crypto: { randomUUID: () => id }, EventTarget };
+    vm.runInNewContext(script("dialer-channel"), page);
+    return window;
+  }
+  const first = load("first");
+  const next = load("next");
+  assert.equal(load("frame", next).SXPhone, undefined);
+  first.SXPhone.postMessage("status");
+  next.SXPhone.postMessage("status");
+  assert.deepEqual(sent, ["first:status", "next:status"]);
+  assert.throws(() => { next.SXPhone.page = first.SXPhone.page; }, TypeError);
+  assert.notEqual(next.SXPhone.page, first.SXPhone.page);
+});

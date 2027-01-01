@@ -67,15 +67,28 @@ final class PhoneBridge {
         String site = LeadAlerts.serverUrl(activity);
         if (site == null) return;
         Set<String> origins = java.util.Collections.singleton(site);
-        WebViewCompat.addWebMessageListener(webView, "SXPhone", origins, (view, message, origin, isMainFrame, reply) -> {
+        // Keep the origin and top-frame checks on requests. Chromium can retire the
+        // reply proxy even before the listener runs, so never send through that proxy.
+        WebViewCompat.addWebMessageListener(webView, "SXRequest", origins, (view, message, origin, isMainFrame, ignored) -> {
             if (!isMainFrame || message.getData() == null) return;
-            handle(message.getData(), replies.bind(reply::postMessage));
+            String data = message.getData();
+            if (data.length() < 38 || data.charAt(36) != ':') return;
+            String page = data.substring(0, 36);
+            if (!page.matches("[0-9a-f-]{36}")) return;
+            handle(data.substring(37), replies.bind(text ->
+                view.evaluateJavascript(delivery(site, page, text), null)));
         });
+        WebViewCompat.addDocumentStartJavaScript(webView, asset("dialer-channel.js"), origins);
     }
 
-    // WebView calls the listener on the UI thread. Reply in that callback whenever
-    // possible. Posting even a ready result can race the next document and enter
-    // Chromium with a dead proxy. Async results still belong to the original page.
+    // Check again inside the renderer. The next document can commit after the UI
+    // thread checked its generation, including a reload of the exact same URL.
+    static String delivery(String site, String page, String text) {
+        return "if(location.origin===" + JSONObject.quote(site)
+            + "&&window.SXPhone?.page===" + JSONObject.quote(page)
+            + "){window.SXPhone.dispatchEvent(new MessageEvent('message',{data:" + JSONObject.quote(text) + "}))}";
+    }
+
     static final class Replies {
         private final Executor ui;
         private int document;
