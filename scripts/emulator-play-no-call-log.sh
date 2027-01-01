@@ -34,7 +34,8 @@ adb shell settings put system font_scale 1.3
 adb logcat -b crash -c
 requested() { adb shell dumpsys package "$package" | sed -n '/requested permissions:/,/install permissions:/p'; }
 exercise() {
-  if ! adb shell am instrument -w -e class "$package.DialerUpdateTest#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" |
+  local suite=${2:-DialerUpdateTest}
+  if ! adb shell am instrument -w -e class "$package.$suite#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" |
       tee "$out/$version-$1.txt" || ! grep -q '^OK (1 test)' "$out/$version-$1.txt"; then
     adb get-state || true
     timeout 8 adb exec-out screencap -p > "$out/$version-$1.png" || true
@@ -63,7 +64,7 @@ for version in 154 218; do
 done
 adb shell pm clear "$package"
 version=journey
-exercise failedNativeSave
+exercise failedNativeSave NativeSaveTest
 adb shell pm clear "$package"
 exercise failedCleanup
 adb shell pm clear "$package"
