@@ -7,7 +7,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.os.SystemClock;
 import android.view.InputDevice;
-import android.view.KeyEvent;
+import android.accessibilityservice.AccessibilityService;
 import android.view.MotionEvent;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -37,6 +37,7 @@ public class ScreenMatrixTest {
     private static final String LEAD = "/leads/?lead=11111111-1111-4111-8111-111111111111";
 
     private String last = "launch";
+    private String member = "member";
 
     @Rule public final TestWatcher evidence = new TestWatcher() {
         @Override protected void failed(Throwable failure, Description test) {
@@ -59,8 +60,8 @@ public class ScreenMatrixTest {
             return;
         }
         String script = "window.androidDensity=" + app.getResources().getDisplayMetrics().density + ";\n"
-            + phone.fixture("matrix.js") + "\n" + phone.fixture("company.js").replace("MEMBER", "member")
-            + "\n" + phone.fixture("pictures.js") + (returning ? "\nsessionStorage.setItem('picture-session','active')" : "");
+            + phone.fixture("matrix.js") + "\n" + phone.fixture("company.js").replace("MEMBER", member)
+            + "\n" + phone.fixture("pictures.js").replace("\"member\"", "\"" + member + "\"") + (returning ? "\nsessionStorage.setItem('picture-session','active')" : "");
         runner.runOnMainSync(() -> {
             WebViewCompat.addWebMessageListener(phone.web, "frameLog", Collections.singleton("https://app.salesxray.in"),
                 (view, message, origin, main, reply) -> {
@@ -106,9 +107,8 @@ public class ScreenMatrixTest {
     }
 
     private void back() {
-        for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP})
-            assertTrue(ui.injectInputEvent(new KeyEvent(action, KeyEvent.KEYCODE_BACK), true));
-        SystemClock.sleep(700);
+        assertTrue("System Back", ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK));
+        SystemClock.sleep(1100);
     }
 
     private boolean dialer() {
@@ -223,6 +223,7 @@ public class ScreenMatrixTest {
     }
 
     @Test public void offlineBefore() throws Exception {
+        member = "early";
         existing("22-before");
         disconnect();
         step("23-offline", "!navigator.onLine && " + CALL);
@@ -231,6 +232,7 @@ public class ScreenMatrixTest {
     }
 
     @Test public void offlineAfter() throws Exception {
+        member = "late";
         existing("27-online");
         tap(CALL);
         step("28-dial", null);
@@ -242,6 +244,7 @@ public class ScreenMatrixTest {
     }
 
     @Test public void turn() throws Exception {
+        member = "portrait";
         existing("31-portrait");
         try {
             assertTrue(ui.setRotation(UiAutomation.ROTATION_FREEZE_90));
@@ -260,6 +263,7 @@ public class ScreenMatrixTest {
     }
 
     @Test public void interrupt() throws Exception {
+        member = "restart";
         existing("38-before-stop");
         tap(CALL);
         step("39-during", null);
@@ -271,11 +275,14 @@ public class ScreenMatrixTest {
     }
 
     @Test public void restore() throws Exception {
+        member = "restart";
         start(true);
         phone.question();
         step("40-restored", PROMPT + "===1 && document.body.innerText.includes('Amber')");
         feature("wrap_up_didnt_call");
         step("41-dismissed", PROMPT + "===0 && writes.length===0");
-        assertFalse(phone.prefs("sx_lead_dials").getString("rows", "").contains("11111111-1111-4111-8111-111111111111"));
+        JSONArray rows = new JSONArray(phone.prefs("sx_lead_dials").getString("rows", "[]"));
+        for (int i = 0; i < rows.length(); i++)
+            assertNotEquals("fixture:restart", rows.getJSONObject(i).getString("identity"));
     }
 }

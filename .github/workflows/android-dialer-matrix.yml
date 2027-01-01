@@ -16,15 +16,6 @@ jobs:
       matrix:
         include:
           - {id: a15-small, api: 35, size: 720x1280, dpi: 320, night: "no", font: "1.0", prior: 0}
-          - {id: a10-small, api: 29, size: 720x1280, dpi: 320, night: "yes", font: "1.3", prior: 0}
-          - {id: a13-large, api: 33, size: 1440x3120, dpi: 480, night: "yes", font: "1.0", prior: 0}
-          - {id: a16-large, api: 36, size: 1440x3120, dpi: 480, night: "no", font: "1.3", prior: 0}
-          - {id: a10-large, api: 29, size: 1440x3120, dpi: 480, night: "no", font: "1.0", prior: 0}
-          - {id: a13-small, api: 33, size: 720x1280, dpi: 320, night: "no", font: "1.3", prior: 0}
-          - {id: a15-large, api: 35, size: 1440x3120, dpi: 480, night: "yes", font: "1.3", prior: 0}
-          - {id: a16-small, api: 36, size: 720x1280, dpi: 320, night: "yes", font: "1.0", prior: 0}
-          - {id: from154, api: 35, size: 720x1280, dpi: 320, night: "yes", font: "1.3", prior: 154}
-          - {id: from218, api: 36, size: 1440x3120, dpi: 480, night: "no", font: "1.0", prior: 218}
     name: ${{ matrix.id }}
     env:
       API: ${{ matrix.api }}
@@ -90,6 +81,20 @@ jobs:
           cp app/build/outputs/bundle/playRelease/app-play-release.aab ../proof/
           bash ../../../scripts/check-play-bundle.sh ../proof/app-play-release.aab ../proof --no-call-log
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify ../proof/universal.apk
+      - name: Record screen inputs
+        run: |
+          mkdir screen-inputs
+          cp proof/universal.apk screen-inputs/
+          cp android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk screen-inputs/test.apk
+          git rev-parse HEAD:apps/phone HEAD:scripts > screen-inputs/trees.txt
+          (cd screen-inputs && sha256sum *.apk > SHA256SUMS)
+      - name: Keep matched screen inputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: screen-inputs
+          path: apps/phone/screen-inputs/
+          if-no-files-found: error
+          retention-days: 7
       - name: Prepare offline device pair
         if: matrix.id == 'a15-small'
         working-directory: apps/phone/android

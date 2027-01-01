@@ -28,11 +28,24 @@ adb shell svc data disable
 adb shell wm size "$SIZE"
 adb shell wm density "$DPI"
 adb shell settings put system font_scale "$FONT"
-adb shell cmd uimode night "$NIGHT"
-sleep 3
 frames=real-screens
-remote="/sdcard/Android/data/$package/files/real-screens"
 mkdir -p "$frames"
+if [ "$API" = 29 ]; then
+  # Test a current web platform on the older OS as well as recording the original provider.
+  adb shell dumpsys webviewupdate > "$frames/original-provider.txt"
+  source_url=https://android.googlesource.com/platform/external/chromium-webview/+/27ac2bdb9a1a4e55dc65bb6cdc752dbfdea3b9f4
+  provider="$out/webview.apk"
+  curl --max-time 150 --retry 2 -fsSL "$source_url/128.0.6613.88/x86_64/webview.apk?format=TEXT" | base64 --decode > "$provider"
+  test "$(git hash-object "$provider")" = fcd919744aaba4ff5f9d30701e0f1e135cbf0ad6
+  adb install -r "$provider"
+  adb shell cmd webviewupdate set-webview-implementation com.android.webview > "$frames/provider-selection.txt"
+fi
+for attempt in 1 2 3; do
+  adb shell cmd uimode night "$NIGHT"
+  sleep 3
+  if adb shell cmd uimode night | grep -qi "$NIGHT"; then break; fi
+done
+remote="/sdcard/Android/data/$package/files/real-screens"
 touch "$frames/web-errors.jsonl"
 adb shell wm size > "$frames/display.txt"
 adb shell wm density >> "$frames/display.txt"
@@ -93,7 +106,9 @@ echo "$stopped" > "$frames/stop.txt"
 test "$stopped" = 1 || status=1
 exercise restore || status=1
 adb pull "$remote/." "$frames/" || status=1
-adb logcat -d -b crash | grep -F "Process: $package" > "$frames/crashes.txt" || true
+adb logcat -d -b crash | grep -E 'FATAL EXCEPTION|Process: com.authorityclosers.salesxray|at com.authorityclosers.salesxray|Fatal signal|Caused by: ' > "$frames/crashes.txt" || true
+grep -h 'shortMsg=Process crashed' "$frames/"*.txt > "$out/process-events.txt" || true
+cat "$out/process-events.txt" >> "$frames/crashes.txt"
 
 if [ -s device/demo.apk ]; then
   adb install device/demo.apk

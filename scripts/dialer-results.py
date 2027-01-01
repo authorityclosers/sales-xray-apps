@@ -61,11 +61,11 @@ def report(root):
                         issues.append(['theme'])
                 except (KeyError, ValueError, TypeError):
                     issues.append(['metrics'])
-        if number == 39 and read('stop.txt') != '1':
+        if number in (39, 40, 41) and read('stop.txt') != '1':
             issues.append(['stop'])
         row(name, not issues, path.name if path.exists() else '', issues)
     for part in ['journey', 'offlineBefore', 'offlineAfter', 'turn', 'restore']:
-        row(part, passed(part))
+        row(part, passed(part) and (part != 'restore' or read('stop.txt') == '1'))
     row('web', (root / 'web-errors.jsonl').exists() and completed and not read('web-errors.jsonl'))
     row('process', (root / 'crashes.txt').exists() and not read('crashes.txt'))
     if (root / 'device.txt').exists():
