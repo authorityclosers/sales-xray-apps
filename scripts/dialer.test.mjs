@@ -97,3 +97,51 @@ test("only an explicit main dispatch can sign the checked bundle after the journ
   }
   assert.doesNotMatch(job, /gradlew|play-upload|id-token:/);
 });
+
+test("failed saves cannot open the first page and a retry finishes before opening", async () => {
+  for (const failure of ["local", "transaction", "put", "abort", "marker"]) {
+    let fail = true;
+    const old = [{url: "/calls/phone"}, {url: "/notes"}];
+    const localStorage = {
+      "sx-writes:v1": JSON.stringify(old),
+      getItem(k) { return this[k]; },
+      setItem(k,v) {
+        if (fail && failure === "local") throw Error("storage full");
+        if (!(fail && failure === "marker" && k.includes("migrated"))) this[k] = v;
+      },
+    };
+    const read = { result: old };
+    let mirror = old;
+    const tx = { abort() { this.onabort(); }, objectStore: () => ({
+      get: () => read, put(value) {
+        if (fail && failure === "put") throw Error("storage full");
+        if (!fail || failure !== "abort") mirror = value;
+      },
+    }) };
+    const open = { result: { transaction() {
+      if (fail && failure === "transaction") throw Error("unavailable");
+      return tx;
+    }, close() {} } };
+    let opened = 0;
+    async function boot() {
+      const pending = vm.runInNewContext(script("upgrade"), {localStorage, indexedDB: {open: () => open}});
+      if (!fail || failure !== "local") {
+        open.onsuccess();
+        if (!fail || failure !== "transaction") {
+          read.onsuccess();
+          if (fail && failure === "abort") tx.abort();
+          else if (!fail || failure !== "put") tx.oncomplete();
+        }
+      }
+      await pending;
+      opened++;
+    }
+    await assert.rejects(boot());
+    assert.equal(opened, 0);
+    assert.equal(localStorage["sx.dialer.migrated.v1"], undefined);
+    fail = false;
+    await boot();
+    assert.deepEqual(mirror, [old[1]]);
+    assert.equal(opened, 1);
+  }
+});

@@ -88,6 +88,7 @@ public class DialerUpdateTest {
         for (String name : new String[]{"sx_recording_queue","sx_auto_capture","sx_recording_folders",
                 "sx_recordings","sx_outcomes","sx_permission_asks","sx_capture_health"})
             assertTrue(prefs(name).edit().putBoolean("on", true).putString("job:waiting", "old").commit());
+        assertTrue(prefs("sx_telemetry").edit().putString("capture_scan", "old").putBoolean("enabled", true).commit());
         JSONObject pin = new JSONObject().put("leadId", "prior").put("startedMs", System.currentTimeMillis() - 60000)
             .put("durationSeconds", 47).put("endedMs", System.currentTimeMillis()).put("ringSeconds", 11)
             .put("connected", true).put("recording", "suggestion").put("logId", "old").put("number", "unused");
@@ -117,6 +118,29 @@ public class DialerUpdateTest {
         waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function'");
     }
 
+    @Test public void failedCleanup() throws Exception {
+        // An incompatible queue cannot be upgraded. Neither a shortcut nor a second intent may bypass it.
+        test.runOnMainSync(() -> {
+            web = new WebView(app);
+            web.getSettings().setJavaScriptEnabled(true);
+            web.getSettings().setDomStorageEnabled(true);
+            web.loadDataWithBaseURL(SITE + "/", "<body id=seed>", "text/html", "UTF-8", null);
+        });
+        waitFor("document.getElementById('seed')");
+        js("const blocked=indexedDB.open('sx-writes',2);blocked.onsuccess=()=>{blocked.result.close();window.seeded=true}");
+        waitFor("window.seeded");
+        test.runOnMainSync(() -> web.destroy());
+        activity = (MainActivity) test.startActivitySync(open().putExtra("sx_open", "/leads"));
+        test.runOnMainSync(() -> web = activity.getBridge().getWebView());
+        waitFor("document.body.innerText.includes('Check available storage')");
+        resume();
+        SystemClock.sleep(750);
+        assertEquals("true", js("location.pathname==='/' && !window.SXPhone && !window.__sxPhone"
+            + " && !localStorage.getItem('sx.dialer.migrated.v1') && document.body.innerText.includes('Try again')"));
+        js("const repair=indexedDB.deleteDatabase('sx-writes');repair.onsuccess=()=>document.querySelector('button').click()");
+        waitFor("location.pathname.startsWith('/leads') && typeof window.SXPhone?.callLogHealth==='function'");
+    }
+
     @Test public void verifyUpdate() throws Exception {
         assertEquals("1.0.219", version());
         // Application has started, but no Activity or WebView of the candidate has opened yet.
@@ -124,6 +148,7 @@ public class DialerUpdateTest {
         for (String name : new String[]{"sx_call_log","sx_calls","sx_tracked_calls_v1","sx_recording_queue",
                 "sx_auto_capture","sx_recording_folders","sx_recordings","sx_outcomes","sx_permission_asks","sx_capture_health"})
             assertTrue(name, prefs(name).getAll().isEmpty());
+        assertTrue(prefs("sx_telemetry").getAll().isEmpty());
         assertNull(app.getSystemService(JobScheduler.class).getPendingJob(716));
         assertFalse(new File(app.getNoBackupFilesDir(), "androidx.work.workdb").exists());
         JSONArray rows = new JSONArray(prefs("sx_lead_dials").getString("rows", ""));

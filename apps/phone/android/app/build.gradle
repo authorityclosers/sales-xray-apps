@@ -107,6 +107,7 @@ android {
             play {
                 java.srcDir 'src/dialer/java'
                 assets.srcDir 'src/dialer/assets'
+                res.srcDir 'src/dialer/res'
                 manifest.srcFile 'src/dialer/play.xml'
             }
             androidTest.java.setSrcDirs(['src/dialer/androidTest/java'])

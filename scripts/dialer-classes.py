@@ -52,7 +52,7 @@ def inspect(bundle, out, signed=False):
     # Pin the reviewed top-level types too, including generated resources and Play helpers.
     reviewed = set("""
         AlertRules AppLinkRules AppShortcuts AppUserAgent BuildConfig BundledWeb BundledWebRules ConnectFlow
-        ConnectRules DialerApplication Ed25519 FontScale FontScaleRules GoogleSignIn HapticRules Haptics
+        ConnectRules DialerApplication DialerWebView Ed25519 FontScale FontScaleRules GoogleSignIn HapticRules Haptics
         LeadAlertService LeadAlerts LeadDials LiveWebRules MainActivity NativeSignIn NativeSignInRules
         NightMode PhoneBridge R ReviewAlertRules ReviewAlerts SafeArea SessionCookies SignInRules StoreReview
         StoreUpdateRules StoreUpdates SystemBarColors ThemeRules UserAgentRules WebViewStart

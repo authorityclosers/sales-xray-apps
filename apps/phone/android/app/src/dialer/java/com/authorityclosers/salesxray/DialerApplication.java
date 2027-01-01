@@ -15,13 +15,22 @@ import org.json.JSONObject;
 
 /** Finish the upgrade before starting the web engine, alerts or any activity. */
 public final class DialerApplication extends Application {
+    private boolean ready;
+    boolean ready() { return ready; }
+
     @Override public void onCreate() {
         super.onCreate();
-        migrate();
+        // A failed commit can still change the in-memory preferences. Retry only in a new process.
+        try {
+            migrate();
+            ready = true;
+        } catch (RuntimeException unavailable) {
+            return;
+        }
         WebViewStart.ifOpening(this);
         AppUserAgent.remember(this);
         NightMode.applySaved(this);
-        LeadAlerts.init(this);
+
     }
 
     private SharedPreferences prefs(String name) {
@@ -74,7 +83,7 @@ public final class DialerApplication extends Application {
             if (!prefs(name).getAll().isEmpty() && !prefs(name).edit().clear().commit())
                 throw new IllegalStateException("preferences_cleanup");
         }
-        if (!prefs("sx_telemetry").edit().remove("capture_scan").remove("permissions").commit()
+        if (!prefs("sx_telemetry").edit().clear().commit()
                 || !target.edit().putBoolean("clean", true).commit())
             throw new IllegalStateException("cleanup_incomplete");
     }

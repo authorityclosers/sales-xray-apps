@@ -20,6 +20,7 @@ import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.webkit.WebSettingsCompat;
+import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
@@ -37,7 +38,21 @@ public class MainActivity extends BridgeActivity {
     private String pendingOpen;
     private boolean pageReady;
     private boolean painted;
-    private boolean preparing;
+    private boolean firstPage = true;
+    private volatile boolean preparing = true;
+
+    @Override protected void load() {
+        if (((DialerApplication) getApplication()).ready() && config != null
+                && findViewById(com.getcapacitor.android.R.id.webview) instanceof DialerWebView) super.load();
+    }
+
+    private void unavailable() {
+        android.widget.TextView hint = new android.widget.TextView(this);
+        hint.setText("Couldn’t finish updating this phone. Check available storage and restart the app.");
+        hint.setGravity(android.view.Gravity.CENTER);
+        setContentView(hint);
+        painted = true;
+    }
 
     @Override public void onCreate(Bundle savedInstanceState) {
         SplashScreen splash = SplashScreen.installSplashScreen(this);
@@ -45,11 +60,18 @@ public class MainActivity extends BridgeActivity {
         splash.setKeepOnScreenCondition(() -> !painted && SystemClock.uptimeMillis() - start < 6000);
         config = AppUserAgent.capConfig(this);
         super.onCreate(savedInstanceState);
+        if (getBridge() == null) {
+            unavailable();
+            return;
+        }
         SafeArea.apply(this);
         String site = LeadAlerts.serverUrl(this);
         BundledWeb bundled = BundledWeb.load(this, site);
-        WebView webView = getBridge().getWebView();
-        webView.stopLoading();
+        DialerWebView webView = (DialerWebView) getBridge().getWebView();
+        if (!bundled.on() || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            unavailable();
+            return;
+        }
         // The page's ground before it paints follows the phone's light or dark mode.
         webView.setBackgroundColor(ContextCompat.getColor(this, R.color.sx_ground));
         // The page has its own dark design (prefers-color-scheme follows the DayNight theme), so the
@@ -76,21 +98,21 @@ public class MainActivity extends BridgeActivity {
         phone = new PhoneBridge(this, webView, connect);
         google = new GoogleSignIn(this, webView);
         updates = new StoreUpdates(this);
-        webView.postDelayed(updates::start, 4000);
-        phone.attach();
+
         takeOpen(getIntent());
         getBridge()
             .setWebViewClient(
                 new BridgeWebViewClient(getBridge()) {
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                        // Pages, screens, scripts and styles from the app's own copy; the rest from the server.
+                        if (preparing) return new WebResourceResponse("text/plain", "UTF-8", null);
                         WebResourceResponse local = bundled.serve(request);
                         return local != null ? local : super.shouldInterceptRequest(view, request);
                     }
 
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        if (preparing) return true;
                         if (request.isForMainFrame() && google.intercept(request.getUrl(), view)) return true;
                         return super.shouldOverrideUrlLoading(view, request);
                     }
@@ -104,10 +126,10 @@ public class MainActivity extends BridgeActivity {
 
                     @Override public void onPageFinished(WebView view, String url) {
                         super.onPageFinished(view, url);
-                        if (preparing) {
-                            if (!(site + "/dashboard/").equals(url)) return;
-                            preparing = false;
-                            getSharedPreferences("sx_lead_dials", MODE_PRIVATE).edit().putBoolean("webClean", true).apply();
+                        if (preparing || (site + "/").equals(url)) return;
+                        if (firstPage) {
+                            view.clearHistory();
+                            firstPage = false;
                         }
                         phone.inject(view, url);
                         google.onPageFinished(view, url);
@@ -139,24 +161,28 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         );
-        if (bundled.on()) {
-            String home = site + "/dashboard/";
-            if (getSharedPreferences("sx_lead_dials", MODE_PRIVATE).getBoolean("webClean", false)) {
-                webView.loadUrl(home);
-            } else {
-                preparing = true;
-                String cleanup = phone.asset("upgrade.js");
-                if (cleanup == null) throw new IllegalStateException("missing_upgrade");
-                String html = "<!doctype html><meta name=viewport content='width=device-width'><body><script>"
-                    + "function prepare(){" + cleanup + ".then(()=>location.replace('/dashboard/')).catch(()=>{"
-                    + "document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
-                    + "<button onclick=prepare()>Try again</button>'})}prepare()</script>";
-                webView.loadDataWithBaseURL(site + "/", html, "text/html", "utf-8", null);
-            }
+        String cleanup = phone.asset("upgrade.js");
+        if (cleanup == null) {
+            unavailable();
+            return;
         }
-        AppShortcuts.publish(this);
-        google.take(getIntent());
-        connect.take(getIntent());
+        WebViewCompat.addWebMessageListener(webView, "SXUpgrade", java.util.Collections.singleton(site),
+            (view, message, origin, main, reply) -> {
+                if (!preparing || !main || !"complete".equals(message.getData())) return;
+                WebViewCompat.removeWebMessageListener(webView, "SXUpgrade");
+                preparing = false;
+                phone.attach();
+                phone.onResume();
+                webView.openHome(site + "/dashboard/");
+                AppShortcuts.publish(this);
+                google.take(getIntent());
+                webView.postDelayed(updates::start, 4000);
+            });
+        String html = "<!doctype html><meta name=viewport content='width=device-width'><body><script>"
+            + "function prepare(){" + cleanup + ".then(()=>SXUpgrade.postMessage('complete')).catch(()=>{"
+            + "document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
+            + "<button onclick=prepare()>Try again</button>'})}prepare()</script>";
+        webView.loadDataWithBaseURL(site + "/", html, "text/html", "utf-8", null);
         webView.post(() -> SystemBarColors.restore(this));
     }
 
@@ -178,15 +204,19 @@ public class MainActivity extends BridgeActivity {
         // Capacitor dispatches the initial intent from super.onCreate, before attach.
         if (phone == null) return;
         phone.signal("launch");
-        google.take(intent);
-        connect.take(intent);
         takeOpen(intent);
+        if (preparing) {
+            setIntent(intent);
+            return;
+        }
+        google.take(intent);
         deliverOpen();
     }
 
     @Override public void onResume() {
         super.onResume();
         inFront = true;
+        if (preparing) return;
         if (phone != null) phone.onResume();
         if (google != null) google.onResume();
         if (updates != null) updates.resume();

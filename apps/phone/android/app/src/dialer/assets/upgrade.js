@@ -2,7 +2,7 @@
 (async () => {
   const store = localStorage;
   const done = "sx.dialer.migrated.v1";
-  if (store.getItem(done)) return true;
+  if (store.getItem(done) === "1") return true;
 
   const keep = (rows) => rows.filter((row) =>
     !/\/(calls\/phone|phone-log)\/?(?:[?#]|$)/.test(row?.url ?? ""));
@@ -29,16 +29,30 @@
     open.onupgradeneeded = () => open.result.createObjectStore("queue");
     open.onsuccess = () => {
       const db = open.result;
-      const tx = db.transaction("queue", "readwrite", { durability: "strict" });
+      let tx;
+      try {
+        tx = db.transaction("queue", "readwrite", { durability: "strict" });
+      } catch (error) {
+        db.close();
+        reject(error);
+        return;
+      }
       tx.oncomplete = () => { db.close(); resolve(); };
-      tx.onabort = tx.onerror = reject;
+      tx.onabort = tx.onerror = () => { db.close(); reject(new Error("queue cleanup failed")); };
       const queue = tx.objectStore("queue");
       const read = queue.get("list");
       read.onsuccess = () => {
-        if (Array.isArray(read.result)) queue.put(keep(read.result), "list");
+        try {
+          if (Array.isArray(read.result)) queue.put(keep(read.result), "list");
+          else if (read.result !== undefined) queue.delete("list");
+        } catch (error) {
+          reject(error);
+          tx.abort();
+        }
       };
     };
   });
   store.setItem(done, "1");
+  if (store.getItem(done) !== "1") throw new Error("migration marker missing");
   return true;
 })()
