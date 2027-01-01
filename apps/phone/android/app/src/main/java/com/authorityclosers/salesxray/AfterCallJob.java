@@ -9,9 +9,8 @@ import android.content.Context;
 import android.provider.CallLog;
 
 /**
- * Runs when the call history changes after a call placed from the app, also with the app closed, so "How did the call
- * go?" is still asked (AfterCall). Armed only while such a call waits for its answer. A job of the app's own, like
- * CaptureTriggerJob: WorkManager reschedules its own jobs when a closed app's process starts again.
+ * A call-history change wakes the scoped log and any outstanding after-call question.
+ * JobScheduler triggers run once, so re-arm after the callback and after boot or update.
  */
 public class AfterCallJob extends JobService {
     static final int JOB_ID = CaptureTriggerJob.JOB_ID + 1;
@@ -34,7 +33,7 @@ public class AfterCallJob extends JobService {
 
     @Override public boolean onStopJob(JobParameters params) { return false; }
 
-    /** Waits for the next change to the call history while a call waits for its answer; else nothing is scheduled. */
+    /** Watch while logging is enabled or a dial is awaiting its outcome. */
     static void arm(Context c) {
         JobScheduler jobs = c.getSystemService(JobScheduler.class);
         if (jobs == null) return;

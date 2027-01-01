@@ -60,7 +60,7 @@
   var dismissed;
   function explain(detail) {
     if (!detail || !detail.reason) return;
-    var show = ["offline", "server", "battery", "error", "restarted", "updated", "choose_sim"].includes(detail.reason);
+    var show = ["offline", "server", "battery", "error", "restarted", "updated", "choose_sim", "signed_out"].includes(detail.reason);
     if (dismissed !== detail.reason) dismissed = null;
     if (notice) notice.remove();
     if (!show || dismissed || !detail.message) return;

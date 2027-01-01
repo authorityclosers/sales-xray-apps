@@ -37,6 +37,10 @@ journey firstStart
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 journey twoHundredLeadCallsAndOneHundredOthers
 journey pausedAndTwoLines
+# Reinstall in place with the same signature while a call is waiting.
+adb install -r "$outputs/play/debug/app-play-debug.apk"
+sleep 8
+journey updated
 adb shell pm revoke "$package" android.permission.READ_CALL_LOG
 journey revoked
 adb reboot

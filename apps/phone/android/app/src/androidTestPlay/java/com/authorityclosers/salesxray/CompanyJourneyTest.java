@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 
 import android.Manifest;
 import android.app.Instrumentation;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
@@ -199,6 +200,13 @@ public class CompanyJourneyTest {
         f.workspace = "another";
         CallLogSync.run(c, 0, f);
         assertEquals("paused_other_company", CallLogHealth.read(c).getString("state"));
+        SystemClock.sleep(500);
+        for (int n = 0; n < 50 && statusNotice() == 0; n++) SystemClock.sleep(100);
+        long first = statusNotice();
+        assertTrue("Company notice is visible", first > 0);
+        CallLogSync.run(c, 0, f);
+        SystemClock.sleep(300);
+        assertEquals("Retry must not repost", first, statusNotice());
         assertEquals(3, f.posts);
         assertTrue(f.received.isEmpty());
         f.workspace = "workspace";
@@ -212,6 +220,28 @@ public class CompanyJourneyTest {
         f.sendCode = 503;
         CallLogSync.run(c, 365, f);
         assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+    }
+
+    private long statusNotice() {
+        NotificationManager manager = c.getSystemService(NotificationManager.class);
+        long posted = 0;
+        for (android.service.notification.StatusBarNotification notice : manager.getActiveNotifications()) {
+            if ("lead_call_status".equals(notice.getNotification().getChannelId())) {
+                assertEquals("Only one status notification", 0L, posted);
+                posted = notice.getPostTime();
+            }
+        }
+        return posted;
+    }
+
+    @Test public void updated() throws Exception {
+        assertTrue(CallLogSync.isOn(c));
+        assertEquals("chosen", CallLogHealth.read(c).getString("sim"));
+        assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+        assertTrue(CallLogSync.hasHistoryAccess(c));
+        android.app.job.JobScheduler jobs = c.getSystemService(android.app.job.JobScheduler.class);
+        for (int i = 0; i < 100 && jobs.getPendingJob(AfterCallJob.JOB_ID) == null; i++) SystemClock.sleep(100);
+        assertNotNull("History change trigger restored", jobs.getPendingJob(AfterCallJob.JOB_ID));
     }
 
     @Test public void revoked() throws Exception {

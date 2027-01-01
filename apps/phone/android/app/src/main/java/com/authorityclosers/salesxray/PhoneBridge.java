@@ -91,6 +91,7 @@ final class PhoneBridge {
     private JavaScriptReplyProxy logReply;
     private String logId;
     private String logSim;
+    private int setupGeneration;
     /** "Choose your recordings folder" (S8): Android's folder picker, and the page waiting on it. */
     private final ActivityResultLauncher<Uri> folderPicker;
     private JavaScriptReplyProxy folderReply;
@@ -948,6 +949,11 @@ final class PhoneBridge {
      * themselves for the same person. A different company cannot claim pending calls.
      */
     private void pushReset() {
+        setupGeneration++;
+        if (logReply != null) {
+            fail(logReply, logId, "cancelled");
+            logReply = null;
+        }
         if (BuildConfig.DIRECT) AutoCapture.signInShown(activity);
         CallLogSync.signInShown(activity);
         io.execute(() -> AfterCall.signedOut(activity.getApplicationContext()));
@@ -1025,6 +1031,7 @@ final class PhoneBridge {
 
     /** Work calls logged by themselves (UX study item 5): call history access is asked for once. */
     private void callLogSetup(JavaScriptReplyProxy reply, String id, boolean on, String sim) {
+        final int generation = ++setupGeneration;
         if (!on) {
             if (logReply != null) {
                 fail(logReply, logId, "cancelled");
@@ -1046,7 +1053,7 @@ final class PhoneBridge {
                 // The company setup page already shows the disclosure and the seller's Allow action.
                 // Older direct pages still rely on this app's disclosure.
                 if (!BuildConfig.DIRECT) {
-                    main.post(() -> enableLog(reply, id, scope, sim));
+                    main.post(() -> enableLog(reply, id, scope, sim, generation));
                     return;
                 }
                 main.post(() -> new androidx.appcompat.app.AlertDialog.Builder(activity)
@@ -1058,15 +1065,15 @@ final class PhoneBridge {
                             if (!scope.equals(CaptureRules.identity(new CaptureApi(activity).book()))) {
                                 fail(reply, id, "organisation_required"); return;
                             }
-                            main.post(() -> enableLog(reply, id, scope, sim));
+                            main.post(() -> enableLog(reply, id, scope, sim, generation));
                         } catch (Exception e) { fail(reply, id, "organisation_required"); }
                     })).show());
             } catch (Exception e) { fail(reply, id, "organisation_required"); }
         });
     }
 
-    private void enableLog(JavaScriptReplyProxy reply, String id, String scope, String sim) {
-        if (activity.isFinishing() || activity.isDestroyed() || logReply != null) {
+    private void enableLog(JavaScriptReplyProxy reply, String id, String scope, String sim, int generation) {
+        if (generation != setupGeneration || activity.isFinishing() || activity.isDestroyed() || logReply != null) {
             fail(reply, id, "unavailable"); return;
         }
         try { CallLogSync.authorize(activity, scope); }

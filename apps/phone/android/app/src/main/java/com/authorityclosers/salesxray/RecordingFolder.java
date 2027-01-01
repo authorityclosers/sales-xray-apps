@@ -85,16 +85,24 @@ final class RecordingFolder {
         return true;
     }
 
-    /** The picked folders Android still lets the app read. */
+    /** An update can leave grants and periodic jobs from an older install. */
     static void releaseOldGrants(Context context) {
         if (BuildConfig.DIRECT) return;
         SharedPreferences saved = prefs(context);
+        if (saved.getBoolean("company_cleanup_v1", false) && !saved.contains(TREES)) return;
+        if (AutoCapture.prefs(context).getAll().size() > 0 || RecordingWatchWorker.watching(context)
+                || !CaptureHealth.identity(context).isEmpty()) {
+            androidx.work.WorkManager work = androidx.work.WorkManager.getInstance(context);
+            work.cancelAllWorkByTag("sx-auto-capture");
+            for (String name : new String[] {RecordingWatchWorker.WORK, CaptureHealth.WORK, CaptureHealth.WORK + "-now",
+                    CaptureTrigger.NAME, "sx-auto-capture-watch"}) work.cancelUniqueWork(name);
+        }
         for (String uri : saved.getStringSet(TREES, Collections.emptySet())) {
             try {
                 context.getContentResolver().releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION);
             } catch (SecurityException alreadyGone) { /* No grant remains. */ }
         }
-        saved.edit().remove(TREES).apply();
+        saved.edit().remove(TREES).putBoolean("company_cleanup_v1", true).apply();
     }
 
     static List<Uri> trees(Context context) {
