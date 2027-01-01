@@ -147,6 +147,12 @@ public class MainActivity extends BridgeActivity {
                     }
 
                     @Override
+                    public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                        phone.navigate(); // A reload can replace the document without changing its URL.
+                        super.onPageStarted(view, url, favicon);
+                    }
+
+                    @Override
                     public void onPageCommitVisible(WebView view, String url) {
                         super.onPageCommitVisible(view, url);
                         painted = true;
@@ -259,6 +265,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (phone != null) phone.close();
         if (updates != null) updates.stop();
         super.onDestroy();
     }

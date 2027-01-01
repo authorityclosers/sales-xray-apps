@@ -10,7 +10,6 @@ import android.webkit.WebView;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
-import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import com.google.firebase.messaging.FirebaseMessaging;
@@ -21,6 +20,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -36,13 +37,15 @@ final class PhoneBridge {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final NativeSignIn nativeSignIn;
     private final LeadDials calls;
-    private JavaScriptReplyProxy pushReply;
+    private final Replies replies;
+    private Consumer<String> pushReply;
     private String pushId;
     private String script;
 
     PhoneBridge(AppCompatActivity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;
+        replies = new Replies(activity::runOnUiThread);
         nativeSignIn = new NativeSignIn(activity);
         calls = new LeadDials(activity);
     }
@@ -66,8 +69,40 @@ final class PhoneBridge {
         Set<String> origins = java.util.Collections.singleton(site);
         WebViewCompat.addWebMessageListener(webView, "SXPhone", origins, (view, message, origin, isMainFrame, reply) -> {
             if (!isMainFrame || message.getData() == null) return;
-            handle(message.getData(), reply);
+            handle(message.getData(), replies.bind(reply::postMessage));
         });
+    }
+
+    // WebView calls the listener on the UI thread. Reply in that callback whenever
+    // possible. Posting even a ready result can race the next document and enter
+    // Chromium with a dead proxy. Async results still belong to the original page.
+    static final class Replies {
+        private final Executor ui;
+        private int document;
+        private boolean closed;
+
+        Replies(Executor ui) { this.ui = ui; }
+
+        Consumer<String> bind(Consumer<String> proxy) {
+            int source = document;
+            return text -> ui.execute(() -> {
+                if (!closed && source == document) proxy.accept(text);
+            });
+        }
+
+        void navigate() { document++; }
+        void close() { closed = true; }
+    }
+
+    void navigate() {
+        replies.navigate();
+        pushReply = null;
+        pushId = null;
+    }
+
+    void close() {
+        replies.close();
+        if (current.get() == this) current.clear();
     }
 
     void inject(WebView view, String url) {
@@ -85,7 +120,7 @@ final class PhoneBridge {
 
     void onPermissionResult(int requestCode) {
         if (requestCode == REQUEST_PUSH && pushReply != null) {
-            JavaScriptReplyProxy reply = pushReply;
+            Consumer<String> reply = pushReply;
             String id = pushId;
             pushReply = null;
             pushId = null;
@@ -94,7 +129,7 @@ final class PhoneBridge {
         }
     }
 
-    private void handle(String raw, JavaScriptReplyProxy reply) {
+    private void handle(String raw, Consumer<String> reply) {
         String id = null;
         try {
             JSONObject message = new JSONObject(raw);
@@ -225,7 +260,7 @@ final class PhoneBridge {
     }
 
     /** Lead alerts on: start Firebase with Sales Xray's settings, ask to notify once, get the address. */
-    private void pushEnable(JavaScriptReplyProxy reply, String id, JSONObject config) {
+    private void pushEnable(Consumer<String> reply, String id, JSONObject config) {
         if (!LeadAlerts.configure(activity, config)) {
             fail(reply, id, "push_config");
             return;
@@ -242,7 +277,7 @@ final class PhoneBridge {
         fetchToken(reply, id);
     }
 
-    private void fetchToken(JavaScriptReplyProxy reply, String id) {
+    private void fetchToken(Consumer<String> reply, String id) {
         if (!LeadAlerts.allowed(activity) || !LeadAlerts.init(activity)) {
             reply(reply, id, pushState());
             return;
@@ -273,24 +308,24 @@ final class PhoneBridge {
         }
     }
 
-    private void reply(JavaScriptReplyProxy proxy, String id, Object result) {
+    private void reply(Consumer<String> proxy, String id, Object result) {
         JSONObject message = new JSONObject();
         try {
             message.put("id", id);
             message.put("ok", true);
             message.put("result", result);
         } catch (JSONException ignored) {}
-        main.post(() -> proxy.postMessage(message.toString()));
+        proxy.accept(message.toString());
     }
 
-    private void fail(JavaScriptReplyProxy proxy, String id, String code) {
+    private void fail(Consumer<String> proxy, String id, String code) {
         JSONObject message = new JSONObject();
         try {
             message.put("id", id == null ? JSONObject.NULL : id);
             message.put("ok", false);
             message.put("error", code);
         } catch (JSONException ignored) {}
-        main.post(() -> proxy.postMessage(message.toString()));
+        proxy.accept(message.toString());
     }
 
     String asset(String name) {
