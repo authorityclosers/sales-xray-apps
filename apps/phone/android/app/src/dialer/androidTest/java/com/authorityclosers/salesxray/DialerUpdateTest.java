@@ -161,11 +161,15 @@ public class DialerUpdateTest {
     @Test public void offlineHttpNavigation() throws Exception { checkRetry(true); }
 
     private void checkRetry(boolean http) throws Exception {
-        test.runOnMainSync(() -> NightMode.set(app, http ? "dark" : "light"));
         android.util.Log.i("OfflineProbe", "launch");
         launch();
         android.util.Log.i("OfflineProbe", "dashboard");
         waitFor("document.body.innerText.includes('Check your internet connection')");
+        // The page synchronizes its saved appearance with Android during startup.
+        // Select the test appearance after that initial exchange, as a seller would.
+        test.runOnMainSync(() -> NightMode.set(activity, http ? "dark" : "light"));
+        waitFor("document.hasFocus() && matchMedia('(prefers-color-scheme: dark)').matches===" + http);
+        test.runOnMainSync(() -> assertEquals(http, NightMode.dark(activity)));
         // Failed API calls and blocked links must leave the embedded page usable.
         android.util.Log.i("OfflineProbe", "blocked route");
         js("location.assign('/growth/')");
