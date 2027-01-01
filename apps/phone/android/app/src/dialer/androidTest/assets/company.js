@@ -23,6 +23,12 @@
     const path = new URL(input.url || input, location.href).pathname.replace(/\/$/, "");
     if (!path.startsWith("/v1/")) return real(input, options);
     window.checks.push(path);
+    if (path === "/v1/me/account-deletion") {
+      if (options?.method !== "POST") return json({ confirm_word: "DELETE", fresh_sign_in: true });
+      if (JSON.parse(options.body).confirm !== "DELETE") return json({}, 400);
+      window.deleteAttempts = (window.deleteAttempts || 0) + 1;
+      return window.acceptDeletion ? json({ closed: true }) : json({}, 409);
+    }
     if (path === "/v1/organisation/invites") return json({invites: [{
       invite_id: id, tenant_id: id, role: "member", organisation_name: "Example"
     }]});

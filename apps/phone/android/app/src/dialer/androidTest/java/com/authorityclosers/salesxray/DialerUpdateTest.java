@@ -436,6 +436,48 @@ public class DialerUpdateTest {
         waitFor("location.pathname.startsWith('/leads') && window.writes && typeof window.SXPhone?.callLogHealth==='function'");
     }
 
+    @Test public void accountClosure() throws Exception {
+        launch();
+        confirmedMember("member");
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
+        waitFor("document.querySelector('[data-sx-feature=account_delete_delete_account]')");
+        js("document.querySelector('[data-sx-feature=account_delete_delete_account]').click()");
+        waitFor("document.querySelector('[data-sx-feature=account_delete_typed]')");
+        // Seed both company scopes and a seller whose id shares a prefix.
+        JSONArray starts = new JSONArray();
+        for (String scope : new String[]{SCOPE, "second:member", "fixture:member2"})
+            starts.put(new JSONObject().put("identity", scope).put("leadId", LEAD).put("appCallId", scope)
+                .put("startedMs", System.currentTimeMillis()));
+        assertTrue(prefs("sx_lead_dials").edit().putString("rows", starts.toString()).commit());
+        js("const rows=['member:fixture','member:second','member2:fixture'].map(identity=>({identity,body:'note'}));"
+            + "localStorage.setItem('sx-writes:v1',JSON.stringify(rows));"
+            + "const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const tx=db.result.transaction('queue','readwrite');"
+            + "tx.objectStore('queue').put(rows,'list');tx.oncomplete=()=>{db.result.close();window.seeded=true}};"
+            + "const field=document.querySelector('[data-sx-feature=account_delete_typed]');"
+            + "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'DELETE');"
+            + "field.dispatchEvent(new Event('input',{bubbles:true}))");
+        String submit = "document.querySelector('[data-sx-feature=account_delete_delete_my_account]')";
+        waitFor("window.seeded && !" + submit + ".disabled");
+        js(submit + ".click()");
+        waitFor("window.deleteAttempts===1 && !" + submit + ".disabled");
+        assertEquals(starts.toString(), prefs("sx_lead_dials").getString("rows", ""));
+        assertEquals("3", js("JSON.parse(localStorage.getItem('sx-writes:v1')).length"));
+        Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
+        js("window.acceptDeletion=true;" + submit + ".click()");
+        MainActivity again = (MainActivity) test.waitForMonitorWithTimeout(monitor, 15000);
+        assertNotNull(again);
+        test.runOnMainSync(() -> web = again.getBridge().getWebView());
+        waitFor("location.pathname.startsWith('/account-closed') && document.querySelector('[data-sx-feature=company_deletion_sign_in]')");
+        assertFalse(prefs("sx_lead_dials").contains("closedPerson"));
+        JSONArray kept = new JSONArray(prefs("sx_lead_dials").getString("rows", ""));
+        assertEquals(1, kept.length());
+        assertEquals("fixture:member2", kept.getJSONObject(0).getString("identity"));
+        js("const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
+            + ".objectStore('queue').get('list');r.onsuccess=()=>{window.mirror=r.result;db.result.close()}}");
+        waitFor("window.mirror && [mirror,JSON.parse(localStorage.getItem('sx-writes:v1'))]"
+            + ".every(rows=>rows.length===1 && rows[0].identity==='member2:fixture')");
+    }
+
     @Test public void routes() throws Exception {
         launch();
         confirmedMember("member");

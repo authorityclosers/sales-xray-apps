@@ -184,3 +184,23 @@ edit(sheet, "  const outcomeEl = detail ? (", `  useBackClose(!!byHand && wrappi
   });
 
   const outcomeEl = detail ? (`);
+
+// Capture the confirmed seller before the server ends the session. Only a successful
+// deletion restarts through the phone's preparation page, after outstanding writes.
+edit("leads/native-phone.ts", "export async function forgetCall(", `export function accountClosed(person: string) {
+  return ask("accountClosed", { person }, 8000);
+}
+
+export async function forgetCall(`);
+edit("account-delete.tsx", 'import { forgetPerson } from "./shell/forget-device";', `import { forgetPerson } from "./shell/forget-device";
+import { accountClosed } from "./leads/native-phone";
+import { writesMirrored } from "./sync/write-queue";
+import { useWorkspaceAccess } from "./workspace-access";`);
+edit("account-delete.tsx", "  const [typed, setTyped]", `  const access = useWorkspaceAccess();
+  const person = access?.authenticated && access.confirmed !== false ? access.context?.personId : null;
+  const [typed, setTyped]`);
+edit("account-delete.tsx", 'if (step.state !== "ready" || sending) return;', 'if (step.state !== "ready" || sending || !person) return;');
+edit("account-delete.tsx", 'disabled={!matches || sending}', 'disabled={!matches || sending || !person}');
+edit("account-delete.tsx", "      if (response.ok) {", "      if (response.ok && (await response.clone().json()).closed === true) {");
+edit("account-delete.tsx", "        await forgetPerson();", `        await Promise.allSettled([forgetPerson(), writesMirrored()]);
+        if (await accountClosed(person).then(() => true, () => false)) return;`);

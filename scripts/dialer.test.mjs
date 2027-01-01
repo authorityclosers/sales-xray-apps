@@ -210,3 +210,41 @@ test("a reload creates a new phone address and subframes get no channel", () => 
   assert.throws(() => { next.SXPhone.page = first.SXPhone.page; }, TypeError);
   assert.notEqual(next.SXPhone.page, first.SXPhone.page);
 });
+
+test("account closure removes only that seller across companies in both queues, including on retry", async () => {
+  const rows = ["member:one", "member:two", "member2:one", "other:member"].map(identity => ({
+    identity, url: "/notes", body: identity, state: "waiting",
+  }));
+  const localStorage = {
+    "sx.dialer.migrated.v1": "1", "sx-writes:v1": JSON.stringify(rows),
+    getItem(k) { return this[k]; }, setItem(k, v) { this[k] = v; },
+  };
+  const read = { result: [...rows, { identity: "another:one", body: "mirror only" }] };
+  const kept = read.result.slice(2);
+  let write;
+  const tx = { objectStore: () => ({ get: () => read, put: rows => { write = rows; } }) };
+  const open = { result: { transaction: () => tx, close() {} } };
+  const run = closedPerson => vm.runInNewContext(script("upgrade"), {
+    localStorage, indexedDB: { open: () => open }, closedPerson,
+  });
+  await run("");
+  assert.equal(open.onsuccess, undefined);
+  assert.deepEqual(JSON.parse(localStorage["sx-writes:v1"]), rows);
+  for (const abort of [true, false]) {
+    const pending = run("member");
+    assert.deepEqual(JSON.parse(localStorage["sx-writes:v1"]), rows.slice(2));
+    open.onsuccess();
+    read.onsuccess();
+    assert.deepEqual(write, kept);
+    if (abort) {
+      tx.onabort();
+      await assert.rejects(pending);
+      assert.equal(read.result.length, 5);
+    } else {
+      read.result = write;
+      tx.oncomplete();
+      await pending;
+      assert.deepEqual(read.result, kept);
+    }
+  }
+});

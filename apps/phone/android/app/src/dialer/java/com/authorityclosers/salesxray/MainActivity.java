@@ -207,16 +207,19 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         DialerApplication app = (DialerApplication) getApplication();
+        LeadDials dials = new LeadDials(this);
+        String closedPerson = dials.closedPerson();
         String html = "<!doctype html><meta name=viewport content='width=device-width'>"
             + "<style>html{color-scheme:light dark}body{font:1rem sans-serif;text-align:center;margin:25vh 24px}"
             + "button{font:inherit;min-height:48px}</style><body>Getting ready…<script>"
-            + "function prepare(){document.body.textContent='Getting ready…';const checkLegacy=" + app.checkLegacy() + ";" + cleanup
+            + "function prepare(){document.body.textContent='Getting ready…';const closedPerson="
+            + JSONObject.quote(closedPerson) + ",checkLegacy=" + app.checkLegacy() + ";" + cleanup
             + ".then(calls=>SXUpgrade.postMessage('complete:'+JSON.stringify(calls))).catch(()=>{"
             + "SXUpgrade.postMessage('failed');document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
             + "<button onclick=retry()>Try again</button>'})}"
             + "function retry(){SXUpgrade.postMessage('retry');prepare()}prepare()</script>";
         byte[] preparation = html.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        takeOpen(getIntent());
+        if (closedPerson.isEmpty()) takeOpen(getIntent());
         getBridge()
             .setWebViewClient(
                 new BridgeWebViewClient(getBridge()) {
@@ -357,16 +360,17 @@ public class MainActivity extends BridgeActivity {
                 if (!data.startsWith("complete:")) return;
                 startup.removeCallbacks(timeout);
                 WebViewCompat.removeWebMessageListener(webView, "SXUpgrade");
-                if (!app.finishLegacy(data.substring("complete:".length()))) {
+                if (!app.finishLegacy(data.substring("complete:".length()))
+                        || (!closedPerson.isEmpty() && !dials.finishClosure())) {
                     unavailable();
                     return;
                 }
                 preparing = false;
                 phone.attach(site, documentStart ? channel : null);
                 phone.onResume();
-                webView.openHome(site + "/dashboard/");
+                webView.openHome(site + (closedPerson.isEmpty() ? "/dashboard/" : "/account-closed/"));
                 androidx.core.content.pm.ShortcutManagerCompat.removeAllDynamicShortcuts(this);
-                google.take(getIntent());
+                if (closedPerson.isEmpty()) google.take(getIntent());
                 webView.postDelayed(updates::start, 4000);
             });
         startup.postDelayed(timeout, 15_000);

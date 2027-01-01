@@ -4,7 +4,9 @@
   const done = "sx.dialer.migrated.v1";
   // A 154 start has no command id. Retry the comparison until the native commit succeeds.
   const legacy = typeof checkLegacy !== "undefined" && checkLegacy;
-  if (store.getItem(done) === "1" && !legacy) return [];
+  const removed = typeof closedPerson === "string" && closedPerson;
+  const migrated = store.getItem(done) === "1";
+  if (migrated && !legacy && !removed) return [];
 
   const key = "sx-writes:v1";
   const queued = new Map();
@@ -16,6 +18,8 @@
       if (Array.isArray(pair) && typeof pair[1] === "number") closed.add(pair[0]);
   }
   const keep = (rows, mirror = false) => rows.filter(row => {
+    if (removed && typeof row?.identity === "string" && row.identity.startsWith(removed + ":")) return false;
+    if (migrated && !legacy) return true;
     const path = typeof row?.url === "string" ? row.url.split(/[?#]/, 1)[0] : "";
     if (/\/phone-log\/?$/.test(path)) return false;
     if (!/\/calls\/phone\/?$/.test(path)) return true;
@@ -45,7 +49,7 @@
     if (Array.isArray(rows)) store.setItem(key, JSON.stringify(keep(rows)));
     else store.removeItem(key);
   }
-  for (const name of Object.keys(store)) {
+  if (!migrated) for (const name of Object.keys(store)) {
     if (/^(?:sx-capture-setup:|sx-recordings-later:|sx\.capture:|sx\.recording-terms\.)/.test(name)
         || ["sx.recordingLine.today", "sx-fix-recording", "sx-phone-onboarded", "sx:leads-cache:v1",
             "sx-after-call-dialled", "sx-leads-app-call", "sx-leads-pending-call", "sx-leads-asked-calls"].includes(name))

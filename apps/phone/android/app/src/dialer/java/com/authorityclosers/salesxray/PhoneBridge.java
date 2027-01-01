@@ -229,6 +229,19 @@ final class PhoneBridge {
                 case "lastCall":
                     reply(reply, id, calls.last(args.optString("identity"), args.optString("leadId")));
                     break;
+                case "accountClosed":
+                    try {
+                        calls.accountClosed(args.getString("person"));
+                    } catch (RuntimeException unavailable) {
+                        saveFailed();
+                        fail(reply, id, "failed");
+                        // Even a refused commit can leave a pending cleanup in memory.
+                        if (!calls.closedPerson().isEmpty()) activity.recreate();
+                        break;
+                    }
+                    reply(reply, id, new JSONObject());
+                    activity.recreate();
+                    break;
                 case "forgetCall":
                     try {
                         calls.forget(args.optString("identity"), args.optString("leadId"), args.optString("appCallId"));
