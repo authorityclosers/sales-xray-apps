@@ -52,6 +52,8 @@
       return new Response(null, { status: 204 });
     }
     if (!sessionStorage.getItem("picture-session")) return json({}, 401);
+    // Both demo sellers already have company logins and no pending invitation.
+    if (path === "/v1/organisation/invites") return json({invites: []});
     if (sessionStorage.getItem("picture-session") === "alternate") {
       const other = {...leads[3], name:"Blue Sky", lead_id:"22222222-2222-4222-8222-222222222222",
         owner_person_id:"alternate", owner_name:"Alternate", phone:"0000000099", phone_last4:"0099"};
@@ -81,6 +83,7 @@
       data.workspaces.find(w => w.tenant_id === "fixture").name = "Example Company";
       return json(data);
     }
+    if (path === "/v1/me/company-access") return json({login:"seller", issued:true});
     if (path === base + "/company-calls")
       return json({ tenantId: "fixture", personId: "member", team: false, calls, due: 1 });
     if (path === base) {
