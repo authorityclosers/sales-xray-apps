@@ -564,7 +564,8 @@ public class MainActivity extends BridgeActivity {
 
     private static boolean reportRequest(WebResourceRequest request) {
         String path = request.getUrl().getPath();
-        return path != null && path.startsWith("/v1/bug-reports");
+        return path != null && (path.startsWith("/v1/bug-reports")
+            || path.endsWith("/phone-log") || path.contains("/phone-log/"));
     }
 
     private static WebResourceResponse blocked() {

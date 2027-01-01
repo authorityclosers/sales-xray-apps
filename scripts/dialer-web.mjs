@@ -351,3 +351,52 @@ edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([
 edit("sync/write-queue.ts", "      const request = indexedDB.open(MIRROR_DB, 1);",
   `      if (window.localStorage.getItem("sx.dialer.mirror-off")) return resolve(null);
       const request = indexedDB.open(MIRROR_DB, 1);`);
+
+// The page can open before either store was prepared. Apply the same rules to
+// both queue readers, including a mirror that becomes readable after startup.
+const queue = "sync/write-queue.ts";
+edit(queue, "function items(): QueuedWrite[] {", String.raw`function companyWrites(values: unknown[]): QueuedWrite[] {
+  const closed = (window as Window & { sxClosedPerson?: string }).sxClosedPerson;
+  return values.filter(isWrite).flatMap(item => {
+    if (!/^[^:\s]+:[^:\s]+$/.test(item.identity) || (closed && item.identity.startsWith(closed + ":"))) return [];
+    let path;
+    try { path = decodeURIComponent(new URL(item.url, window.location.href).pathname); }
+    catch { return []; }
+    if (/\/phone-log(?:\/|$)/.test(path)) return [];
+    if (!/\/calls\/phone\/*$/.test(path)) return [item];
+    const body = parseBody(item.body);
+    if (!body) return [];
+    delete body.duration_seconds;
+    return [{ ...item, body: JSON.stringify(body) }];
+  });
+}
+
+function items(): QueuedWrite[] {`);
+edit(queue, "parsed.filter(isWrite)", "companyWrites(parsed)");
+edit(queue, "value.filter(isWrite)", "companyWrites(value)");
+edit(queue, "        if (!item || item.state !== \"waiting\") continue;",
+  '        if (!item || item.identity !== who || item.state !== "waiting") continue;');
+edit(queue, "          remove(item.id);\n          savedAt", "          rememberClosed(item.id);\n          remove(item.id);\n          savedAt");
+
+// Never claim, read, overwrite or discard unassigned text if preparation was interrupted.
+const typed = "leads/typed-text.ts";
+edit(typed, "export function forgetTyped() {", `function unassigned() {
+  return !window.localStorage.getItem(OWNER)?.trim() && Object.keys(window.localStorage)
+    .some(key => key.startsWith(DRAFTS) || key === "sx:task-titles");
+}
+
+export function forgetTyped() {`);
+edit(typed, "    const drafts = Object.keys", `    const preserve = unassigned();
+    const drafts = Object.keys`);
+edit(typed, "      window.localStorage.removeItem(key);", `      if (!preserve || (!key.startsWith(DRAFTS) && key !== "sx:task-titles"))
+        window.localStorage.removeItem(key);`);
+edit(typed, "    if (owner !== person) {", `    if (unassigned()) return;
+    if (owner !== person) {`);
+edit("leads/drafts.ts", "    return localStorage.getItem(DRAFTS", `    if (!localStorage.getItem("sx:typed-by")?.trim()) return "";
+    return localStorage.getItem(DRAFTS`);
+edit("leads/drafts.ts", "    if (text.trim())", `    if (!localStorage.getItem("sx:typed-by")?.trim()) return;
+    if (text.trim())`);
+edit("leads/add-task-sheet.tsx", "    const value = JSON.parse(localStorage.getItem(TITLES_KEY)", `    if (!localStorage.getItem("sx:typed-by")?.trim()) return [];
+    const value = JSON.parse(localStorage.getItem(TITLES_KEY)`);
+edit("leads/add-task-sheet.tsx", "    localStorage.setItem(TITLES_KEY,", `    if (!localStorage.getItem("sx:typed-by")?.trim()) return;
+    localStorage.setItem(TITLES_KEY,`);

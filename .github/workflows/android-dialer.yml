@@ -62,6 +62,7 @@ jobs:
       - name: Company web shell
         run: |
           node ../../scripts/dialer-web.mjs "$GITHUB_WORKSPACE/platform"
+          node ../../scripts/dialer-storage.mjs "$GITHUB_WORKSPACE/platform/apps/sales-xray-web/app"
           bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
           node ../../scripts/dialer-assets.mjs "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web
       - name: Check the dialer outcome and unsupported state with the exported sources

@@ -273,9 +273,9 @@ public class DialerUpdateTest {
     @Test public void offlineNavigation() throws Exception {
         launch();
         waitFor("document.body.innerText.includes('Check your internet connection')");
-        js("Promise.all(['GET','POST'].map(method=>fetch('/v1/bug-reports',{method}).then(r=>r.status)))"
+        js("Promise.all(['/v1/bug-reports','/v1/lead-desk/phone-log','/v1/lead-desk/%70hone-log/?a=1'].flatMap(url=>['GET','POST'].map(method=>fetch(url,{method}).then(r=>r.status))))"
             + ".then(status=>window.reportStatus=status.join())");
-        waitFor("window.reportStatus==='403,403'");
+        waitFor("window.reportStatus==='403,403,403,403,403,403'");
         // Failed API calls and blocked links must leave the embedded page usable.
         js("location.assign('/growth/')");
         SystemClock.sleep(500);
