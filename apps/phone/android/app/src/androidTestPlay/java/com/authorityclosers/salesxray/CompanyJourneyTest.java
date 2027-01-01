@@ -451,6 +451,7 @@ public class CompanyJourneyTest {
         }
         SystemClock.sleep(500);
         for (int n = 0; n < 50 && statusNotice() == 0; n++) SystemClock.sleep(100);
+        CompanyNotice.await(c, "other_company");
         long first = statusNotice();
         assertTrue("Company notice is visible", first > 0);
         CallLogSync.run(c, 0, f);

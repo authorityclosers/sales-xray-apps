@@ -5,12 +5,14 @@ on:
     paths:
       - apps/phone/android/**
       - scripts/emulator-company-calls.sh
+      - scripts/prepare-company-upgrade-test.py
       - .github/workflows/company-calls.yml
   push:
     branches: [feat/company-android]
     paths:
       - apps/phone/android/**
       - scripts/emulator-company-calls.sh
+      - scripts/prepare-company-upgrade-test.py
       - .github/workflows/company-calls.yml
 permissions:
   contents: read
@@ -54,6 +56,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npx cap sync android
           cd android
+          python3 "$GITHUB_WORKSPACE/scripts/prepare-company-upgrade-test.py"
           SX_BUILD_NUMBER=1 ./gradlew --no-daemon :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest
       - name: Build the installed 1.0.218 APK with the same debug signature
         working-directory: installed/apps/phone
