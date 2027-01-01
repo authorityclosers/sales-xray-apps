@@ -14,7 +14,7 @@ exercise() {
   mkdir "$frames/$label"
   adb shell rm -rf "$remote"
   adb shell dumpsys webviewupdate > "$frames/$label/provider.txt"
-  timeout 110 adb shell am instrument -w -e class "$package.$test" \
+  timeout "${3:-110}" adb shell am instrument -w -e class "$package.$test" \
     "$package.test/androidx.test.runner.AndroidJUnitRunner" > "$frames/$label/result.txt" 2>&1 || status=1
   snapshot "$label"
   adb pull "$remote/." "$frames/$label/" || status=1
@@ -41,6 +41,21 @@ if [[ "$SCENARIO" == turns ]]; then
       test -s "$frames/$i/$step.png" || status=1
     done
   done
+elif [[ "$SCENARIO" == walk ]]; then
+  case "$BATCH" in
+    97) provider 20d965d43b2be06ca8df5889d83361145ad927c7 b07ba357223b3a3b6dc3f9ec1ae34853475ff218; early=false ;;
+    101) provider d87ab7af6a94f073acfea01933c03683db20da69 bff9b24b50c2aeec7f975025777048021f6b3911; early=true ;;
+    *) exit 1 ;;
+  esac
+  adb shell dumpsys connectivity > "$frames/connectivity.txt"
+  exercise journey ProviderJourneyTest#sellerWalk 330
+  grep -E "Current WebView package .* $BATCH\." "$frames/journey/provider.txt" || status=1
+  grep -q "documentStart=$early status=ok" "$frames/journey/channel.txt" || status=1
+  grep -qx '18-signed-out' "$frames/journey/completed.txt" || status=1
+  test "$(wc -l < "$frames/journey/completed.txt")" -eq 21 || status=1
+  while read -r frame; do
+    test -s "$frames/journey/$frame.png" || status=1
+  done < "$frames/journey/completed.txt"
 else
   exercise original ProviderTest#updatePage
   grep -E 'Current WebView package .* 74\.' "$frames/original/provider.txt" || status=1

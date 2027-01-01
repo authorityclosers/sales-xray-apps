@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Message;
 import android.os.SystemClock;
 import android.view.ViewGroup;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -40,12 +41,19 @@ public class MainActivity extends BridgeActivity {
     private boolean painted;
     private boolean firstPage = true;
     private volatile boolean preparing = true;
+    private final android.os.Handler startup = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable timeout = () -> {
+        if (preparing) unavailable();
+    };
 
     // The shell uses Array.findLast (97), Object.hasOwn and crypto.randomUUID.
     static boolean supportedProvider(String version) {
-        if (version == null || !version.matches("[0-9]+(?:\\.[0-9]+)+")) return false;
+        if (version == null) return false;
+        int end = 0;
+        while (end < version.length() && version.charAt(end) >= '0' && version.charAt(end) <= '9') end++;
+        if (end == 0) return false;
         try {
-            return Integer.parseInt(version.substring(0, version.indexOf('.'))) >= 97;
+            return Integer.parseInt(version.substring(0, end)) >= 97;
         } catch (NumberFormatException invalid) {
             return false;
         }
@@ -98,25 +106,52 @@ public class MainActivity extends BridgeActivity {
     // leave the system error and the requested address visible between frames.
     private void pageUnavailable(WebView view) {
         if (pageFailed || isDestroyed()) return;
+        view.setVisibility(android.view.View.GONE);
+        showRetry("Couldn’t open this page. Check your internet connection and try again.");
+    }
+
+    private void showRetry(String message) {
+        if (pageFailed || isDestroyed()) return;
         pageFailed = true;
         pageReady = false;
-        view.setVisibility(android.view.View.GONE);
-        phone.navigate();
+        startup.removeCallbacks(timeout);
+        if (phone != null) phone.close();
+        phone = null;
+        google = null;
         setContentView(R.layout.dialer_webview_update);
         findViewById(R.id.webview_store).setVisibility(android.view.View.GONE);
         android.widget.TextView hint = findViewById(R.id.webview_message);
-        hint.setText("Couldn’t open this page. Check your internet connection and try again.");
-        // Start at the embedded home page without replaying a sign-in POST.
-        findViewById(R.id.webview_retry).setOnClickListener(button -> recreate());
+        hint.setText(message);
+        SafeArea.apply(this);
+        findViewById(R.id.webview_retry).setOnClickListener(button -> {
+            if (((DialerApplication) getApplication()).ready()) {
+                recreate();
+            } else {
+                // A failed preferences commit can leave unsaved changes in memory.
+                startActivity(Intent.makeRestartActivityTask(getComponentName()));
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }
+        });
         painted = true;
     }
 
+    private boolean rendererGone(WebView view) {
+        // A shared renderer can report both windows, in either order.
+        showRetry("This page closed. Try again.");
+        if (bridge != null && bridge.getWebView() == view) {
+            if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
+            // Retire Capacitor now so it cannot use or destroy this view again on detach.
+            if (!isDestroyed()) bridge.onDestroy();
+            bridge = null;
+            view.destroy();
+        } else {
+            closeSignInWindow(view);
+        }
+        return true;
+    }
+
     private void unavailable() {
-        android.widget.TextView hint = new android.widget.TextView(this);
-        hint.setText("Couldn’t finish updating this phone. Check available storage and restart the app.");
-        hint.setGravity(android.view.Gravity.CENTER);
-        setContentView(hint);
-        painted = true;
+        showRetry("Couldn’t finish updating this phone. Check available storage and try again.");
     }
 
     @Override public void onCreate(Bundle savedInstanceState) {
@@ -158,8 +193,8 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                WebView page = getBridge().getWebView();
-                if (!pageFailed && page.canGoBack()) page.goBack();
+                WebView page = pageFailed ? null : getBridge().getWebView();
+                if (page != null && page.canGoBack()) page.goBack();
                 else moveTaskToBack(true);
             }
         });
@@ -174,12 +209,19 @@ public class MainActivity extends BridgeActivity {
             unavailable();
             return;
         }
-        String html = "<!doctype html><meta name=viewport content='width=device-width'><body><script>"
-            + "function prepare(){" + cleanup + ".then(()=>SXUpgrade.postMessage('complete')).catch(()=>{"
-            + "document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
-            + "<button onclick=prepare()>Try again</button>'})}prepare()</script>";
+        LeadDials dials = new LeadDials(this);
+        String closedPerson = dials.closedPerson();
+        String html = "<!doctype html><meta name=viewport content='width=device-width'>"
+            + "<style>html{color-scheme:light dark}body{font:1rem sans-serif;text-align:center;margin:25vh 24px}"
+            + "button{font:inherit;min-height:48px}</style><body>Getting ready…<script>"
+            + "function prepare(){document.body.textContent='Getting ready…';const closedPerson="
+            + JSONObject.quote(closedPerson) + ";" + cleanup
+            + ".then(()=>SXUpgrade.postMessage('complete')).catch(()=>{"
+            + "SXUpgrade.postMessage('failed');document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
+            + "<button onclick=retry()>Try again</button>'})}"
+            + "function retry(){SXUpgrade.postMessage('retry');prepare()}prepare()</script>";
         byte[] preparation = html.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        takeOpen(getIntent());
+        if (closedPerson.isEmpty()) takeOpen(getIntent());
         getBridge()
             .setWebViewClient(
                 new BridgeWebViewClient(getBridge()) {
@@ -194,7 +236,7 @@ public class MainActivity extends BridgeActivity {
                                 java.util.Collections.singletonMap("Cache-Control", "no-store"),
                                 new java.io.ByteArrayInputStream(preparation));
                         }
-                        if (!url.startsWith(site + "/")) return blocked();
+                        if (!url.startsWith(site + "/") || reportRequest(request)) return blocked();
                         if (DialerRoutes.auth(url, site)) return super.shouldInterceptRequest(view, request);
                         if (request.isForMainFrame() && !url.equals(site + "/") && DialerRoutes.link(url, site) == null)
                             return blocked();
@@ -221,9 +263,18 @@ public class MainActivity extends BridgeActivity {
 
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                        if (preparing) return true;
+                        if (preparing || pageFailed) return true;
                         Uri url = request.getUrl();
                         if (!request.isForMainFrame()) return true;
+                        if (DialerRoutes.appUpdate(url.toString(), request.hasGesture(), request.isRedirect(), request.getMethod())) {
+                            try {
+                                startActivity(new Intent(Intent.ACTION_VIEW, url).setPackage("com.android.vending"));
+                            } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                                android.widget.Toast.makeText(MainActivity.this, "Couldn’t open Google Play.",
+                                    android.widget.Toast.LENGTH_SHORT).show();
+                            }
+                            return true;
+                        }
                         if (supportEmail(url)) return true;
                         if (!url.toString().startsWith(site + "/")) return true;
                         if (google.intercept(url, view)) return true;
@@ -232,6 +283,7 @@ public class MainActivity extends BridgeActivity {
 
                     @Override
                     public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                        if (pageFailed) return;
                         phone.navigate(); // A reload can replace the document without changing its URL.
                         super.onPageStarted(view, url, favicon);
                     }
@@ -241,6 +293,10 @@ public class MainActivity extends BridgeActivity {
                         super.onPageCommitVisible(view, url);
                         painted = true;
                         reportFullyDrawn();
+                    }
+
+                    @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                        return rendererGone(view);
                     }
 
                     @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -274,7 +330,7 @@ public class MainActivity extends BridgeActivity {
         webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
                 @Override
                 public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
-                    if (!isUserGesture) return false;
+                    if (pageFailed || !isUserGesture) return false;
                     WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
                     transport.setWebView(openSignInWindow(view));
                     resultMsg.sendToTarget();
@@ -301,16 +357,33 @@ public class MainActivity extends BridgeActivity {
         );
         WebViewCompat.addWebMessageListener(webView, "SXUpgrade", java.util.Collections.singleton(site),
             (view, message, origin, main, reply) -> {
-                if (pageFailed || !preparing || !main || !"complete".equals(message.getData())) return;
+                String data = message.getData();
+                if (pageFailed || isDestroyed() || !preparing || !main || data == null) return;
+                if ("failed".equals(data)) {
+                    startup.removeCallbacks(timeout);
+                    return;
+                }
+                if ("retry".equals(data)) {
+                    startup.removeCallbacks(timeout);
+                    startup.postDelayed(timeout, 15_000);
+                    return;
+                }
+                if (!"complete".equals(data)) return;
+                startup.removeCallbacks(timeout);
                 WebViewCompat.removeWebMessageListener(webView, "SXUpgrade");
+                if (!closedPerson.isEmpty() && !dials.finishClosure()) {
+                    unavailable();
+                    return;
+                }
                 preparing = false;
                 phone.attach(site, documentStart ? channel : null);
                 phone.onResume();
-                webView.openHome(site + "/dashboard/");
+                webView.openHome(site + (closedPerson.isEmpty() ? "/dashboard/" : "/account-closed/"));
                 androidx.core.content.pm.ShortcutManagerCompat.removeAllDynamicShortcuts(this);
-                google.take(getIntent());
+                if (closedPerson.isEmpty()) google.take(getIntent());
                 webView.postDelayed(updates::start, 4000);
             });
+        startup.postDelayed(timeout, 15_000);
         webView.prepare(site + "/");
         webView.post(() -> SystemBarColors.restore(this));
     }
@@ -331,10 +404,14 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         // Capacitor dispatches the initial intent from super.onCreate, before attach.
+        if (pageFailed) {
+            setIntent(intent);
+            return;
+        }
         if (phone == null) return;
         phone.signal("launch");
         takeOpen(intent);
-        if (preparing || pageFailed) {
+        if (preparing) {
             setIntent(intent);
             return;
         }
@@ -358,6 +435,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        startup.removeCallbacks(timeout);
         if (phone != null) phone.close();
         if (updates != null) updates.stop();
         super.onDestroy();
@@ -390,6 +468,11 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private static boolean reportRequest(WebResourceRequest request) {
+        String path = request.getUrl().getPath();
+        return path != null && path.startsWith("/v1/bug-reports");
+    }
+
     private static WebResourceResponse blocked() {
         return new WebResourceResponse("text/plain", "UTF-8", 403, "Unavailable", null, null);
     }
@@ -407,10 +490,10 @@ public class MainActivity extends BridgeActivity {
 
     private void takeOpen(Intent intent) {
         if (intent == null) return;
-        String path = DialerRoutes.screen(intent.getStringExtra(LeadAlerts.EXTRA_OPEN));
+        String path = DialerRoutes.alert(intent.getStringExtra(LeadAlerts.EXTRA_OPEN));
         intent.removeExtra(LeadAlerts.EXTRA_OPEN);
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null)
-            path = DialerRoutes.link(intent.getDataString(), LeadAlerts.serverUrl(this));
+            path = DialerRoutes.intentLink(intent.getDataString(), LeadAlerts.serverUrl(this));
         if (path != null) pendingOpen = path;
     }
 
@@ -432,6 +515,14 @@ public class MainActivity extends BridgeActivity {
         window.setAlpha(0f);
         window.setWebViewClient(
             new WebViewClient() {
+                @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    return reportRequest(request) ? blocked() : super.shouldInterceptRequest(view, request);
+                }
+
+                @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    return rendererGone(view);
+                }
+
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                     return routeSignInWindow(view, request.getUrl());
@@ -450,6 +541,7 @@ public class MainActivity extends BridgeActivity {
 
     /** True when the sign-in window must not load this URL itself. */
     private boolean routeSignInWindow(WebView window, Uri url) {
+        if (pageFailed) return true;
         if (url == null || "about".equals(url.getScheme())) return false;
         String site = LeadAlerts.serverUrl(this);
         if (url.toString().startsWith(site + "/") && google.intercept(url, window)) return true;
@@ -463,7 +555,7 @@ public class MainActivity extends BridgeActivity {
     private void closeSignInWindow(WebView window) {
         if (window.getParent() == null) return;
         ((ViewGroup) window.getParent()).removeView(window);
-        google.signInWindowClosed(window);
+        if (google != null) google.signInWindowClosed(window);
         window.destroy();
     }
 }

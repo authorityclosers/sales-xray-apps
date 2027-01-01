@@ -68,6 +68,7 @@ if [ -n "$found" ]; then echo "::error::The Play bundle declares: $found"; faile
 if [ "$mode" = "--no-call-log" ]; then
   found=$(declared | grep -E "$call_log_sms" || true)
   if [ -n "$found" ]; then echo "::error::The Play bundle without call history declares: $found"; failed=1; fi
+  python3 "$(dirname "$0")/dialer_package.py" "$aab" "$out" "$AAPT2"
   python3 "$(dirname "$0")/dialer-classes.py" "$aab" "$out" "${4:-}"
   python3 - "$aab" "$out" <<'PYTHON'
 import pathlib, re, sys, xml.etree.ElementTree as ET, zipfile
@@ -125,6 +126,8 @@ for archive, prefix in [(bundle, "base/"), (out / "universal.apk", "")]:
             if not name.startswith(prefix + "assets/web/") or not name.endswith((".js", ".html")):
                 continue
             content = z.read(name)
+            if b"company_report_problem" in content or b"bug-report-outbox" in content:
+                sys.exit("Unexpected support entry in " + name)
             required = {phrase for phrase in required if phrase not in content}
             if any(phrase in content for phrase in [b"Time away from the app", b"Save calls to leads automatically", b"Calls with leads are logged automatically",
                     b"Call logged automatically from call history", b"Log work calls by themselves",

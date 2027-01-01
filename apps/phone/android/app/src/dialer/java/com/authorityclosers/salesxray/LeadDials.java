@@ -96,6 +96,30 @@ final class LeadDials {
         return JSONObject.NULL;
     }
 
+    // The next preparation must also remove this seller's writes in both web stores.
+    void accountClosed(String person) throws JSONException {
+        if (!person.matches("[a-zA-Z0-9_-]+")) throw new IllegalArgumentException("person");
+        JSONArray rows = read();
+        for (int i = rows.length() - 1; i >= 0; i--) {
+            String owner = rows.getJSONObject(i).optString("identity");
+            if (scoped(owner) && owner.endsWith(":" + person)) rows.remove(i);
+        }
+        if (!prefs.edit().putString("rows", rows.toString()).putString("closedPerson", person).commit())
+            throw new IllegalStateException("dial_write");
+    }
+
+    String closedPerson() {
+        return prefs.getString("closedPerson", "");
+    }
+
+    boolean finishClosure() {
+        String person = closedPerson();
+        if (prefs.edit().remove("closedPerson").commit()) return true;
+        // Keep the retry scoped even when commit changed only the in-memory copy.
+        prefs.edit().putString("closedPerson", person).apply();
+        return false;
+    }
+
     void forget(String identity, String lead, String id) throws JSONException {
         JSONArray rows = read();
         for (int i = 0; i < rows.length(); i++) {

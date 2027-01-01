@@ -23,6 +23,11 @@ jobs:
           ref: c1d03bd531d433309d08dc7f2fe48cee103efea0
           path: rotation
           persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 0b6714cba5b3dd344ac529f0e6b2e53cafb89f94
+          path: walk
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24.19.0
@@ -36,10 +41,10 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npx cap sync android
-          run=53195645542
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = 70b84c2768e6af23e7f95754bd6b1d2661562150
+          run=53203049858
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = f5636e72578d88e8e4ace60b861fd28d75d14473
           for attempt in {1..30}; do
-            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[]|select(.name=="sales-xray-android-21-test")|[.id,.digest]|@tsv')
+            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[]|select(.name=="sales-xray-android-22-test")|[.id,.digest]|@tsv')
             if [[ -n "$artifact" ]]; then break; fi
             sleep 15
           done
@@ -54,6 +59,9 @@ jobs:
           # Keep the same sign-in probe, document replacement and response fixtures as the control.
           src=apps/phone/android/app/src/dialer/androidTest
           cp -R "$GITHUB_WORKSPACE/harness/$src/." "$GITHUB_WORKSPACE/$src/"
+          for fixture in company.js pictures.js; do
+            cp "$GITHUB_WORKSPACE/walk/$src/assets/$fixture" "$GITHUB_WORKSPACE/$src/assets/walk-$fixture"
+          done
           tests="$src/java/com/authorityclosers/salesxray"
           sed 's/public class ScreenMatrixTest/public class RotationTest/' "$GITHUB_WORKSPACE/rotation/$tests/ScreenMatrixTest.java" > "$GITHUB_WORKSPACE/$tests/RotationTest.java"
           (cd android && JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon -PsxDialer testPlayDebugUnitTest :app:assemblePlayDebugAndroidTest)
@@ -138,6 +146,8 @@ jobs:
       matrix:
         include:
           - { api: 29, scenario: providers, batch: 1 }
+          - { api: 29, scenario: walk, batch: 97 }
+          - { api: 29, scenario: walk, batch: 101 }
           - { api: 36, scenario: turns, batch: 1 }
           - { api: 36, scenario: turns, batch: 2 }
           - { api: 36, scenario: turns, batch: 3 }
@@ -161,9 +171,9 @@ jobs:
         env:
           BATCH: ${{ matrix.batch }}
           API: ${{ matrix.api }}
-          NIGHT: "yes"
+          NIGHT: ${{ matrix.scenario == 'walk' && 'no' || 'yes' }}
           SCENARIO: ${{ matrix.scenario }}
-          FONT: "1.0"
+          FONT: ${{ matrix.scenario == 'walk' && '1.3' || '1.0' }}
           SIZE: 720x1280
           DPI: "320"
         run: bash ../../scripts/dialer-compatibility.sh
