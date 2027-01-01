@@ -471,7 +471,7 @@ public class DialerUpdateTest {
             + " && ['callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect','review','nativeSignIn'].every(k=>replies[k].ok===false)");
         js(PhoneBridge.delivery(SITE, oldPage, "{\"id\":\"stale\"}"));
         assertEquals("true", js("!replies.stale"));
-        assertNull(LocalChoiceTest.find(test, "1 recording was not sent"));
+        assertNull(LocalChoiceTest.find(test, "1 recording may not have been sent"));
         // Each new document restores the seller's page preference before painting.
         String theme = queuedLegacy() ? "dark" : "light";
         js("localStorage.setItem('sales-xray:theme','" + theme + "')");
@@ -491,7 +491,7 @@ public class DialerUpdateTest {
         SystemClock.sleep(500);
         assertEquals("true", js("!checks.some(p=>p.includes('bug-reports')||p.includes('feedback'))"));
         if (tracked) {
-            assertNull(LocalChoiceTest.find(test, "1 recording was not sent"));
+            assertNull(LocalChoiceTest.find(test, "1 recording may not have been sent"));
         } else {
             localPrompt(queuedLegacy());
         }
@@ -512,9 +512,9 @@ public class DialerUpdateTest {
     }
 
     private void localPrompt(boolean dark) throws Exception {
-        for (int i = 0; i < 80 && LocalChoiceTest.find(test, "1 recording was not sent") == null; i++)
+        for (int i = 0; i < 80 && LocalChoiceTest.find(test, "1 recording may not have been sent") == null; i++)
             SystemClock.sleep(150);
-        assertNotNull(LocalChoiceTest.find(test, "1 recording was not sent"));
+        assertNotNull(LocalChoiceTest.find(test, "1 recording may not have been sent"));
         SystemClock.sleep(500);
         assertEquals(dark, NightMode.dark(activity));
         assertEquals("true", js("document.documentElement.dataset.theme==='" + (dark ? "dark" : "light")

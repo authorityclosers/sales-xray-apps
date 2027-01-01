@@ -80,6 +80,17 @@ final class LocalCopies {
             if (row != null) kept.put(row);
         }
         SharedPreferences.Editor edit = store.edit().putString("items", kept.toString());
+        if (!retry) {
+            Map<String, Integer> counts = new java.util.HashMap<>();
+            for (Map.Entry<String, ?> entry : jobs.entrySet()) {
+                JSONObject job = job(entry);
+                if (job == null) continue;
+                String person = folderOwner(job);
+                if (!person.isEmpty()) counts.put(person, counts.getOrDefault(person, 0) + 1);
+            }
+            for (Map.Entry<String, Integer> entry : counts.entrySet())
+                edit.putLong("folder:" + entry.getKey(), entry.getValue());
+        }
         if (unlisted) edit.putBoolean("unlisted", true);
         else edit.remove("unlisted");
         if (!edit.commit()) throw new IllegalStateException("local_list");
@@ -94,12 +105,22 @@ final class LocalCopies {
         }
     }
 
+    static String folderOwner(JSONObject job) {
+        String scope = job.optString("identity");
+        String source = job.optString("source");
+        String state = job.optString("state");
+        if (!LeadDials.scoped(scope) || job.optBoolean("shared") || job.optLong("uploadedAt") > 0
+                || source.isEmpty() || source.startsWith("file:///") && source.contains("/files/shared/")
+                || !("waiting".equals(state) || "held".equals(state) || "uploading".equals(state))) return "";
+        return scope.substring(scope.indexOf(':') + 1);
+    }
+
     static JSONObject describe(String name, String source, long modified, Map<String, ?> jobs) {
         return describe(name, source, modified, jobs, true);
     }
 
     private static JSONObject describe(String name, String source, long modified, Map<String, ?> jobs, boolean discardSent) {
-        String owner = "";
+        String owner = "", lead = "";
         boolean conflict = false;
         long at = modified;
         boolean matched = false, confirmed = true;
@@ -108,18 +129,22 @@ final class LocalCopies {
             if (job == null || !source.equals(job.opt("source"))) continue;
             matched = true;
             String state = job.optString("state");
-            confirmed &= "analysing".equals(state) || "report_ready".equals(state) || "received".equals(state);
+            confirmed &= job.optLong("uploadedAt") > 0 || "analysing".equals(state) || "report_ready".equals(state) || "received".equals(state);
             if (job.optLong("stamp") > 0) at = job.optLong("stamp");
             String scope = job.optString("identity");
             if (LeadDials.scoped(scope)) {
                 if (!owner.isEmpty() && !owner.equals(scope)) conflict = true;
                 owner = scope;
+                if (job.opt("leadName") instanceof String) lead = job.optString("leadName").trim();
             }
         }
         if (conflict) owner = "";
         else if (discardSent && matched && confirmed) return null;
         try {
-            return new JSONObject().put("name", name).put("identity", owner).put("at", at);
+            JSONObject row = new JSONObject().put("name", name).put("identity", owner)
+                .put("at", owner.isEmpty() ? modified : at);
+            if (!owner.isEmpty() && !lead.isEmpty() && !lead.matches("[+0-9 ()-]+")) row.put("lead", lead);
+            return row;
         } catch (JSONException invalid) {
             throw new IllegalStateException(invalid);
         }
@@ -172,11 +197,34 @@ final class LocalCopies {
         if (rows == null) return files;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
-            if (row != null && (row.optString("identity").isEmpty() || belongs(row, person))
+            if (row != null && belongs(row, person)
                     && OsConstants.S_ISREG(mode(path(row)))) files.add(row);
         }
         return files;
     }
+
+    // Never expose a path, job, call time or action for an unassigned copy.
+    List<Long> lockedTimes() {
+        List<Long> times = new ArrayList<>();
+        if (store.contains("lockedSeen") || !OsConstants.S_ISDIR(mode(dir))) return times;
+        JSONArray rows = read();
+        if (rows != null) for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (!LeadDials.scoped(row.optString("identity"))) {
+                File file = path(row);
+                if (OsConstants.S_ISREG(mode(file))) times.add(file.lastModified());
+            }
+        }
+        return times;
+    }
+
+    long folderCount(String person) { return store.getLong("folder:" + person, 0); }
+
+    void acknowledge(String key) {
+        store.edit().putBoolean(key, true).apply();
+    }
+
+    void clearFolderCount(String person) { store.edit().remove("folder:" + person).apply(); }
 
     void later(String person, long now) {
         if (!store.edit().putLong("later:" + person, now + 86_400_000L).commit())
@@ -202,7 +250,7 @@ final class LocalCopies {
             JSONObject row = rows.optJSONObject(i);
             if (belongs(row, person)) remove(row);
         }
-        if (!store.edit().remove("later:" + person).commit()) throw new IllegalStateException("local_later");
+        if (!store.edit().remove("later:" + person).remove("folder:" + person).commit()) throw new IllegalStateException("local_later");
     }
 
     interface Document {

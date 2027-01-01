@@ -49,8 +49,28 @@ final class LocalChoice {
         if (!retired) Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
     }
 
+    private void notice(String heading, String text, Runnable acknowledge) {
+        dialog.setCancelable(false);
+        ((TextView) dialog.findViewById(R.id.local_title)).setText(heading);
+        ((TextView) dialog.findViewById(R.id.local_message)).setText(text);
+        dialog.findViewById(R.id.local_delete).setVisibility(View.GONE);
+        dialog.findViewById(R.id.local_later).setVisibility(View.GONE);
+        TextView ok = dialog.findViewById(R.id.local_save);
+        ok.setText("OK");
+        ok.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (retired) return;
+            acknowledge.run();
+            show();
+        });
+        display();
+    }
+
     void show() {
-        if (rows.isEmpty() || retired || activity.isFinishing() || activity.isDestroyed()) return;
+        if (retired || activity.isFinishing() || activity.isDestroyed()) return;
+        List<Long> locked = copies.lockedTimes();
+        long count = copies.folderCount(person);
+        if (rows.isEmpty() && locked.isEmpty() && count == 0) return;
         dialog = new Dialog(activity, NightMode.dark(activity)
             ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -63,12 +83,28 @@ final class LocalChoice {
         TextView delete = dialog.findViewById(R.id.local_delete);
         TextView later = dialog.findViewById(R.id.local_later);
         View save = dialog.findViewById(R.id.local_save);
-        title.setText(rows.size() == 1 ? "1 recording was not sent" : rows.size() + " recordings were not sent");
-        DateFormat date = DateFormat.getDateInstance(DateFormat.MEDIUM);
+        DateFormat date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT);
+        if (!locked.isEmpty()) {
+            StringBuilder datesOnly = new StringBuilder();
+            for (long time : locked) datesOnly.append("Shared on ").append(date.format(new Date(time))).append("\n");
+            notice(locked.size() == 1 ? "1 recording from the old version stays locked in this app"
+                : locked.size() + " recordings from the old version stay locked in this app",
+                datesOnly + "\nWe can't tell which seller shared it. It may still be in this phone's own recordings. "
+                    + "Removing the app deletes the locked copy.", () -> copies.acknowledge("lockedSeen"));
+            return;
+        }
+        if (count > 0) {
+            notice(count == 1 ? "1 more recording will not be uploaded" : count + " more recordings will not be uploaded",
+                (count == 1 ? "It is" : "They are") + " still in your phone's recordings folder.",
+                () -> copies.clearFolderCount(person));
+            return;
+        }
+        title.setText(rows.size() == 1 ? "1 recording may not have been sent" : rows.size() + " recordings may not have been sent");
         StringBuilder lines = new StringBuilder();
         for (JSONObject row : rows) {
             if (lines.length() > 0) lines.append('\n');
             lines.append(date.format(new Date(row.optLong("at"))));
+            if (row.has("lead")) lines.append(" · ").append(row.optString("lead"));
         }
         dates.setText(lines.toString());
         later.setOnClickListener(v -> later());
@@ -95,6 +131,10 @@ final class LocalChoice {
                 show();
             });
         });
+        display();
+    }
+
+    private void display() {
         dialog.show();
         dialog.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
     }

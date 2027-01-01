@@ -44,6 +44,31 @@ public class LocalCopiesTest {
         }
     }
 
+    @Test public void earlierReceiptAndDisplayName() throws Exception {
+        JSONObject job = new JSONObject().put("source", SOURCE).put("identity", "team:a")
+            .put("state", "held").put("leadName", "Example").put("stamp", 200);
+        assertEquals("Example", describe(Collections.singletonMap("job:a", job.toString())).getString("lead"));
+        assertNull(describe(Collections.singletonMap("job:a", job.put("uploadedAt", 123).toString())));
+        job.remove("uploadedAt");
+        job.remove("identity");
+        JSONObject locked = describe(Collections.singletonMap("job:a", job.toString()));
+        assertFalse(locked.has("lead"));
+        assertEquals(100, locked.getLong("at"));
+    }
+
+    @Test public void folderJobsBelongOnlyToTheirSeller() throws Exception {
+        JSONObject job = new JSONObject().put("source", "media:fixture");
+        for (String seller : new String[]{"a","ab"}) {
+            job.put("identity", "team:" + seller);
+            for (String state : new String[]{"waiting","uploading","held"})
+                assertEquals(seller, LocalCopies.folderOwner(job.put("state", state)));
+            assertEquals("", LocalCopies.folderOwner(job.put("state", "cancelled")));
+            assertEquals("", LocalCopies.folderOwner(job.put("state", "held").put("uploadedAt", 1)));
+            assertEquals("", LocalCopies.folderOwner(job.put("uploadedAt", 0).put("shared", true)));
+            job.remove("shared");
+        }
+    }
+
     @Test public void conflictingOwnersKeepOneUnassignedCopy() throws Exception {
         Map<String, String> jobs = new LinkedHashMap<>();
         for (String state : new String[]{"waiting", "received"}) {
