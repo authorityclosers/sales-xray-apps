@@ -25,18 +25,19 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-/** Run in a dedicated offline emulator process. Both history and HTTPS are in memory. */
+/** Use a fresh offline test install on API 29 or later. Both history and HTTPS are in memory. */
 public class DirectScanTest {
     private final Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
     private final SharedPreferences log = app.getSharedPreferences("sx_call_log", 0);
     private final SharedPreferences offers = app.getSharedPreferences("sx_recording_queue", 0);
     private static final List<ByteArrayOutputStream> posts = new ArrayList<>();
     private static Runnable onBook, onBatch, onRow;
-    private static String book;
+    private static String book, person;
     private Context fixture;
     private boolean stopped;
 
@@ -56,7 +57,7 @@ public class DirectScanTest {
                     @Override public InputStream getInputStream() {
                         boolean get = url.getPath().endsWith("/phone-book");
                         (get ? onBook : onBatch).run();
-                        String body = get ? "{\"person_id\":\"fixture\",\"numbers\":" + book + "}"
+                        String body = get ? "{\"person_id\":\"" + person + "\",\"numbers\":" + book + "}"
                             : "{\"logged\":1,\"calls\":[{\"log_id\":\"1\",\"lead_id\":\"lead\",\"event_id\":\"event\"}]}";
                         return new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8));
                     }
@@ -67,6 +68,7 @@ public class DirectScanTest {
 
     @Before public void start() {
         posts.clear();
+        person = "fixture-A";
         onBook = onBatch = onRow = () -> {};
         book = "[\"+916581234567\"]";
         assertTrue(log.edit().clear().putBoolean("on", true).putLong("since", 1).commit());
@@ -96,8 +98,17 @@ public class DirectScanTest {
         info.authority = "call_log";
         history.attachInfo(app, info);
         fixture = new ContextWrapper(app) {
+            @Override public int checkPermission(String permission, int pid, int uid) {
+                // Read only the in-memory provider, without a device grant.
+                if (android.Manifest.permission.READ_CALL_LOG.equals(permission)) return 0;
+                return super.checkPermission(permission, pid, uid);
+            }
             @Override public ContentResolver getContentResolver() { return ContentResolver.wrap(history); }
         };
+    }
+
+    @After public void stop() {
+        CallLogSync.setOn(app, false, "");
     }
 
     private void off() {
@@ -144,6 +155,25 @@ public class DirectScanTest {
         checkStop(0);
         assertFalse(log.contains("person"));
         assertEquals("never", log.getString("state", ""));
+    }
+
+    @Test public void secondBookKeepsItsCountry() throws Exception {
+        person = "fixture-B";
+        book = "[\"+6581234567\"]";
+        CallLogSync.run(fixture);
+        assertEquals(1, posts.size());
+        org.json.JSONArray calls = new JSONObject(posts.get(0).toString("UTF-8")).getJSONArray("calls");
+        assertEquals(1, calls.length());
+        assertEquals("0", calls.getJSONObject(0).getString("log_id"));
+        assertEquals("+6581234567", calls.getJSONObject(0).getString("number"));
+        assertEquals(15, calls.getJSONObject(0).getInt("duration_seconds"));
+    }
+
+    @Test public void multipleEntriesNeedManualSelection() {
+        book = "[\"+916581234567\",\"6581234567\"]";
+        CallLogSync.run(fixture);
+        assertEquals("ok", log.getString("state", ""));
+        assertTrue(posts.isEmpty());
     }
 
     @Test public void oneLeadPerNumber() throws Exception {
