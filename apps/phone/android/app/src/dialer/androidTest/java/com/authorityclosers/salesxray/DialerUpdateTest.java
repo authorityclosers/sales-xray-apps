@@ -230,6 +230,20 @@ public class DialerUpdateTest {
         waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function'");
     }
 
+    private android.graphics.Bitmap screenshot() {
+        // UiAutomation may return null while the display changes surfaces.
+        // Keep the same page open and require a real frame within ten seconds.
+        android.app.UiAutomation ui = test.getUiAutomation();
+        long deadline = SystemClock.uptimeMillis() + 10000;
+        android.graphics.Bitmap frame = ui.takeScreenshot();
+        while (frame == null && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(250);
+            frame = ui.takeScreenshot();
+        }
+        assertNotNull("No display frame from the emulator", frame);
+        return frame;
+    }
+
     @Test public void offlineStart() throws Exception {
         launch();
         waitFor("document.body.innerText.includes('Check your internet connection')");
@@ -251,8 +265,9 @@ public class DialerUpdateTest {
         assertEquals("Foreground window before offline capture", app.getPackageName(), owner);
         assertTrue(MainActivity.inFront);
         assertEquals("true", js("document.hasFocus()"));
-        android.graphics.Bitmap frame = ui.takeScreenshot();
-        assertNotNull(frame);
+        android.graphics.Bitmap frame = screenshot();
+        assertTrue(MainActivity.inFront);
+        assertEquals("true", js("document.hasFocus()"));
         File dir = app.getExternalFilesDir(null);
         try (java.io.FileOutputStream stream = new java.io.FileOutputStream(new File(dir, "offline.png"))) {
             assertTrue(frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream));
@@ -684,8 +699,8 @@ public class DialerUpdateTest {
         assertEquals(dark, NightMode.dark(activity));
         assertEquals("true", js("document.documentElement.dataset.theme==='" + (dark ? "dark" : "light")
             + "' && matchMedia('(prefers-color-scheme: dark)').matches===" + dark));
-        android.graphics.Bitmap frame = test.getUiAutomation().takeScreenshot();
-        assertNotNull(frame);
+        android.graphics.Bitmap frame = screenshot();
+        assertNotNull(LocalChoiceTest.find(test, "1 recording may not have been sent"));
         try (FileOutputStream stream = new FileOutputStream(new File(app.getExternalFilesDir(null), "choice.png"))) {
             assertEquals(720, frame.getWidth());
             assertTrue(frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream));
