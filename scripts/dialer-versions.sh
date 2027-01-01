@@ -34,8 +34,12 @@ import sys
 root = Path(sys.argv[1])
 with ZipFile(root / "original.apk") as original, ZipFile(root / "provider.apk") as dev:
     for name in original.namelist():
-        if name != "AndroidManifest.xml" and not name.startswith("META-INF/"):
-            assert original.read(name) == dev.read(name), name
+        if name.startswith("META-INF/"):
+            continue
+        expected = original.read(name)
+        if name in {"AndroidManifest.xml", "resources.arsc"}:
+            expected = expected.replace("org.bromite.webview\0".encode("utf-16le"), "com.android.webview\0".encode("utf-16le"))
+        assert expected == dev.read(name), name
 PYTHON
 adb install "$out/provider.apk"
 adb shell cmd webviewupdate set-webview-implementation com.android.webview
