@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+out="$RUNNER_TEMP"
+package=com.authorityclosers.salesxray
+sdk=${ANDROID_HOME:-$ANDROID_SDK_ROOT}
+image="system-images;android-$API;google_apis;x86_64"
+mkdir -p "$out"
+set +o pipefail
+yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$image" >/dev/null
+set -o pipefail
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n pictures -k "$image" -d pixel_6 --force -p "$ANDROID_AVD_HOME/pictures.avd" >/dev/null
+export PATH="$sdk/platform-tools:$PATH"
+mkdir observations
+status=0
+remote="/sdcard/Android/data/$package/files/real-screens"
+for trial in $(seq 1 10); do
+out=observations/$trial
+mkdir "$out"
+"$sdk/emulator/emulator" -avd pictures -wipe-data -timezone Asia/Kolkata -no-window -no-snapshot -no-boot-anim -gpu off -feature -Vulkan -no-audio -camera-back none -camera-front none -memory 3072 >"$out/emulator.txt" 2>&1 &
+emulator=$!
+booted=0
+for _ in $(seq 1 100); do
+  if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n' || true)" = 1 ]; then booted=1; break; fi
+  sleep 5
+done
+[ "$booted" = 1 ] || { tail -60 "$out/emulator.txt"; exit 1; }
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
+
+adb shell svc wifi disable
+adb shell svc data disable
+adb shell wm size "$SIZE"
+adb shell wm density "$DPI"
+adb shell settings put system font_scale "$FONT"
+adb shell cmd uimode night "$NIGHT"
+sleep 3
+adb logcat -b all -v threadtime > "$out/logcat.txt" 2>&1 &
+logger=$!
+adb shell dumpsys webviewupdate > "$out/webview.txt"
+adb install proof/universal.apk
+adb install android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk
+adb shell dumpsys package "$package" > "$out/installed.txt"
+timeout 95 adb shell am instrument -w -e class "$package.ScreenMatrixTest#firstFrame" \
+  "$package.test/androidx.test.runner.AndroidJUnitRunner" > "$out/result.txt" 2>&1 || true
+sleep 3
+timeout 10 adb shell dumpsys activity exit-info "$package" > "$out/exits.txt" || true
+timeout 10 adb shell dumpsys activity processes > "$out/processes.txt" || true
+timeout 10 adb shell dumpsys window > "$out/window.txt" || true
+timeout 10 adb shell dumpsys dropbox --print SYSTEM_TOMBSTONE > "$out/dropbox.txt" || true
+timeout 10 adb logcat -d -b crash > "$out/crash.txt" || true
+timeout 10 adb pull "$remote/." "$out" >/dev/null 2>&1 || true
+kill "$logger" 2>/dev/null || true
+wait "$logger" || true
+if grep -q '^OK (1 test)' "$out/result.txt" && test -s "$out/01-sign-in.png"; then
+    echo "Trial $trial passed"
+else
+    echo "Trial $trial stopped"
+    status=1
+    timeout 8 adb root > "$out/root.txt" 2>&1 || true
+    timeout 10 adb wait-for-device || true
+    timeout 15 adb pull /data/tombstones "$out/" >> "$out/root.txt" 2>&1 || true
+fi
+gzip "$out/logcat.txt"
+timeout 10 adb emu kill >/dev/null || true
+wait "$emulator" || true
+done
+exit "$status"

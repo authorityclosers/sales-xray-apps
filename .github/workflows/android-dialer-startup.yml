@@ -1,0 +1,62 @@
+name: Android cold starts
+on:
+  push:
+    branches: [feat/company-dialer-startup]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  starts:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 33, night: "no", font: "1.3" }
+          - { api: 36, night: "yes", font: "1.0" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Build the test harness and use the existing matching app
+        working-directory: apps/phone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx cap sync android
+          (cd android && JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon -PsxDialer :app:assemblePlayDebugAndroidTest)
+          gh run download 53166468070 -R "$GITHUB_REPOSITORY" -n sales-xray-android-14-test -D previous
+          curl --retry 3 -fsSL -o "$BUNDLETOOL" https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo "2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  $BUNDLETOOL" | sha256sum -c -
+          mkdir proof
+          bash ../../scripts/check-play-bundle.sh previous/app-play-release.aab proof --no-call-log
+          cmp previous/classes.txt proof/classes.txt
+          sha256sum previous/app-play-release.aab
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Ten fresh emulator starts
+        working-directory: apps/phone
+        env:
+          API: ${{ matrix.api }}
+          NIGHT: ${{ matrix.night }}
+          FONT: ${{ matrix.font }}
+          SIZE: 720x1280
+          DPI: "320"
+        run: bash ../../scripts/dialer-startup.sh
+      - name: Keep emulator observations
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: starts-${{ matrix.api }}
+          path: apps/phone/observations/
+          if-no-files-found: error
+          retention-days: 7

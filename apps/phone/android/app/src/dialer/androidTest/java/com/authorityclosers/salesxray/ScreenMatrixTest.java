@@ -156,6 +156,14 @@ public class ScreenMatrixTest {
         step(prompt, PROMPT + "===1");
     }
 
+    @Test public void firstFrame() throws Exception {
+        android.util.Log.i("FirstFrame", "launch " + android.os.Process.myPid());
+        start(false);
+        android.util.Log.i("FirstFrame", "await sign-in");
+        step("01-sign-in", "window.writes && " + LOGIN);
+        android.util.Log.i("FirstFrame", "captured");
+    }
+
     @Test public void journey() throws Exception {
         start(false);
         step("01-sign-in", "window.writes && " + LOGIN);
