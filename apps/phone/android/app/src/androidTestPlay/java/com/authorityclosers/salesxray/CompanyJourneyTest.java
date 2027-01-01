@@ -180,6 +180,94 @@ public class CompanyJourneyTest {
         assertTrue(CallLogSync.accept(c, tap(SCOPE), SCOPE));
     }
 
+    private final class Page implements AutoCloseable {
+        final ActivityScenario<HistoryPromptActivity> activity = ActivityScenario.launch(HistoryPromptActivity.class);
+        final java.util.concurrent.BlockingQueue<String> results = new java.util.concurrent.LinkedBlockingQueue<>();
+        android.webkit.WebView view;
+
+        Page() throws Exception {
+            activity.onActivity(a -> {
+                view = new android.webkit.WebView(a);
+                view.getSettings().setBlockNetworkLoads(true);
+                view.getSettings().setJavaScriptEnabled(true);
+                a.setContentView(view);
+                a.bridge = new PhoneBridge(a, view, null);
+                a.bridge.attach();
+                view.setWebChromeClient(new android.webkit.WebChromeClient() {
+                    @Override public void onReceivedTitle(android.webkit.WebView web, String title) {
+                        if (title.startsWith("result-")) results.add(title.substring(7));
+                    }
+                });
+                view.loadDataWithBaseURL(LeadAlerts.serverUrl(c) + "/", "<script>"
+                    + "SXPhone.addEventListener('message',e=>{const r=JSON.parse(e.data);"
+                    + "document.title='result-'+JSON.stringify(r)});document.title='result-ready';"
+                    + "</script>", "text/html", "UTF-8", null);
+            });
+            assertEquals("ready", results.poll(20, TimeUnit.SECONDS));
+        }
+
+        void send(String method, int id, String arguments) {
+            activity.onActivity(a -> view.evaluateJavascript(
+                "SXPhone.postMessage(JSON.stringify({id:'q" + id + "',method:'" + method + "',args:" + arguments + "}))", null));
+        }
+
+        JSONObject answer() throws Exception {
+            String result = results.poll(20, TimeUnit.SECONDS);
+            assertNotNull("Page response", result);
+            return new JSONObject(result);
+        }
+
+        void tapPositive(boolean tap) {
+            java.util.concurrent.atomic.AtomicBoolean shown = new java.util.concurrent.atomic.AtomicBoolean();
+            for (int n = 0; n < 200 && !shown.get(); n++) {
+                SystemClock.sleep(75);
+                activity.onActivity(a -> {
+                    android.app.Dialog dialog = a.bridge.currentPage();
+                    if (dialog == null || !dialog.isShowing()) return;
+                    shown.set(true);
+                    android.view.View button = dialog.findViewById(android.R.id.button1);
+                    assertTrue(button.getFilterTouchesWhenObscured());
+                    if (tap) button.performClick();
+                });
+            }
+            assertTrue("Native page", shown.get());
+        }
+
+        @Override public void close() { activity.close(); }
+    }
+
+    @Test public void pageSetupAndSessionChanges() throws Exception {
+        Fixture f = new Fixture();
+        f.rows = false;
+        environment("endpoint", f);
+        try (Page page = new Page()) {
+            page.send("callLogSetup", 1, "{on:true}");
+            page.tapPositive(false);
+            page.send("callLogSession", 2, "{}");
+            JSONObject cancelled = page.answer();
+            assertEquals("q1", cancelled.getString("id"));
+            assertEquals("cancelled", cancelled.getString("error"));
+            assertEquals("q2", page.answer().getString("id"));
+            assertFalse(CallLogSync.isOn(c));
+            page.send("callLogSetup", 3, "{on:true}");
+            page.tapPositive(true);
+            assertTrue(page.answer().getJSONObject("result").getBoolean("on"));
+            page.send("chooseSim", 4, "{}");
+            page.tapPositive(false);
+            page.send("chooseSim", 5, "{}");
+            assertEquals("q4", page.answer().getString("id"));
+            page.tapPositive(false);
+            page.send("callLogSignOut", 6, "{}");
+            assertEquals("q5", page.answer().getString("id"));
+            assertEquals("q6", page.answer().getString("id"));
+            assertFalse(CallLogSync.prefs(c).contains(CallLogSync.SESSION));
+            page.send("checkCallsNow", 7, "{}");
+            assertTrue(page.answer().getBoolean("ok"));
+            assertTrue(CallLogSync.prefs(c).contains(CallLogSync.SESSION));
+        } finally { environment("endpoint", null); }
+        CallLogSync.setOn(c, false, "");
+    }
+
     @Test public void firstStart() throws Exception {
         assertTrue(BuildConfig.COMPANY);
         assertTrue(AppUserAgent.current().endsWith(" SalesXrayCompany/1"));
@@ -193,18 +281,15 @@ public class CompanyJourneyTest {
         CallLogSync.run(c, 0, off);
         assertEquals(0, off.checks);
         CallLogSync.authorize(c, SCOPE);
-        AtomicReference<CompanyConsent.Yes> answer = new AtomicReference<>();
         Instrumentation test = InstrumentationRegistry.getInstrumentation();
-        try (ActivityScenario<HistoryPromptActivity> activity = ActivityScenario.launch(HistoryPromptActivity.class)) {
-            activity.onActivity(a -> {
-                android.app.Dialog page = CompanyConsent.show(a, "Team", SCOPE, LeadAlerts.serverUrl(c), yes -> {
-                    answer.set(yes);
-                    if (yes != null) CallLogSync.requestAccess(a, 1);
-                });
-                assertFalse(CallLogSync.isOn(c));
-                assertFalse(CallLogSync.hasAccess(c));
-                page.findViewById(android.R.id.button1).performClick();
-            });
+        Fixture endpoint = new Fixture();
+        endpoint.rows = false;
+        environment("endpoint", endpoint);
+        try (Page page = new Page()) {
+            page.send("callLogSetup", 1, "{on:true}");
+            page.tapPositive(true);
+            assertFalse(CallLogSync.isOn(c));
+            assertFalse(CallLogSync.hasAccess(c));
             boolean clicked = false;
             for (int i = 0; i < 100 && !clicked; i++) {
                 SystemClock.sleep(150);
@@ -220,9 +305,13 @@ public class CompanyJourneyTest {
             assertTrue("Call history question", clicked);
             for (int i = 0; i < 50 && !CallLogSync.hasAccess(c); i++) SystemClock.sleep(100);
             assertTrue(CallLogSync.hasAccess(c));
-        }
-        assertTrue(CallLogSync.accept(c, answer.get(), SCOPE));
-        assertFalse(CallLogSync.accept(c, answer.get(), SCOPE));
+            assertTrue(page.answer().getJSONObject("result").getBoolean("on"));
+        } finally { environment("endpoint", null); }
+        assertTrue(CallLogSync.isOn(c));
+        CallLogSync.setOn(c, false, "");
+        CompanyConsent.Yes once = tap(SCOPE);
+        assertTrue(CallLogSync.accept(c, once, SCOPE));
+        assertFalse(CallLogSync.accept(c, once, SCOPE));
         Fixture f = new Fixture();
         SystemClock.sleep(100);
         CallLogSync.run(c, 0, f);

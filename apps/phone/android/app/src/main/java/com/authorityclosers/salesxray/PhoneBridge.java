@@ -94,6 +94,44 @@ final class PhoneBridge {
     private volatile int setupGeneration;
     private CompanyConsent.Yes approval;
     private android.app.Dialog setupPage;
+    private JavaScriptReplyProxy setupReply;
+    private String setupId;
+    private final Runnable expireSetup = this::cancelSetup;
+
+    private void cancelSetup() {
+        setupGeneration++;
+        main.removeCallbacks(expireSetup);
+        if (setupPage != null) setupPage.dismiss();
+        setupPage = null;
+        if (setupReply != null) fail(setupReply, setupId, "cancelled");
+        else if (logReply != null) fail(logReply, logId, "cancelled");
+        setupReply = logReply = null;
+        approval = null;
+    }
+
+    private int beginSetup(JavaScriptReplyProxy proxy, String id) {
+        cancelSetup();
+        if (!BuildConfig.DIRECT) {
+            setupReply = proxy;
+            setupId = id;
+            main.postDelayed(expireSetup, 110_000);
+        }
+        return setupGeneration;
+    }
+
+    private void finishSetup(JavaScriptReplyProxy proxy, String id) {
+        if (proxy == setupReply && id != null && id.equals(setupId)) {
+            setupReply = null;
+            main.removeCallbacks(expireSetup);
+        }
+    }
+
+    void destroy() {
+        cancelSetup();
+        if (active == this) active = null;
+    }
+
+    android.app.Dialog currentPage() { return setupPage; }
     /** "Choose your recordings folder" (S8): Android's folder picker, and the page waiting on it. */
     private final ActivityResultLauncher<Uri> folderPicker;
     private JavaScriptReplyProxy folderReply;
@@ -653,22 +691,14 @@ final class PhoneBridge {
                     reply(reply, id, new JSONObject().put("opened", true));
                     break;
                 case "callLogSignOut":
-                    setupGeneration++;
-                    if (setupPage != null) setupPage.dismiss();
-                    if (logReply != null) fail(logReply, logId, "cancelled");
-                    logReply = null;
-                    approval = null;
+                    cancelSetup();
                     CallLogSync.signOut(activity);
                     if (BuildConfig.DIRECT) AutoCapture.stop(activity, CaptureRules.SIGNED_OUT);
                     AfterCallNotice.clear(activity);
                     reply(reply, id, new JSONObject().put("on", false));
                     break;
                 case "callLogSession":
-                    setupGeneration++;
-                    if (logReply != null) fail(logReply, logId, "cancelled");
-                    logReply = null;
-                    approval = null;
-                    if (setupPage != null) setupPage.dismiss();
+                    cancelSetup();
                     CallLogSync.sessionChanged(activity);
                     reply(reply, id, new JSONObject());
                     break;
@@ -679,7 +709,7 @@ final class PhoneBridge {
                 case "checkCallsNow": {
                     String asked = id;
                     if (!BuildConfig.DIRECT && "chooseSim".equals(method)) {
-                        companyPage(reply, asked, ++setupGeneration, true, false);
+                        companyPage(reply, asked, beginSetup(reply, asked), true, false);
                         break;
                     }
                     String choice = args.optString("id");
@@ -1024,11 +1054,7 @@ final class PhoneBridge {
      * Direct stops uploads. The call log distinguishes expiry from a confirmed sign-out.
      */
     private void pushReset() {
-        setupGeneration++;
-        if (logReply != null) {
-            fail(logReply, logId, "cancelled");
-            logReply = null;
-        }
+        cancelSetup();
         if (BuildConfig.DIRECT) AutoCapture.stop(activity, CaptureRules.SIGNED_OUT);
         CallLogSync.signInShown(activity);
         AfterCallNotice.clear(activity);
@@ -1105,10 +1131,13 @@ final class PhoneBridge {
     }
 
     /** Work calls logged by themselves (UX study item 5): call history access is asked for once. */
+    private int cancelForStop() {
+        cancelSetup();
+        return setupGeneration;
+    }
+
     private void callLogSetup(JavaScriptReplyProxy reply, String id, boolean on, String sim) {
-        final int generation = ++setupGeneration;
-        if (setupPage != null) setupPage.dismiss();
-        approval = null;
+        final int generation = on ? beginSetup(reply, id) : cancelForStop();
         if (on && !BuildConfig.DIRECT) {
             companyPage(reply, id, generation, CallLogSync.isOn(activity), true);
             return;
@@ -1211,6 +1240,7 @@ final class PhoneBridge {
                         setupPage = CompanyConsent.choose(activity, session.name,
                                 CallLogSync.prefs(activity).getBoolean(WorkSim.IDENTIFIED, false)
                                     ? WorkSim.stored(CallLogSync.prefs(activity)) : new JSONArray(), choice -> {
+                            if (generation != setupGeneration) return;
                             if (choice == null) { pageStatus(reply, id, !setup); return; }
                             io.execute(() -> {
                                 try {
@@ -1225,6 +1255,7 @@ final class PhoneBridge {
                         return;
                     }
                     setupPage = CompanyConsent.show(activity, session.name, session.scope, session.base, yes -> {
+                        if (generation != setupGeneration) return;
                         if (yes == null) { pageStatus(reply, id, false); return; }
                         if (!currentCompanyPage(generation, session)) { fail(reply, id, "unavailable"); return; }
                         if (!CallLogSync.hasAccess(activity)) {
@@ -1244,7 +1275,7 @@ final class PhoneBridge {
             try {
                 CompanySession fresh = CompanySession.verify(activity, false);
                 if (!yes.scope.equals(fresh.scope) || !fresh.current() || generation != setupGeneration) { fail(reply, id, "unavailable"); return; }
-                long insertion = new CallLogSource(activity).newestId();
+                long insertion = PhoneEnvironment.source(activity).newestId();
                 main.post(() -> {
                     if (!currentCompanyPage(generation, fresh) || !CallLogSync.acceptAt(activity, yes, fresh.scope, insertion)) {
                         fail(reply, id, "unavailable"); return;
@@ -1382,8 +1413,14 @@ final class PhoneBridge {
         } catch (JSONException ignored) {}
         int generation = setupGeneration;
         main.post(() -> {
-            if (generation != setupGeneration) return;
-            try { proxy.postMessage(message.toString()); }
+            finishSetup(proxy, id);
+            try {
+                if (generation != setupGeneration && message.optBoolean("ok")) {
+                    fail(proxy, id, "cancelled");
+                    return;
+                }
+                proxy.postMessage(message.toString());
+            }
             catch (RuntimeException pageGone) { /* The next page reads durable status. */ }
         });
     }
@@ -1397,8 +1434,14 @@ final class PhoneBridge {
         } catch (JSONException ignored) {}
         int generation = setupGeneration;
         main.post(() -> {
-            if (generation != setupGeneration) return;
-            try { proxy.postMessage(message.toString()); }
+            finishSetup(proxy, id);
+            try {
+                if (generation != setupGeneration && message.optBoolean("ok")) {
+                    fail(proxy, id, "cancelled");
+                    return;
+                }
+                proxy.postMessage(message.toString());
+            }
             catch (RuntimeException pageGone) { /* The next page reads durable status. */ }
         });
     }

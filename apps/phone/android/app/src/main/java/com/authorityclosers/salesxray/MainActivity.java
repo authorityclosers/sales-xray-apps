@@ -422,6 +422,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (phone != null) phone.destroy();
         if (updates != null) updates.stop();
         super.onDestroy();
     }

@@ -65,7 +65,14 @@ final class CompanyConsent {
         surface = dark ? 0xff1c1c1e : Color.WHITE;
         line = dark ? 0xff2a2a2d : 0xffe4e6eb;
         ground = dark ? 0xff0b0c0e : 0xfff7f8fa;
-        dialog = new Dialog(activity, dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+        dialog = new Dialog(activity, dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar) {
+            @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+                int mask = android.view.MotionEvent.FLAG_WINDOW_IS_OBSCURED;
+                if (android.os.Build.VERSION.SDK_INT >= 29) mask |= android.view.MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED;
+                if ((event.getFlags() & mask) != 0) { cancel(); return true; }
+                return super.dispatchTouchEvent(event);
+            }
+        };
         dialog.setTitle(title);
         ScrollView scroll = new ScrollView(activity);
         scroll.setFillViewport(true);
@@ -116,7 +123,14 @@ final class CompanyConsent {
         t.setFilterTouchesWhenObscured(true);
         t.setBackground(shape(primary ? teal : surface));
         ((LinearLayout.LayoutParams) t.getLayoutParams()).topMargin = dp(10);
-        t.setOnClickListener(v -> { if (dialog.isShowing()) tap.run(); });
+        t.setOnClickListener(v -> {
+            if (!dialog.isShowing() || activity.isFinishing() || activity.isDestroyed() || !v.isEnabled()) return;
+            if (activity instanceof androidx.lifecycle.LifecycleOwner &&
+                    !((androidx.lifecycle.LifecycleOwner) activity).getLifecycle().getCurrentState()
+                        .isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return;
+            v.setEnabled(false);
+            tap.run();
+        });
         return t;
     }
 
@@ -129,11 +143,12 @@ final class CompanyConsent {
         card.setPadding(pad, pad, pad, pad);
         ui.page.addView(card);
         ui.text(card, "Your work SIM", 18, ui.teal, true);
-        ui.text(card, "Sales XRay collects call history from your work SIM (number, time, length, in or out) to save calls with your company's leads, even when the app is closed or not in use. With two SIMs you then choose your work SIM. Until you choose, no call is saved or sent.", 16, ui.ink, false);
+        ui.text(card, "Sales XRay checks call history on all lines on this phone to save work SIM calls with your company's leads, even when the app is closed or not in use. This includes the number, time, length, direction and call type, including missed calls. With two SIMs you then choose your work SIM. Automatic logging waits for your choice.", 16, ui.ink, false);
         ui.text(card, "Who can see them", 18, ui.teal, true).setPadding(0, pad, 0, 0);
-        ui.text(card, "These calls are sent to " + company + ". You, owners, administrators, sales managers and viewers can see them.", 16, ui.ink, false);
+        ui.text(card, "Matching calls are sent to " + company + " when you are connected. You, and owners, administrators, sales managers and viewers with access to the lead, can see them.", 16, ui.ink, false);
         ui.text(card, "On this phone", 18, ui.teal, true).setPadding(0, pad, 0, 0);
-        ui.text(card, "Other calls are checked on this phone and never sent.", 16, ui.ink, false);
+        ui.text(card, "Calls with other numbers are checked on this phone and not sent. Matched calls wait on this phone while you stay signed in. Logging starts again from your next sign-in. Add earlier calls by hand.", 16, ui.ink, false);
+        ui.text(card, "Line IDs and recent use stay on this phone. We check calls from setup or your latest sign-in against the leads assigned to you at the time. We send check status and use matching calls for follow-up reminders.", 16, ui.ink, false);
         TextView policy = ui.text(ui.page, "Privacy policy", 15, ui.teal, true);
         policy.setMinHeight(ui.dp(48));
         policy.setGravity(Gravity.CENTER_VERTICAL);
@@ -142,20 +157,29 @@ final class CompanyConsent {
             try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(base + "/privacy"))); }
             catch (android.content.ActivityNotFoundException unavailable) { policy.setText(base + "/privacy"); }
         });
-        if (!CallLogSync.hasAccess(a)) ui.text(ui.page, "Android will ask for access to call history.", 14, ui.muted, false);
-        ui.action("Log work calls", true, () -> {
+        boolean blocked = PermissionAsks.anyBlocked(a, CallLogSync.wanted());
+        if (!CallLogSync.hasAccess(a)) ui.text(ui.page, blocked ? "Allow call history in phone settings, then return to setup."
+            : "Android may ask for access to call history.", 14, ui.muted, false);
+        ui.action(blocked ? "Open settings" : "Log work calls", true, () -> {
+            if (blocked) {
+                ui.dialog.cancel();
+                a.startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + a.getPackageName())));
+                return;
+            }
+            ui.dialog.setOnDismissListener(null);
             ui.dialog.dismiss();
             answer.accept(new Yes(scope, base));
         }).setId(android.R.id.button1);
         ui.action("Not now", false, ui.dialog::cancel).setId(android.R.id.button2);
-        ui.dialog.setOnCancelListener(d -> answer.accept(null));
+        ui.dialog.setOnDismissListener(d -> answer.accept(null));
         ui.dialog.show();
         return ui.dialog;
     }
 
     static Dialog choose(Activity a, String company, JSONArray lines, Consumer<String> answer) {
         CompanyConsent ui = new CompanyConsent(a, company, "Which SIM is for work?");
-        ui.text(ui.page, "Until you choose, no call is saved or sent.", 16, ui.ink, false);
+        ui.text(ui.page, "Choose the line you use for work. Logging on your new selection starts now. Line numbers below are labels, not SIM slots.", 16, ui.ink, false);
         RadioGroup options = new RadioGroup(a);
         options.setId(android.R.id.list);
         options.setBackground(ui.shape(ui.surface));
@@ -164,6 +188,7 @@ final class CompanyConsent {
             JSONObject row = lines.optJSONObject(i);
             if (row == null || row.optString("id").isEmpty()) continue;
             RadioButton option = new RadioButton(a);
+            option.setFilterTouchesWhenObscured(true);
             option.setId(View.generateViewId());
             option.setTag(row.optString("id"));
             option.setText(row.optString("label", "Line " + (i + 1)) + "  ·  Last used " +
@@ -172,11 +197,12 @@ final class CompanyConsent {
             option.setMinHeight(ui.dp(62));
             options.addView(option);
         }
-        if (options.getChildCount() == 0) ui.text(ui.page, "No recent calls found.", 16, ui.ink, true);
-        ui.text(ui.page, "Not here? Make one call with your work SIM, then check again.", 15, ui.muted, false);
+        if (options.getChildCount() == 0) ui.text(ui.page, "The phone hasn’t identified distinct lines yet.", 16, ui.ink, true);
+        ui.text(ui.page, "Make a call on each line, work SIM last. Reopen this page and check the times before choosing.", 15, ui.muted, false);
         TextView use = ui.action("Use this SIM", true, () -> {
             View checked = options.findViewById(options.getCheckedRadioButtonId());
             if (checked == null) return;
+            ui.dialog.setOnDismissListener(null);
             ui.dialog.dismiss();
             answer.accept((String) checked.getTag());
         });
@@ -185,7 +211,7 @@ final class CompanyConsent {
         use.setAlpha(.45f);
         options.setOnCheckedChangeListener((group, id) -> { use.setEnabled(id != -1); use.setAlpha(id == -1 ? .45f : 1); });
         ui.action("Not now", false, ui.dialog::cancel);
-        ui.dialog.setOnCancelListener(d -> answer.accept(null));
+        ui.dialog.setOnDismissListener(d -> answer.accept(null));
         ui.dialog.show();
         return ui.dialog;
     }

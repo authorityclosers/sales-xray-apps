@@ -18,6 +18,7 @@
     }
     var waiter = pending[message.id];
     if (!waiter) return;
+    clearTimeout(waiter.timer);
     delete pending[message.id];
     if (message.ok) waiter.resolve(message.result);
     else waiter.reject(new Error(message.error || "phone_error"));
@@ -25,7 +26,12 @@
   function call(method, args) {
     return new Promise(function (resolve, reject) {
       var id = "m" + ++counter;
-      pending[id] = { resolve: resolve, reject: reject };
+      var timer = setTimeout(function () {
+        if (!pending[id]) return;
+        delete pending[id];
+        reject(new Error("phone_timeout"));
+      }, method === "chooseSim" || method === "callLogSetup" ? 120000 : 30000);
+      pending[id] = { resolve: resolve, reject: reject, timer: timer };
       window.SXPhone.postMessage(
         JSON.stringify({ id: id, method: method, args: args || {} }),
       );
