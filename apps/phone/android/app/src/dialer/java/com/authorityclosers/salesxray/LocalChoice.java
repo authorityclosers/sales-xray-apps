@@ -70,7 +70,8 @@ final class LocalChoice {
         if (retired || activity.isFinishing() || activity.isDestroyed()) return;
         List<Long> locked = copies.lockedTimes();
         long count = copies.folderCount(person);
-        if (rows.isEmpty() && locked.isEmpty() && count == 0) return;
+        long notice = copies.notice();
+        if (rows.isEmpty() && locked.isEmpty() && count == 0 && notice == 0) return;
         dialog = new Dialog(activity, NightMode.dark(activity)
             ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -84,6 +85,15 @@ final class LocalChoice {
         TextView later = dialog.findViewById(R.id.local_later);
         View save = dialog.findViewById(R.id.local_save);
         DateFormat date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT);
+        if (notice != 0) {
+            List<String> kinds = new java.util.ArrayList<>();
+            if ((notice & 1) != 0) kinds.add("unsent problem reports or feedback");
+            if ((notice & 2) != 0) kinds.add("unfinished notes");
+            if ((notice & 4) != 0) kinds.add("unsent chat messages");
+            notice("Some unsent items from the old version could not be kept",
+                android.text.TextUtils.join(", ", kinds) + ".", () -> copies.acknowledge("noticeSeen"));
+            return;
+        }
         if (!locked.isEmpty()) {
             StringBuilder datesOnly = new StringBuilder();
             for (long time : locked) datesOnly.append("Shared on ").append(date.format(new Date(time))).append("\n");

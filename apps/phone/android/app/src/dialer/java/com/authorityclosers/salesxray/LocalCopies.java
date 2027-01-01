@@ -218,6 +218,8 @@ final class LocalCopies {
         return times;
     }
 
+    long notice() { return store.contains("noticeSeen") ? 0 : store.getLong("notice", 0); }
+
     long folderCount(String person) { return store.getLong("folder:" + person, 0); }
 
     void acknowledge(String key) {
