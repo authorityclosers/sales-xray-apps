@@ -213,11 +213,11 @@ final class CallTracker {
     private void readHistory(JSONObject call) {
         long started = call.optLong("startedMs");
         long ended = call.optLong("endedMs");
-        String digits = digits(call.optString("number"));
+        String number = call.optString("number");
         if (granted(activity, Manifest.permission.READ_CALL_LOG)) {
             long deadline = System.currentTimeMillis() + LOG_WAIT_MS;
             do {
-                long[] row = loggedCall(started, digits);
+                long[] row = loggedCall(started, number);
                 if (row != null) {
                     long seconds = row[0];
                     boolean talked = seconds > 0 && row[1] == CallLog.Calls.OUTGOING_TYPE;
@@ -278,7 +278,7 @@ final class CallTracker {
      * The call to this number since the call started, from the phone's history:
      * {talk seconds, type}. The outgoing row, or a declined or blocked one.
      */
-    private long[] loggedCall(long started, String digits) {
+    private long[] loggedCall(long started, String number) {
         String[] columns = { CallLog.Calls.NUMBER, CallLog.Calls.DURATION, CallLog.Calls.TYPE };
         try (
             Cursor cursor = activity
@@ -297,7 +297,7 @@ final class CallTracker {
                 if (
                     type != CallLog.Calls.OUTGOING_TYPE && type != CallLog.Calls.REJECTED_TYPE && type != CallLog.Calls.BLOCKED_TYPE
                 ) continue;
-                if (!sameNumber(digits, digits(cursor.getString(0)))) continue;
+                if (!sameNumber(number, cursor.getString(0))) continue;
                 return new long[] { cursor.getLong(1), type };
             }
         } catch (RuntimeException ignored) {
@@ -439,11 +439,9 @@ final class CallTracker {
         return raw == null ? "" : raw.replaceAll("\\D", "");
     }
 
-    /** The same number when the last ten digits match (so +91 and 0 prefixes don't matter). */
     static boolean sameNumber(String a, String b) {
-        if (a.isEmpty() || b.isEmpty()) return false;
-        int n = Math.min(10, Math.min(a.length(), b.length()));
-        return a.substring(a.length() - n).equals(b.substring(b.length() - n));
+        String key = CallLogRules.key(a);
+        return !key.isEmpty() && key.equals(CallLogRules.key(b));
     }
 
     private SharedPreferences prefs() {

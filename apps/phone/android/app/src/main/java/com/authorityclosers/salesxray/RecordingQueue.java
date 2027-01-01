@@ -151,7 +151,8 @@ final class RecordingQueue {
                 put(item, "seconds", entry.optLong("seconds"));
                 put(item, "direction", entry.optString("direction"));
                 JSONObject recording = entry.optJSONObject("recording");
-                put(item, "recording", recording == null ? JSONObject.NULL : recording);
+                // Keep the event for manual selection when the stored number is incomplete.
+                put(item, "recording", recording != null && CallLogRules.fullKey(entry.optString("key")) ? recording : JSONObject.NULL);
                 put(item, "looking", CallLogRules.stillLooking(entry, now));
                 items.put(item);
             }
@@ -203,7 +204,7 @@ final class RecordingQueue {
             String told = prefs(context).getString(NOTIFIED, "");
             for (int i = 0; i < queue.length(); i++) {
                 JSONObject entry = queue.optJSONObject(i);
-                if (entry.optJSONObject("recording") == null || CallLogRules.remembered(told, entry.optString("eventId"))) continue;
+                if (!CallLogRules.fullKey(entry.optString("key")) || entry.optJSONObject("recording") == null || CallLogRules.remembered(told, entry.optString("eventId"))) continue;
                 told = CallLogRules.remember(told, entry.optString("eventId"), USED_MAX);
                 fresh++;
             }

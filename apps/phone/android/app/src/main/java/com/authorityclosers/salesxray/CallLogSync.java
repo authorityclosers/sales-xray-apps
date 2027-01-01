@@ -286,7 +286,7 @@ final class CallLogSync {
 
         Response book = request("GET", base + "/v1/lead-desk/phone-book", base, cookies, null);
         if (book.code != 200 || book.body == null) return state(context, failure(book.code));
-        Map<String, String> numbers = new HashMap<>();
+        Map<String, String> numbers;
         String person;
         int[] workDays = new int[0];
         int workStart = 0;
@@ -307,12 +307,7 @@ final class CallLogSync {
                     workEnd = end;
                 }
             }
-            JSONArray list = json.getJSONArray("numbers");
-            for (int i = 0; i < list.length(); i++) {
-                String number = list.optString(i);
-                String key = CallLogRules.key(number);
-                if (key.length() >= 6) numbers.put(key, number);
-            }
+            numbers = CallLogRules.phoneBook(json.getJSONArray("numbers"));
         } catch (JSONException error) {
             return state(context, "error");
         }
@@ -366,7 +361,8 @@ final class CallLogSync {
                 String key = CallLogRules.key(cursor.getString(1));
                 // A number that is not a lead's never leaves the phone. A real
                 // conversation with one is kept here to offer "Save as lead?".
-                String number = key.length() >= 6 ? numbers.get(key) : null;
+                String number = numbers.get(key);
+                if (number == null && numbers.containsKey(key)) continue; // More than one lead.
                 if (number == null) {
                     if (CallLogRules.worthSaving(key, direction, cursor.getLong(3), notLeads)) {
                         unknown = CallLogRules.keepUnknown(unknown, cursor.getString(1), key, date, direction, cursor.getLong(3), now, UNKNOWN_KEEP_MS, UNKNOWN_MAX);
