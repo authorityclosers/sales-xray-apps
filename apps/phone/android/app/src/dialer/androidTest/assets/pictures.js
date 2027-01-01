@@ -24,15 +24,22 @@
       test_data: true
     };
   });
-  const lead = leads[0];
-  const detail = { lead, phone: lead.phone, email: null, owner_reason: null, next_action_note: null,
+  const empty = { email: null, owner_reason: null, next_action_note: null,
     fields: [], source_fields: [], events: [], can_edit: true, can_assign: false, reps: [], call_mode: "phone" };
   const base = "/v1/lead-desk";
-  const first = base + "/leads/" + lead.lead_id;
   const calls = leads.slice(1, 3).map((row, i) => ({
     id: "example-" + i, leadId: row.lead_id, name: row.name, company: null,
     stage: row.stage_label, seller: null, at: at(i ? -48 : -19), direction: "outgoing",
     seconds: i ? 0 : 253, outcome: i ? "unanswered" : "connected", ask: false, attach: false
+  }));
+  const details = new Map(leads.map(lead => {
+    const events = calls.filter(call => call.leadId === lead.lead_id).map(call => ({
+      kind: "call", event_id: call.id, at: call.at, actor_name: "Seller", actor_person_id: "member",
+      direction: call.direction, via: "phone", duration_seconds: call.seconds,
+      confirmation: "manual", connected: call.outcome === "connected",
+      outcome: call.outcome === "connected" ? "connected" : "not_connected"
+    }));
+    return [base + "/leads/" + lead.lead_id, {...empty, lead, phone: lead.phone, events}];
   }));
   window.fetch = async (input, options) => {
     const path = new URL(input.url || input, location.href).pathname.replace(/\/$/, "");
@@ -74,7 +81,7 @@
         return json({...desk, me:{...desk.me,person_id:"alternate",name:"Alternate"}, queue:[other]});
       }
       if (path === base + "/leads") return json({leads:[other],total:1,next_offset:null});
-      if (path === base + "/leads/" + other.lead_id) return json({...detail,lead:other,phone:other.phone,events:[]});
+      if (path === base + "/leads/" + other.lead_id) return json({...empty,lead:other,phone:other.phone,events:[]});
       if (path.startsWith(base + "/leads/")) return json({},404);
       return fallback(input,options);
     }
@@ -95,9 +102,14 @@
     if (path === base + "/sides") return json({ inbound: { leads: 6, new: 2, to_call: 3, follow_ups: 3 },
       cold: { imported: 0, unworked: 0, attempted: 0 } });
     if (path === base + "/leads") return json({ leads, total: leads.length, next_offset: null });
-    if (path === first) return json(detail);
+    if (!path.startsWith(base + "/leads/")) return fallback(input, options);
+    const resource = path.split("/").slice(0, 5).join("/");
+    const detail = details.get(resource);
+    if (!detail) return json({}, 404);
+    const {lead} = detail;
+    if (path === resource) return json(detail);
     const confirming = detail.events.find(event => event.kind === "call" &&
-      path === first + "/calls/" + event.event_id + "/confirmation");
+      path === resource + "/calls/" + event.event_id + "/confirmation");
     if (confirming && confirming.confirmation === "not_confirmed") {
       const body = JSON.parse(options.body);
       window.writes.push({ path, body });
@@ -105,7 +117,7 @@
         outcome: body.connected ? "connected" : "not_connected" });
       return json(detail);
     }
-    if (path === first + "/calls/phone" || path === first + "/dispose") {
+    if (path === resource + "/calls/phone" || path === resource + "/dispose") {
       const body = JSON.parse(options.body);
       window.writes.push({ path, body });
       lead.revision++;

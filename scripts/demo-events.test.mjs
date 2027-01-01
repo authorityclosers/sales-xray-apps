@@ -38,3 +38,36 @@ test("a dial and a hand entry have separate call evidence", async () => {
     assert.equal(saved.events[0].duration_seconds, null);
   }
 });
+
+test("all six lead pages and both Calls rows open their own history", async () => {
+  const window = {};
+  const context = {window, crypto, URL, Response, location: {href: "https://example.invalid/"},
+    sessionStorage: {getItem: () => "active"}, navigator: {}};
+  for (const name of ["company", "pictures"]) {
+    const file = new URL("../apps/phone/android/app/src/dialer/androidTest/assets/" + name + ".js", import.meta.url);
+    vm.runInNewContext(readFileSync(file, "utf8"), context);
+  }
+  const get = async path => {
+    const response = await window.fetch("/v1/lead-desk" + path);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const {leads} = await get("/leads");
+  const {calls} = await get("/company-calls");
+  assert.equal(leads.length, 6);
+  assert.equal(calls.length, 2);
+  for (const lead of leads) {
+    const detail = await get("/leads/" + lead.lead_id);
+    assert.deepEqual(detail.lead, lead);
+    assert.equal(detail.phone, lead.phone);
+    assert.equal(detail.events.length, lead.calls);
+  }
+  for (const call of calls) {
+    const detail = await get("/leads/" + call.leadId);
+    assert.equal(detail.lead.name, call.name);
+    assert.equal(detail.events[0].at, call.at);
+    assert.equal(detail.events[0].event_id, call.id);
+    assert.equal(detail.events[0].connected, call.outcome === "connected");
+  }
+  assert.equal(window.writes.length, 0);
+});

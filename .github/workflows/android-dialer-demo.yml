@@ -37,6 +37,7 @@ jobs:
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           npm ci --ignore-scripts --no-audit --no-fund
           npx cap sync android
+          node --test ../../scripts/demo-events.test.mjs
           node ../../scripts/dialer-web.mjs "$GITHUB_WORKSPACE/platform"
           bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
           node ../../scripts/dialer-assets.mjs "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web
