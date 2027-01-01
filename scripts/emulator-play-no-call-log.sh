@@ -65,6 +65,7 @@ done
 adb shell pm clear "$package"
 version=journey
 exercise failedNativeSave NativeSaveTest
+exercise failedDialSave NativeSaveTest
 adb shell pm clear "$package"
 exercise failedCleanup
 adb shell pm clear "$package"

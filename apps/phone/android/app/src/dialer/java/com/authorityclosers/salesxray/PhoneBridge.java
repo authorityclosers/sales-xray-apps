@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebView;
+import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -53,9 +54,19 @@ final class PhoneBridge {
     }
 
     void onResume() {
-        calls.returned();
+        try {
+            calls.returned();
+        } catch (RuntimeException unavailable) {
+            // A failed commit can still leave the returned start in memory.
+            saveFailed();
+        }
         // Each page must ask for its own account. Never broadcast another seller's result.
         signal("resume");
+    }
+
+    private void saveFailed() {
+        Toast.makeText(activity.getApplicationContext(),
+            "Couldn’t save changes on this phone. Check available storage.", Toast.LENGTH_LONG).show();
     }
 
     static void signalActive(String event) {
@@ -164,7 +175,7 @@ final class PhoneBridge {
         }
     }
 
-    private void handle(String raw, Consumer<String> reply) {
+    void handle(String raw, Consumer<String> reply) {
         String id = null;
         try {
             JSONObject message = new JSONObject(raw);
@@ -218,7 +229,13 @@ final class PhoneBridge {
                     reply(reply, id, calls.last(args.optString("identity"), args.optString("leadId")));
                     break;
                 case "forgetCall":
-                    calls.forget(args.optString("identity"), args.optString("leadId"), args.optString("appCallId"));
+                    try {
+                        calls.forget(args.optString("identity"), args.optString("leadId"), args.optString("appCallId"));
+                    } catch (RuntimeException unavailable) {
+                        saveFailed();
+                        fail(reply, id, "failed");
+                        break;
+                    }
                     reply(reply, id, new JSONObject());
                     break;
                 case "callLogHealth":
