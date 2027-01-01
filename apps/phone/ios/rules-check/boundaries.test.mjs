@@ -12,9 +12,11 @@ const script = name => phone.split("static let " + name + ' = """')[1].split('""
 
 test("block third-party requests and local telemetry before loading company pages", () => {
   const list = JSON.parse(script("contentRules"));
+  // WebKit content rules support a subset of JavaScript regular expressions.
+  for (const rule of list) assert.doesNotMatch(rule.trigger["url-filter"], /[|()]/);
   assert.ok(list.some(rule => rule.action.type === "block" && rule.trigger["load-type"]?.includes("third-party")
     && rule.trigger["url-filter"] === ".*"));
-  for (const url of ["/v1/telemetry/events", "/v1/telemetry/taxonomy", "/clarity/tag/", "/replay/upload", "/analytics/send"]) {
+  for (const url of ["/v1/telemetry/events", "/v1/telemetry/taxonomy", "/clarity/tag/", "/replay/upload", "/analytics/send", "/tracking/events"]) {
     assert.ok(list.some(rule => rule.action.type === "block" && !rule.trigger["load-type"] &&
       new RegExp(rule.trigger["url-filter"]).test(url)), url);
   }

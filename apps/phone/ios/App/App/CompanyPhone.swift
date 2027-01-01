@@ -96,7 +96,10 @@ enum CompanyPhone {
     [
       {"trigger":{"url-filter":".*","load-type":["third-party"]},"action":{"type":"block"}},
       {"trigger":{"url-filter":"/v1/telemetry"},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"/(analytics|clarity|replay|tracking)/"},"action":{"type":"block"}}
+      {"trigger":{"url-filter":"/analytics/"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"/clarity/"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"/replay/"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"/tracking/"},"action":{"type":"block"}}
     ]
     """
 

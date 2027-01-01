@@ -134,6 +134,15 @@ final class QuietCancelledLoads: NSObject, WKNavigationDelegate {
 
     private var protectedLoads = false
 
+    private func checkpoint(_ name: String) {
+        #if targetEnvironment(simulator)
+        guard CommandLine.arguments.contains("--check-company-phone") else { return }
+        let marker = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("company-phone-" + name)
+        try? Data().write(to: marker)
+        #endif
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, action.targetFrame?.isMainFrame != false else {
@@ -149,7 +158,11 @@ final class QuietCancelledLoads: NSObject, WKNavigationDelegate {
             UIApplication.shared.open(url)
             return
         }
-        guard SignInRules.allowsNavigation(url) else { decisionHandler(.cancel); return }
+        guard SignInRules.allowsNavigation(url) else {
+            checkpoint("route-blocked")
+            decisionHandler(.cancel)
+            return
+        }
         if url.path == "/help", let help = URL(string: "/help/your-data", relativeTo: url) {
             decisionHandler(.cancel)
             webView.load(URLRequest(url: help.absoluteURL))
@@ -168,19 +181,24 @@ final class QuietCancelledLoads: NSObject, WKNavigationDelegate {
             encodedContentRuleList: CompanyPhone.contentRules) { rules, _ in
             guard let rules else {
                 decisionHandler(.cancel)
-                webView.loadHTMLString("<p>Couldn’t open the app. Close it and try again.</p>", baseURL: nil)
+                self.checkpoint("rules-failed")
+                if let offline = URL(string: "capacitor://localhost/offline.html") {
+                    webView.load(URLRequest(url: offline))
+                }
                 return
             }
             webView.configuration.userContentController.add(rules)
             self.protectedLoads = true
+            self.checkpoint("protected")
             _ = proceed()
         }
     }
 
     #if targetEnvironment(simulator)
-    // Check the installed WebKit bridge as well as the standalone rules. Only a
-    // success marker leaves the page, never its URL, content or credentials.
+    // Check the installed WebKit bridge as well as the standalone rules. Only
+    // fixed checkpoints leave the page, never its URL, content or credentials.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        checkpoint("finished")
         inner.webView?(webView, didFinish: navigation)
         guard CommandLine.arguments.contains("--check-company-phone"),
               let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return }
@@ -193,14 +211,13 @@ final class QuietCancelledLoads: NSObject, WKNavigationDelegate {
             """, arguments: ["expected": CompanyPhone.applicationName(nil, version: version)],
             in: nil, in: .page) { result in
                 guard case .success(let value) = result, value as? Bool == true else { return }
-                let marker = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent("company-phone-ok")
-                try? Data().write(to: marker)
+                self.checkpoint("ok")
             }
     }
     #endif
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        checkpoint("committed")
         phone.reset()
         inner.webView?(webView, didCommit: navigation)
     }
@@ -216,12 +233,14 @@ final class QuietCancelledLoads: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let failure = error as NSError
         if SignInRules.isCancelledLoad(domain: failure.domain, code: failure.code) { return }
+        checkpoint("load-failed")
         inner.webView?(webView, didFailProvisionalNavigation: navigation, withError: error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         let failure = error as NSError
         if SignInRules.isCancelledLoad(domain: failure.domain, code: failure.code) { return }
+        checkpoint("load-failed")
         inner.webView?(webView, didFail: navigation, withError: error)
     }
 }

@@ -42,6 +42,9 @@ capture() (
       END { exit !running }'
   done
   data=$(xcrun simctl get_app_container "$device" "$bundle" data)
+  for check in protected committed finished rules-failed route-blocked load-failed ok; do
+    if test -f "$data/Library/Caches/company-phone-$check"; then echo "WebKit $check"; fi
+  done
   test -f "$data/Library/Caches/company-phone-ok"
   echo "Verified the company user agent and phone bridge on $size"
 )
