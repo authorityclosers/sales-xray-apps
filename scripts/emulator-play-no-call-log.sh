@@ -13,7 +13,7 @@ set -o pipefail
 export ANDROID_AVD_HOME="$HOME/.android/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n nocalllog -k "$image" -d pixel_6 --force -p "$ANDROID_AVD_HOME/nocalllog.avd" >/dev/null
-"$sdk/emulator/emulator" -avd nocalllog -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none -memory 3072 >"$out/emulator.txt" 2>&1 &
+"$sdk/emulator/emulator" -avd nocalllog -no-window -no-snapshot -no-boot-anim -gpu off -feature -Vulkan -no-audio -camera-back none -camera-front none -memory 3072 >"$out/emulator.txt" 2>&1 &
 export PATH="$sdk/platform-tools:$PATH"
 booted=0
 for _ in $(seq 1 100); do
@@ -27,8 +27,9 @@ adb shell settings put global animator_duration_scale 0
 
 adb shell svc wifi disable
 adb shell svc data disable
-adb shell wm size 1080x2240
-adb shell wm density 480
+# A 360 dp wide phone without host Vulkan rendering during repeated WebView restarts.
+adb shell wm size 720x1494
+adb shell wm density 320
 adb shell settings put system font_scale 1.3
 adb logcat -b crash -c
 requested() { adb shell dumpsys package "$package" | sed -n '/requested permissions:/,/install permissions:/p'; }
@@ -68,7 +69,7 @@ adb shell am force-stop "$package"
 exercise differentSeller
 adb shell am force-stop "$package"
 adb logcat -c
-adb logcat -s DialerJourney:I > "$out/restart-stages.txt" &
+adb logcat -v brief -s DialerJourney:I > "$out/restart-stages.txt" &
 trace=$!
 (
   sleep 14
