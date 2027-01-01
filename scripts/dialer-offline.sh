@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Same package, same runner signature, two earlier versions and the candidate release APK.
+# Compare offline behavior on two debug builds with identical pages.
 set -euo pipefail
 out=evidence
 package=com.authorityclosers.salesxray
@@ -33,13 +33,27 @@ adb shell settings put system font_scale 1.3
 adb logcat -b crash -c
 adb install test.apk
 adb shell dumpsys webviewupdate > "$out/webview.txt"
-for version in control updated; do
+sha256sum control.apk updated.apk test.apk > "$out/hashes.txt"
+result=0
+for version in updated control; do
   adb install -r "$version.apk"
   adb shell pm clear "$package"
   adb logcat -c
+  adb logcat -v threadtime -s OfflineProbe:I AndroidRuntime:E chromium:W ActivityManager:I DEBUG:F TestRunner:I Capacitor:W > "$out/$version.log" &
+  logger=$!
+  status=0
   timeout 100 adb shell am instrument -w -e class "$package.DialerUpdateTest#offlineNavigation" \
-    "$package.test/androidx.test.runner.AndroidJUnitRunner" > "$out/$version.txt"
-  adb logcat -d -v brief | grep -Ei 'chromium|FATAL|AndroidRuntime|Capacitor|WebView' > "$out/$version.log" || true
+    "$package.test/androidx.test.runner.AndroidJUnitRunner" > "$out/$version.txt" || status=$?
+  echo "$status" > "$out/$version.status"
+  if [ "$status" -ne 0 ]; then
+    result=1
+    timeout 10 adb shell dumpsys activity top > "$out/$version-top.txt" || true
+    timeout 10 adb shell dumpsys activity exit-info "$package" > "$out/$version-exit.txt" || true
+  fi
+  kill "$logger" 2>/dev/null || true
+  adb pull "/sdcard/Android/data/$package/files/retry.png" "$out/$version.png" || true
+  adb shell am force-stop "$package"
 done
 grep -F 'Native retry after a failed navigation' "$out/control.txt"
 grep -F 'OK (1 test)' "$out/updated.txt"
+exit "$result"

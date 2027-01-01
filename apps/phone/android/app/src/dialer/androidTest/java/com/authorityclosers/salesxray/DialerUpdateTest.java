@@ -157,13 +157,17 @@ public class DialerUpdateTest {
     }
 
     @Test public void offlineNavigation() throws Exception {
+        android.util.Log.i("OfflineProbe", "launch");
         launch();
+        android.util.Log.i("OfflineProbe", "dashboard");
         waitFor("document.body.innerText.includes('Check your internet connection')");
         // Failed API calls and blocked links must leave the embedded page usable.
+        android.util.Log.i("OfflineProbe", "blocked route");
         js("location.assign('/growth/')");
         SystemClock.sleep(500);
         assertEquals("true", js("location.pathname==='/dashboard/' && typeof SXPhone.callLogHealth==='function'"));
         java.util.concurrent.atomic.AtomicBoolean raw = new java.util.concurrent.atomic.AtomicBoolean();
+        android.util.Log.i("OfflineProbe", "dashboard still active");
         android.app.UiAutomation ui = test.getUiAutomation();
         ui.setOnAccessibilityEventListener(event -> {
             String text = event.getText() + " " + event.getContentDescription();
@@ -173,16 +177,28 @@ public class DialerUpdateTest {
             // Sign-in completion is a network document, even with an embedded shell.
             test.runOnMainSync(() -> {
                 assertTrue(web.isShown());
+                android.util.Log.i("OfflineProbe", "request network page");
                 web.getSettings().setBlockNetworkLoads(true);
                 web.loadUrl(SITE + "/auth/complete?auth_result=failed");
             });
+            android.util.Log.i("OfflineProbe", "waiting for retry");
             android.view.View[] retry = new android.view.View[1];
             for (int i = 0; i < 100 && retry[0] == null; i++) {
                 SystemClock.sleep(100);
                 test.runOnMainSync(() -> retry[0] = activity.findViewById(R.id.webview_retry));
             }
+            android.util.Log.i("OfflineProbe", "retry present: " + (retry[0] != null));
             assertNotNull("Native retry after a failed navigation", retry[0]);
             test.waitForIdleSync();
+            android.util.Log.i("OfflineProbe", "check native screen");
+            SystemClock.sleep(400);
+            android.graphics.Bitmap frame = ui.takeScreenshot();
+            assertNotNull(frame);
+            try (java.io.FileOutputStream output = new java.io.FileOutputStream(new File(app.getExternalFilesDir(null), "retry.png"))) {
+                assertTrue(frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output));
+            } finally {
+                frame.recycle();
+            }
             Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
             test.runOnMainSync(() -> {
                 assertFalse(web.isShown());
@@ -191,11 +207,14 @@ public class DialerUpdateTest {
                 assertTrue(message.isShown() && message.getText().toString().contains("Check your internet connection"));
                 assertTrue(retry[0].isShown() && retry[0].performClick());
             });
+            android.util.Log.i("OfflineProbe", "waiting for recreation");
             MainActivity again = (MainActivity) test.waitForMonitorWithTimeout(monitor, 15000);
+            android.util.Log.i("OfflineProbe", "recreated");
             assertNotNull(again);
             assertNotSame(activity, again);
             test.runOnMainSync(() -> web = again.getBridge().getWebView());
             waitFor("location.pathname==='/dashboard/' && document.body.innerText.includes('Check your internet connection')");
+            android.util.Log.i("OfflineProbe", "dashboard restored");
             assertFalse("System error text", raw.get());
         } finally {
             ui.setOnAccessibilityEventListener(null);
