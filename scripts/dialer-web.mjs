@@ -199,13 +199,14 @@ edit(sheet, "  const outcomeEl = detail ? (", `  useBackClose(!!byHand && wrappi
 
 // Capture the confirmed seller before the server ends the session. Only a successful
 // deletion restarts through the phone's preparation page, after outstanding writes.
-edit("leads/native-phone.ts", "export async function forgetCall(", `export function accountClosed(person: string) {
-  return ask("accountClosed", { person }, 8000);
+edit("leads/native-phone.ts", "export async function forgetCall(", `export function accountClosed(person: string, ready = false) {
+  return ask("accountClosed", { person, ready }, 5000);
 }
 
 export async function forgetCall(`);
 edit("account-delete.tsx", 'import { forgetPerson } from "./shell/forget-device";', `import { forgetPerson } from "./shell/forget-device";
 import { accountClosed } from "./leads/native-phone";
+import { forgetTyped } from "./leads/typed-text";
 import { writesMirrored } from "./sync/write-queue";
 import { useWorkspaceAccess } from "./workspace-access";`);
 edit("account-delete.tsx", "  const [typed, setTyped]", `  const access = useWorkspaceAccess();
@@ -214,8 +215,13 @@ edit("account-delete.tsx", "  const [typed, setTyped]", `  const access = useWor
 edit("account-delete.tsx", 'if (step.state !== "ready" || sending) return;', 'if (step.state !== "ready" || sending || !person) return;');
 edit("account-delete.tsx", 'disabled={!matches || sending}', 'disabled={!matches || sending || !person}');
 edit("account-delete.tsx", "      if (response.ok) {", "      if (response.ok && (await response.clone().json()).closed === true) {");
-edit("account-delete.tsx", "        await forgetPerson();", `        await Promise.allSettled([forgetPerson(), writesMirrored()]);
-        if (await accountClosed(person).then(() => true, () => false)) return;`);
+edit("account-delete.tsx", "        await forgetPerson();", `        forgetTyped();
+        const marked = accountClosed(person).then(() => true, () => false);
+        await Promise.race([
+          Promise.allSettled([forgetPerson(), writesMirrored()]),
+          new Promise<void>(resolve => window.setTimeout(resolve, 5000)),
+        ]);
+        if (await marked && await accountClosed(person, true).then(() => true, () => false)) return;`);
 
 // This export uses the contact page for help. Neither shell loads the report
 // sheet (including shake, attachments and queued sends).
@@ -326,3 +332,22 @@ edit(guard, "      setCallAccount(null);", `      observer.disconnect();
       document.removeEventListener("visibilitychange", checkLocal);
       localPage("");
       setCallAccount(null);`);
+
+// Use the same alert lifecycle for confirmed company sessions as the main shell.
+edit(work, 'import { AfterCallGuard } from "./after-call-guard";', `import { AfterCallGuard } from "./after-call-guard";
+import { PushKeeper } from "./push-keeper";`);
+edit(work, "      <AfterCallGuard", `      <PushKeeper accountKey={key} />
+      <AfterCallGuard`);
+edit("leads/native-phone.ts", "export async function pushStatus()", `export function pushReset() {
+  return ask("pushReset", {}, 3000).catch(() => undefined);
+}
+
+export async function pushStatus()`);
+edit("account-navigation.tsx", 'import { forgetTyped } from "./leads/typed-text";', `import { forgetTyped } from "./leads/typed-text";
+import { pushReset } from "./leads/native-phone";`);
+edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([forgetPerson(), pushReset()]);");
+
+// A mirror unavailable during preparation may not rejoin later in the session.
+edit("sync/write-queue.ts", "      const request = indexedDB.open(MIRROR_DB, 1);",
+  `      if (window.localStorage.getItem("sx.dialer.mirror-off")) return resolve(null);
+      const request = indexedDB.open(MIRROR_DB, 1);`);

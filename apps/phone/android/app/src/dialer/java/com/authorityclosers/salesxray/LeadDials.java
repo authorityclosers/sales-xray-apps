@@ -44,7 +44,14 @@ final class LeadDials {
         JSONArray rows = read();
         String id = UUID.randomUUID().toString();
         rows.put(start(scope, lead, id, System.currentTimeMillis()));
-        write(rows);
+        try {
+            write(rows);
+        } catch (RuntimeException failed) {
+            // SharedPreferences can publish the change in memory even on a failed commit.
+            rows.remove(rows.length() - 1);
+            prefs.edit().putString("rows", rows.toString()).commit();
+            throw failed;
+        }
         try {
             activity.startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)));
         } catch (RuntimeException error) {
