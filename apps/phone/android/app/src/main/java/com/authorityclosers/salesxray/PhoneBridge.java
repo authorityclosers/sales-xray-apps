@@ -102,7 +102,7 @@ final class PhoneBridge {
         this.calls = new CallTracker(activity, this::sendCall);
         this.connect = connect;
         this.nativeSignIn = new NativeSignIn(activity);
-        this.folderPicker = activity.registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), this::folderPicked);
+        this.folderPicker = BuildConfig.NO_CALL_LOG ? null : activity.registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), this::folderPicked);
     }
 
     void setBundledWeb(BundledWeb bundled) {
@@ -169,6 +169,10 @@ final class PhoneBridge {
             events = reply;
             handle(message.getData(), reply);
         });
+        if (BuildConfig.NO_CALL_LOG && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            script = asset("sx-phone.js");
+            if (script != null) WebViewCompat.addDocumentStartJavaScript(webView, script, origins);
+        }
     }
 
     /** Adds the "Calls on this phone" panel to Sales X-Ray pages only. */
@@ -241,7 +245,9 @@ final class PhoneBridge {
             id = message.optString("id");
             JSONObject args = message.optJSONObject("args");
             if (args == null) args = new JSONObject();
-            switch (message.optString("method")) {
+            String method = message.optString("method");
+            if (BuildConfig.NO_CALL_LOG && dialerReply(method, reply, id)) return;
+            switch (method) {
                 case "status":
                     reply(reply, id, status());
                     break;
@@ -278,7 +284,7 @@ final class PhoneBridge {
                     placeCall(reply, id, args);
                     break;
                 case "pendingCalls":
-                    calls.onResume();
+                    if (!BuildConfig.NO_CALL_LOG) calls.onResume();
                     reply(reply, id, TrackedCalls.pending(activity, args.optString("identity")));
                     break;
                 case "lastCall":
@@ -728,6 +734,31 @@ final class PhoneBridge {
 
     private String micLead = "";
 
+    // Default deny: an older page or a new recording method must not open a picker or start work.
+    private boolean dialerReply(String method, JavaScriptReplyProxy proxy, String id) throws JSONException {
+        switch (method) {
+            case "status": case "nativeSignIn": case "requestCallAccess": case "call":
+            case "pendingCalls": case "lastCall": case "forgetCall": case "telemetry":
+            case "telemetryConsent": case "screenshot": case "review": case "webShell":
+            case "webReady": case "webFailed": case "haptic": case "alertSample":
+            case "pushStatus": case "pushEnable": case "pushReset": case "requestNotifications":
+            case "theme": case "bars": case "openConnect":
+                return false;
+            case "callLogHealth": case "chooseSim": case "checkCallsNow":
+                reply(proxy, id, new JSONObject().put("v", 1).put("state", "unsupported")
+                    .put("lastCheckedAt", JSONObject.NULL).put("lastLoggedAt", JSONObject.NULL)
+                    .put("waiting", 0).put("sim", "single").put("sims", new JSONArray()));
+                break;
+            case "callLogStatus": case "callLogSetup": case "callLogSync":
+            case "autoCaptureStatus": case "autoCaptureSetup": case "callRecorderStatus":
+                reply(proxy, id, new JSONObject().put("supported", false).put("on", false));
+                break;
+            default:
+                fail(proxy, id, "unknown_method");
+        }
+        return true;
+    }
+
     private JSONObject recordResult(String outcome) {
         JSONObject result = AppRecorder.state(activity);
         try {
@@ -741,14 +772,21 @@ final class PhoneBridge {
         try {
             status.put("platform", "android");
             status.put("sdk", Build.VERSION.SDK_INT);
-            status.put("audio", RecordingScanner.hasAudioAccess(activity));
-            status.put("allFiles", RecordingScanner.hasAllFilesAccess());
-            // What this build declares: a Play build has no All files access to ask for.
-            status.put("allFilesSupported", RecorderProfile.allFilesSupported(activity));
-            // MIUI's hidden recordings (#49) and the folder the seller picked instead (S8).
-            List<String> picked = RecordingFolder.paths(activity);
-            status.put("recordingsHidden", RecorderRules.needsAllFiles(RecorderProfile.profile(activity), Build.VERSION.SDK_INT, RecordingScanner.hasAllFilesAccess(), picked));
-            status.put("folderPickSupported", RecordingFolder.supported());
+            if (BuildConfig.NO_CALL_LOG) {
+                for (String key : new String[] { "audio", "allFiles", "allFilesSupported", "recordingsHidden",
+                        "folderPickSupported", "folderPicked", "watching" }) status.put(key, false);
+            } else {
+                status.put("audio", RecordingScanner.hasAudioAccess(activity));
+                status.put("allFiles", RecordingScanner.hasAllFilesAccess());
+                // What this build declares: a Play build has no All files access to ask for.
+                status.put("allFilesSupported", RecorderProfile.allFilesSupported(activity));
+                // MIUI's hidden recordings (#49) and the folder the seller picked instead (S8).
+                List<String> picked = RecordingFolder.paths(activity);
+                status.put("recordingsHidden", RecorderRules.needsAllFiles(RecorderProfile.profile(activity), Build.VERSION.SDK_INT, RecordingScanner.hasAllFilesAccess(), picked));
+                status.put("folderPickSupported", RecordingFolder.supported());
+                status.put("folderPicked", !picked.isEmpty());
+                status.put("watching", RecordingWatchWorker.watching(activity));
+            }
             // Google Play In-App Review: the Play build only.
             status.put("inAppReview", StoreReview.available());
             // The app's own telemetry: "telemetry" and "telemetryConsent" (1.0.25).
@@ -758,15 +796,13 @@ final class PhoneBridge {
             status.put("dark", NightMode.dark(activity));
             // "Picture of this screen" (Report a problem, Redmi bug #13).
             status.put("screenshot", true);
-            status.put("folderPicked", !picked.isEmpty());
             status.put("notifications", notificationsAllowed());
-            status.put("watching", RecordingWatchWorker.watching(activity));
             status.put("calling", true);
             status.put("callAccess", CallTracker.hasCallAccess(activity));
             status.put("push", true);
             status.put("callLog", CallLogSync.supported(activity));
             status.put("store", Permissions.store(activity));
-            status.put("setup", true);
+            status.put("setup", !BuildConfig.NO_CALL_LOG);
             status.put("connect", true);
             // Facebook and Apple sign-in also open in the phone's browser (GoogleSignIn).
             status.put("signIn", true);
@@ -774,11 +810,11 @@ final class PhoneBridge {
             status.put("nativeSignIn", new JSONArray(NativeSignIn.providers()));
             // Logged lead calls wait here with their recording; recordings are checked for silence
             // (app 0.3.80+, owner 22 Oct).
-            status.put("autoAttach", true);
-            status.put("autoCapture", true);
+            status.put("autoAttach", !BuildConfig.NO_CALL_LOG);
+            status.put("autoCapture", !BuildConfig.NO_CALL_LOG);
             // Capture health: why calls wait (profile, minutes, sign-in, network...) and Try again (30 Oct 2026).
-            status.put("autoCaptureHealth", true);
-            status.put("audioCheck", true);
+            status.put("autoCaptureHealth", !BuildConfig.NO_CALL_LOG);
+            status.put("audioCheck", !BuildConfig.NO_CALL_LOG);
             status.put("webShell", bundled != null && bundled.on());
             // What this build's native side offers a web release (LiveWebRules.NATIVE_CONTRACT).
             status.put("nativeContract", LiveWebRules.NATIVE_CONTRACT);
@@ -907,9 +943,11 @@ final class PhoneBridge {
      * themselves for the same person; for anyone else they turn off (AutoCapture.scan, CallLogSync.sync).
      */
     private void pushReset() {
-        AutoCapture.signInShown(activity);
-        CallLogSync.signInShown(activity);
-        io.execute(() -> AfterCall.signedOut(activity.getApplicationContext()));
+        if (!BuildConfig.NO_CALL_LOG) {
+            AutoCapture.signInShown(activity);
+            CallLogSync.signInShown(activity);
+            io.execute(() -> AfterCall.signedOut(activity.getApplicationContext()));
+        }
         if (LeadAlerts.token(activity) == null) return;
         LeadAlerts.forget(activity);
         if (!LeadAlerts.init(activity)) return;
@@ -922,6 +960,7 @@ final class PhoneBridge {
 
     /** The phone setup checklist (UX study item 7), with this app's version. */
     private JSONObject setupStatus() {
+        if (BuildConfig.NO_CALL_LOG) return status();
         JSONObject status = PhoneSetup.status(activity);
         try {
             status.put("version", versionName());

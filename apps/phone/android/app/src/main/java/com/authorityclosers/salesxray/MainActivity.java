@@ -130,7 +130,7 @@ public class MainActivity extends BridgeActivity {
         // window.SXHaptics: one haptics engine for the whole app (owner, 25 Oct 2026). See Haptics.
         Haptics.install(webView, PhoneBridge.HOSTS);
         // Ask Dipak's microphone: window.SpeechRecognition on Android's speech recogniser (Speech, 15 Dec 2026).
-        speech = Speech.install(this, webView, PhoneBridge.HOSTS);
+        if (!BuildConfig.NO_CALL_LOG) speech = Speech.install(this, webView, PhoneBridge.HOSTS);
         // Back: through the page's history (it closes sheets and dialogs first); on the first page,
         // the app goes to the background and stays ready, so opening it again is quick. Capacitor's
         // own handler did nothing on the first page.
@@ -364,7 +364,7 @@ public class MainActivity extends BridgeActivity {
 
     /** The "no recording" notification's tap: open its fix (RecordingReason). */
     private void takeFix(Intent intent) {
-        if (intent == null) return;
+        if (BuildConfig.NO_CALL_LOG || intent == null) return;
         String fix = intent.getStringExtra(RecordingReason.EXTRA_FIX);
         intent.removeExtra(RecordingReason.EXTRA_FIX);
         if (fix != null) getBridge().getWebView().post(() -> RecordingReason.fix(this, fix, PhoneBridge::pickActiveRecordingsFolder));
@@ -393,6 +393,7 @@ public class MainActivity extends BridgeActivity {
         DeviceTelemetry.watchFrames(this);
         if (updates != null) updates.resume();
         // Work calls made since the last look reach their leads (UX study item 5).
+        if (BuildConfig.NO_CALL_LOG) return;
         CallLogSync.soon(this);
         // A force-stop (Settings, or HyperOS cleaning the app) drops every scheduled job. WorkManager puts them back
         // when it starts, and it starts on first use (SalesXrayApp), which a launch alone may never reach.

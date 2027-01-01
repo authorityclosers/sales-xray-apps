@@ -4,7 +4,10 @@ apply plugin: 'com.google.firebase.crashlytics'
 android {
     namespace = "com.authorityclosers.salesxray"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures { buildConfig = true }
     defaultConfig {
+        buildConfigField "boolean", "NO_CALL_LOG", "false"
+        buildConfigField "boolean", "COMPANY", "false"
         applicationId "com.authorityclosers.salesxray"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
@@ -53,6 +56,10 @@ android {
             resValue "string", "sx_store", "play"
         }
         play {
+            if (project.hasProperty("sxNoCallLog")) {
+                buildConfigField "boolean", "NO_CALL_LOG", "true"
+                buildConfigField "boolean", "COMPANY", "true"
+            }
             dimension "store"
             resValue "string", "sx_store", "play"
         }
@@ -62,6 +69,14 @@ android {
         staging {
             manifest.srcFile 'src/play/AndroidManifest.xml'
             java.srcDir 'src/play/java'
+        }
+        if (project.hasProperty("sxNoCallLog")) {
+            play {
+                java.srcDir 'src/playNoCallLog/java'
+                assets.srcDir 'src/playNoCallLog/assets'
+            }
+            playDebug { manifest.srcFile 'src/playNoCallLog/AndroidManifest.xml' }
+            playRelease { manifest.srcFile 'src/playNoCallLog/AndroidManifest.xml' }
         }
     }
     signingConfigs {

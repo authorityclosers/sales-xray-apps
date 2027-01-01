@@ -47,7 +47,7 @@ final class RecordingPicker {
         if (params != null && params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         }
-        Uri folder = folder(context);
+        Uri folder = BuildConfig.NO_CALL_LOG ? null : folder(context);
         if (folder != null && Build.VERSION.SDK_INT >= 26) intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, folder);
         return intent;
     }

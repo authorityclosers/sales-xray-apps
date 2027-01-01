@@ -20,16 +20,16 @@ final class AppUserAgent {
 
     private static final String TAG = "SXUserAgent";
     private static final String CONFIG = "capacitor.config.json";
-    private static volatile String current = UserAgentRules.FALLBACK;
+    private static volatile String current = UserAgentRules.token(null, BuildConfig.COMPANY);
 
     private AppUserAgent() {}
 
     /** Once, from the Application, before any screen, alert or job runs. */
     static void remember(Context context) {
         try {
-            current = UserAgentRules.token(context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName);
+            current = UserAgentRules.token(context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName, BuildConfig.COMPANY);
         } catch (Exception e) {
-            current = UserAgentRules.FALLBACK;
+            current = UserAgentRules.token(null, BuildConfig.COMPANY);
         }
     }
 

@@ -51,7 +51,7 @@ final class RecordingFolder {
 
     /** Android 8 and newer open the picker at a given folder. */
     static boolean supported() {
-        return Build.VERSION.SDK_INT >= 26;
+        return !BuildConfig.NO_CALL_LOG && Build.VERSION.SDK_INT >= 26;
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -71,7 +71,7 @@ final class RecordingFolder {
 
     /** Keeps read access to the folder the seller picked, across restarts. */
     static boolean keep(Context context, Uri tree) {
-        if (tree == null || !STORAGE.equals(tree.getAuthority())) return false;
+        if (BuildConfig.NO_CALL_LOG || tree == null || !STORAGE.equals(tree.getAuthority())) return false;
         try {
             context.getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (SecurityException error) {

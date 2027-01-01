@@ -98,7 +98,7 @@ final class ShareIn {
                 Shared one = copy(app, uri, type);
                 if (one != null) files.add(one);
             }
-            List<ShareRules.Call> calls = calls(app);
+            List<ShareRules.Call> calls = BuildConfig.NO_CALL_LOG ? new ArrayList<>() : calls(app);
             long now = System.currentTimeMillis();
             for (Shared one : files) one.call = ShareRules.match(one.durationMs, calls, now);
             int unreadable = streams.size() - files.size();
@@ -121,7 +121,7 @@ final class ShareIn {
         if (a.isFinishing() || a.isDestroyed()) return;
         if (at >= files.size()) {
             if (unmatched.isEmpty()) return;
-            String why = "No call in this phone's call history matches " + (unmatched.size() == 1 ? "this recording" : "these recordings") + ".";
+            String why = BuildConfig.NO_CALL_LOG ? "Choose where to add the file." : "No call in this phone's call history matches " + (unmatched.size() == 1 ? "this recording" : "these recordings") + ".";
             for (Shared one : unmatched) if (one.why != null) why = one.why;
             offerAttach(a, unmatched, openNewAnalysis, why);
             return;
@@ -194,7 +194,7 @@ final class ShareIn {
     private static void offerAttach(AppCompatActivity a, List<Shared> files, Runnable openNewAnalysis, String why) {
         new AlertDialog.Builder(a)
             .setTitle("Attach to a lead")
-            .setMessage(why + " Attach it to a lead in New analysis instead.")
+            .setMessage(BuildConfig.NO_CALL_LOG ? why : why + " Attach it to a lead in New analysis instead.")
             .setPositiveButton("Attach to a lead", (shown, which) -> {
                 List<Uri> uris = new ArrayList<>();
                 for (Shared one : files) {

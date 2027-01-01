@@ -127,6 +127,22 @@ final class CallTracker {
         put(call, "startedMs", System.currentTimeMillis());
         put(call, "endedMs", JSONObject.NULL);
         put(call, "final", false);
+        if (BuildConfig.NO_CALL_LOG) {
+            // No call-state access. Only a real return to this activity ends the timer.
+            put(call, "dialerStart", SystemClock.elapsedRealtime());
+            save(call);
+            try {
+                activity.startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", CaptureRules.dialable(number), null)));
+            } catch (RuntimeException unavailable) {
+                forget(leadId, identity, call.optString("appCallId"));
+                clear();
+                throw unavailable;
+            }
+            JSONObject result = new JSONObject();
+            put(result, "started", true);
+            put(result, "mode", "dialer");
+            return result;
+        }
         // No SIM, no service or airplane mode: the call can't go through (UX study item 6).
         put(call, "network", networkProblem());
         synchronized (this) {
@@ -171,7 +187,7 @@ final class CallTracker {
             return null;
         }
         if (call.isNull("endedMs")) {
-            onResume();
+            if (!BuildConfig.NO_CALL_LOG) onResume();
             return null;
         }
         return call;
@@ -187,6 +203,20 @@ final class CallTracker {
     void onResume() {
         JSONObject call = load();
         if (call == null) return;
+        if (BuildConfig.NO_CALL_LOG) {
+            if (!call.isNull("endedMs")) return;
+            long elapsed = SystemClock.elapsedRealtime() - call.optLong("dialerStart", -1);
+            boolean measured = call.has("dialerStart") && elapsed >= 0 && elapsed <= KEEP_MS;
+            put(call, "endedMs", measured ? call.optLong("startedMs") + elapsed : System.currentTimeMillis());
+            put(call, "confirmation", measured ? "dialer" : "not_confirmed");
+            put(call, "durationSeconds", JSONObject.NULL);
+            put(call, "connected", JSONObject.NULL);
+            put(call, "result", "unknown");
+            put(call, "final", true);
+            save(call);
+            listener.onCall(copy(call));
+            return;
+        }
         if (!call.isNull("endedMs")) {
             // The worker can find the provider row after the Activity's search ended.
             JSONObject pin = tracked(call);
