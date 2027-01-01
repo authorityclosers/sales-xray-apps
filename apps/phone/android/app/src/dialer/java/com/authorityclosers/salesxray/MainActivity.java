@@ -48,9 +48,12 @@ public class MainActivity extends BridgeActivity {
 
     // The shell uses Array.findLast (97), Object.hasOwn and crypto.randomUUID.
     static boolean supportedProvider(String version) {
-        if (version == null || !version.matches("[0-9]+(?:\\.[0-9]+)+")) return false;
+        if (version == null) return false;
+        int end = 0;
+        while (end < version.length() && version.charAt(end) >= '0' && version.charAt(end) <= '9') end++;
+        if (end == 0) return false;
         try {
-            return Integer.parseInt(version.substring(0, version.indexOf('.'))) >= 97;
+            return Integer.parseInt(version.substring(0, end)) >= 97;
         } catch (NumberFormatException invalid) {
             return false;
         }
