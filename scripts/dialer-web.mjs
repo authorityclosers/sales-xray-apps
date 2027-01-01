@@ -171,3 +171,14 @@ edit("policy-content.tsx", 'title: "Usage analytics",', `title: "Usage analytics
     {
       title: "How analytics work where available",`);
 edit(home, '{can(ctx.role, "members.manage") && (', '{!limited && can(ctx.role, "members.manage") && (');
+
+// A manual entry opens over an existing lead. Android Back cancels that
+// unsaved entry first, without popping the lead's own history entry.
+edit(sheet, "  const outcomeEl = detail ? (", `  useBackClose(!!byHand && wrapping && !answering, () => {
+    endQuestion(false);
+    setBackFrom(null);
+    setLogging(null);
+    setLoggedFor(leadId);
+  });
+
+  const outcomeEl = detail ? (`);

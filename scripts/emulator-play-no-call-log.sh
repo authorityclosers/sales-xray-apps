@@ -70,6 +70,8 @@ exercise failedCleanup
 adb shell pm clear "$package"
 exercise routes
 adb shell pm clear "$package"
+exercise backFromManualEntry
+adb shell pm clear "$package"
 exercise answer
 exercise leaveInDialer
 adb shell am force-stop "$package"
