@@ -11,8 +11,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -34,53 +36,88 @@ final class LocalCopies {
             return Os.lstat(path.getPath()).st_mode;
         } catch (ErrnoException error) {
             if (error.errno == OsConstants.ENOENT) return 0;
-            throw new IllegalStateException("local_files", error);
+            return -1; // Inaccessible is neither missing nor safe to open.
         }
     }
 
     // Jobs remain intact until this snapshot is durable. A stop before that point
     // only removes acknowledged copies. A stop afterwards reuses the snapshot.
     void prepare(Context context) {
-        if (store.contains("items")) return;
-        JSONArray kept = new JSONArray();
-        if (OsConstants.S_ISDIR(mode(dir))) {
-            File[] files = dir.listFiles();
-            if (files == null) throw new IllegalStateException("local_files");
-            Map<String, ?> jobs = context.getSharedPreferences("sx_auto_capture", Context.MODE_PRIVATE).getAll();
-            for (File file : files) {
-                if (!OsConstants.S_ISREG(mode(file))) continue;
-                JSONObject row = describe(file.getName(), Uri.fromFile(file).toString(), file.lastModified(), jobs);
-                if (row != null) kept.put(row);
-                else if (!file.delete()) throw new IllegalStateException("local_remove");
+        boolean retry = store.contains("unlisted");
+        if (!retry && store.contains("items")) return;
+        JSONArray kept = read();
+        if (kept == null) return;
+        Set<String> known = new HashSet<>();
+        for (int i = 0; i < kept.length(); i++) known.add(kept.optJSONObject(i).optString("name"));
+        int type = mode(dir);
+        File[] files = OsConstants.S_ISDIR(type) ? dir.listFiles() : null;
+        boolean unlisted = type == -1 || (OsConstants.S_ISDIR(type) && files == null);
+        if (unlisted && retry) return;
+        Map<String, ?> jobs = context.getSharedPreferences("sx_auto_capture", Context.MODE_PRIVATE).getAll();
+        if (unlisted) {
+            // Preserve ownership before jobs go away, then retry discovery of unassigned files next start.
+            Set<File> paths = new HashSet<>();
+            for (Map.Entry<String, ?> entry : jobs.entrySet()) {
+                JSONObject job = job(entry);
+                if (job == null) continue;
+                String source = job.optString("source");
+                String name = Uri.parse(source).getLastPathSegment();
+                if (!validName(name)) continue;
+                File file = new File(dir, name);
+                if (source.equals(Uri.fromFile(file).toString())) paths.add(file);
             }
+            files = paths.toArray(new File[0]);
         }
-        write(kept);
+        if (files != null) for (File file : files) {
+            if (known.contains(file.getName())) continue;
+            int kind = type == -1 ? -1 : mode(file);
+            if (kind != -1 && !OsConstants.S_ISREG(kind)) continue;
+            String source = Uri.fromFile(file).toString();
+            long modified = kind == -1 ? 0 : file.lastModified();
+            JSONObject row = describe(file.getName(), source, modified, jobs);
+            if (row == null && (kind == -1 || !file.delete()))
+                row = describe(file.getName(), source, modified, jobs, false);
+            if (row != null) kept.put(row);
+        }
+        SharedPreferences.Editor edit = store.edit().putString("items", kept.toString());
+        if (unlisted) edit.putBoolean("unlisted", true);
+        else edit.remove("unlisted");
+        if (!edit.commit()) throw new IllegalStateException("local_list");
+    }
+
+    private static JSONObject job(Map.Entry<String, ?> entry) {
+        if (entry.getKey() == null || !entry.getKey().startsWith("job:") || !(entry.getValue() instanceof String)) return null;
+        try {
+            return new JSONObject((String) entry.getValue());
+        } catch (JSONException unreadable) {
+            return null;
+        }
     }
 
     static JSONObject describe(String name, String source, long modified, Map<String, ?> jobs) {
+        return describe(name, source, modified, jobs, true);
+    }
+
+    private static JSONObject describe(String name, String source, long modified, Map<String, ?> jobs, boolean discardSent) {
         String owner = "";
+        boolean conflict = false;
         long at = modified;
         boolean matched = false, confirmed = true;
         for (Map.Entry<String, ?> entry : jobs.entrySet()) {
-            if (!entry.getKey().startsWith("job:") || !(entry.getValue() instanceof String)) continue;
-            JSONObject job;
-            try {
-                job = new JSONObject((String) entry.getValue());
-            } catch (JSONException unreadable) {
-                continue;
-            }
-            if (!source.equals(job.opt("source"))) continue;
+            JSONObject job = job(entry);
+            if (job == null || !source.equals(job.opt("source"))) continue;
             matched = true;
             String state = job.optString("state");
             confirmed &= "analysing".equals(state) || "report_ready".equals(state) || "received".equals(state);
             if (job.optLong("stamp") > 0) at = job.optLong("stamp");
             String scope = job.optString("identity");
             if (LeadDials.scoped(scope)) {
-                if (!owner.isEmpty() && !owner.equals(scope)) throw new IllegalStateException("local_owner");
+                if (!owner.isEmpty() && !owner.equals(scope)) conflict = true;
                 owner = scope;
             }
         }
-        if (matched && confirmed) return null;
+        if (conflict) owner = "";
+        else if (discardSent && matched && confirmed) return null;
         try {
             return new JSONObject().put("name", name).put("identity", owner).put("at", at);
         } catch (JSONException invalid) {
@@ -90,9 +127,16 @@ final class LocalCopies {
 
     private JSONArray read() {
         try {
-            return new JSONArray(store.getString("items", "[]"));
-        } catch (JSONException invalid) {
-            throw new IllegalStateException("local_list", invalid);
+            JSONArray rows = new JSONArray(store.getString("items", "[]"));
+            for (int i = rows.length() - 1; i >= 0; i--) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null || !(row.opt("identity") instanceof String)
+                        || !validName(row.optString("name", null))) rows.remove(i);
+            }
+            return rows;
+        } catch (JSONException | ClassCastException invalid) {
+            // Never reassign private files from an unreadable snapshot to the next seller.
+            return null;
         }
     }
 
@@ -105,10 +149,13 @@ final class LocalCopies {
         return LeadDials.scoped(scope) && scope.endsWith(":" + person);
     }
 
+    private static boolean validName(String name) {
+        return name != null && !name.isEmpty() && !name.contains("/") && !".".equals(name) && !"..".equals(name);
+    }
+
     private File path(JSONObject row) {
         String name = row.optString("name");
-        if (name.isEmpty() || name.contains("/") || ".".equals(name) || "..".equals(name)
-                || !OsConstants.S_ISDIR(mode(dir))) throw new IllegalStateException("local_path");
+        if (!validName(name) || !OsConstants.S_ISDIR(mode(dir))) throw new IllegalStateException("local_path");
         return new File(dir, name);
     }
 
@@ -120,8 +167,9 @@ final class LocalCopies {
 
     List<JSONObject> visible(String person, long now) {
         List<JSONObject> files = new ArrayList<>();
-        if (person.isEmpty() || now < store.getLong("later:" + person, 0)) return files;
+        if (person.isEmpty() || !OsConstants.S_ISDIR(mode(dir)) || now < store.getLong("later:" + person, 0)) return files;
         JSONArray rows = read();
+        if (rows == null) return files;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
             if (row != null && (row.optString("identity").isEmpty() || belongs(row, person))
@@ -140,6 +188,7 @@ final class LocalCopies {
         File file = path(row);
         if (mode(file) != 0 && !file.delete()) throw new IllegalStateException("local_remove");
         JSONArray rows = read();
+        if (rows == null) return;
         for (int i = rows.length() - 1; i >= 0; i--) {
             if (file.getName().equals(rows.optJSONObject(i).optString("name"))) rows.remove(i);
         }
@@ -148,6 +197,7 @@ final class LocalCopies {
 
     void eraseOwner(String person) {
         JSONArray rows = read();
+        if (rows == null) return;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
             if (belongs(row, person)) remove(row);

@@ -44,6 +44,19 @@ public class LocalCopiesTest {
         }
     }
 
+    @Test public void conflictingOwnersKeepOneUnassignedCopy() throws Exception {
+        Map<String, String> jobs = new LinkedHashMap<>();
+        for (String state : new String[]{"waiting", "received"}) {
+            for (String first : new String[]{"team:a", "team:b"}) {
+                JSONObject job = new JSONObject().put("source", SOURCE).put("state", state);
+                jobs.put("job:1", job.put("identity", first).toString());
+                jobs.put("job:2", job.put("identity", first.equals("team:a") ? "team:b" : "team:a").toString());
+                jobs.put("job:3", job.put("identity", first).toString());
+                assertEquals("", describe(jobs).getString("identity"));
+            }
+        }
+    }
+
     @Test public void mustCloseAndReadBackBeforeRemoval() throws Exception {
         File source = folder.newFile();
         try (FileOutputStream out = new FileOutputStream(source)) { out.write(new byte[]{1,2,3,4}); }
