@@ -89,7 +89,7 @@ public class DialerUpdateTest {
                 "sx_recordings","sx_outcomes","sx_permission_asks","sx_capture_health"})
             assertTrue(prefs(name).edit().putBoolean("on", true).putString("job:waiting", "old").commit());
         assertTrue(prefs("sx_telemetry").edit().putString("capture_scan", "old").putBoolean("enabled", true).commit());
-        JSONObject pin = new JSONObject().put("leadId", "prior").put("startedMs", System.currentTimeMillis() - 60000)
+        JSONObject pin = new JSONObject().put("leadId", LEAD).put("startedMs", System.currentTimeMillis() - 60000)
             .put("durationSeconds", 47).put("endedMs", System.currentTimeMillis()).put("ringSeconds", 11)
             .put("connected", true).put("recording", "suggestion").put("logId", "old").put("number", "unused");
         if (!older) {
@@ -156,7 +156,7 @@ public class DialerUpdateTest {
         JSONObject row = rows.getJSONObject(0);
         assertEquals(4, row.length());
         assertEquals(SCOPE, row.getString("identity"));
-        assertEquals("prior", row.getString("leadId"));
+        assertEquals(LEAD, row.getString("leadId"));
         assertTrue(row.getLong("startedMs") > 0);
         assertFalse(row.getString("appCallId").isEmpty());
         String cookie = CookieManager.getInstance().getCookie(SITE + "/");
@@ -170,29 +170,61 @@ public class DialerUpdateTest {
             + ".objectStore('queue').get('list');r.onsuccess=()=>window.mirror=r.result}");
         waitFor("window.mirror?.length===1 && mirror[0].body==='edit'");
         js("window.replies={};SXPhone.addEventListener('message',e=>{let r=JSON.parse(e.data);replies[r.id]=r});"
-            + "for(const method of ['status','callLogHealth','callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','pendingCalls'])"
+            + "for(const method of ['status','callLogHealth','callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect','pendingCalls'])"
             + "SXPhone.postMessage(JSON.stringify({id:method,method,args:{identity:'fixture:member',on:true}}))");
         waitFor("replies.pendingCalls?.result.length===1 && replies.pendingCalls.result[0].confirmation==='lead_start'"
             + " && replies.pendingCalls.result[0].durationSeconds===null && replies.callLogHealth.result.state==='unsupported'"
             + " && replies.status.result.callAccess && !replies.status.result.autoCapture"
-            + " && ['callLogSetup','pickRecordingsFolder','autoCaptureSetup','list'].every(k=>replies[k].ok===false)");
+            + " && ['callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect'].every(k=>replies[k].ok===false)");
+        confirmedMember("member");
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
+        waitFor("location.pathname.startsWith('/leads') && " + QUESTION + "===1");
+        assertEquals("true", js("!document.querySelector('#company-login') && !checks.some(p=>p.startsWith('/v1/auth/'))"));
     }
 
-    private void lead(String member) throws Exception {
-        launch();
+    private void confirmedMember(String member) throws Exception {
         String script;
         try (InputStream file = test.getContext().getAssets().open("company.js")) {
             script = new Scanner(file, "UTF-8").useDelimiter("\\A").next().replace("MEMBER", member);
         }
         test.runOnMainSync(() -> {
             WebViewCompat.addDocumentStartJavaScript(web, script, Collections.singleton(SITE));
+        });
+    }
+
+    private void lead(String member) throws Exception {
+        launch();
+        confirmedMember(member);
+        test.runOnMainSync(() -> {
             web.loadUrl(SITE + "/leads/?lead=" + LEAD);
         });
         waitFor("location.pathname.startsWith('/leads') && window.writes && typeof window.SXPhone?.callLogHealth==='function'");
     }
 
+    @Test public void routes() throws Exception {
+        launch();
+        confirmedMember("member");
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
+        waitFor("document.body.innerText.includes('Usage analytics and crash reporting are off')");
+        assertEquals("true", js("!!document.querySelector('a[href=\"/organisation/invites\"]')"
+            + " && document.body.innerText.includes('Delete account') && !document.querySelector('input[type=file]')"));
+        for (String path : new String[]{"/apps", "/review", "/chats", "/settings/plan", "/leads#report=" + LEAD,
+                "/analysis/new", "/ask-dipak", "/analysis/calls?view=reports"}) {
+            test.runOnMainSync(() -> activity.startActivity(open().putExtra("sx_open", path)));
+            js("location.assign(" + JSONObject.quote(path) + ")");
+            SystemClock.sleep(250);
+            assertEquals("true", js("location.pathname==='/settings/' && document.body.innerText.includes('Delete account')"));
+        }
+        test.runOnMainSync(() -> activity.startActivity(open().setAction(Intent.ACTION_VIEW)
+            .setData(android.net.Uri.parse(SITE + "/organisation/invites?invite_id=" + LEAD))));
+        waitFor("location.pathname.startsWith('/organisation/invites') && document.body.innerText.includes('Join Example')");
+        assertEquals("0", js("writes.length"));
+    }
+
     private void dial() throws Exception {
         waitFor("document.querySelector('[aria-label=\"Call Sample\"]')");
+        assertEquals("false", js("/Ask Dipak|Upload recording|WhatsApp|Coaching|Chat media/i.test(document.body.innerText)"
+            + " || !!document.querySelector('input[type=file]')"));
         IntentFilter filter = new IntentFilter(Intent.ACTION_DIAL);
         filter.addDataScheme("tel");
         Instrumentation.ActivityMonitor monitor = test.addMonitor(filter, null, false);
@@ -206,7 +238,10 @@ public class DialerUpdateTest {
 
     private void question() throws Exception {
         waitFor(QUESTION + "===1 && document.body.innerText.includes('How did it go?')"
-            + " && /Time away from the app: [0-9]+:[0-9]{2}/.test(document.body.innerText)");
+            + " && !document.body.innerText.includes('Time away from the app')");
+        JSONObject trip = new JSONArray(prefs("sx_lead_dials").getString("rows", "")).getJSONObject(0);
+        assertTrue(trip.getLong("endedMs") > trip.getLong("startedMs"));
+        assertTrue(trip.isNull("durationSeconds"));
         assertEquals("0", js("writes.length"));
         assertEquals("false", js("/logged automatically|talked for|recordings folder|call logging|set up call|logged, with their recording/i.test(document.body.innerText)"));
         assertEquals("true", js("document.documentElement.scrollWidth<=innerWidth+1"));
@@ -223,6 +258,10 @@ public class DialerUpdateTest {
         question();
         js("window.__sxPhone.onNative('resume')");
         SystemClock.sleep(800);
+        question();
+        js("document.querySelector('[data-sx-feature=wrap_up_talked]').click()");
+        waitFor("/Time away from the app: [0-9]+:[0-9]{2}/.test(document.body.innerText)");
+        js("document.querySelector('[data-sx-feature=wrap_up_back_step]').click()");
         question();
         js("document.querySelector('[data-sx-feature=wrap_up_no_answer]').click()");
         waitFor("writes.length===2 && Date.parse(window.savedFollowUp)>Date.now()");

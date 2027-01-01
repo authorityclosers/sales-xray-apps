@@ -136,3 +136,85 @@ edit(sheet, '    const stopResume = onPhoneSignal((event) => {\n      if (event 
     return () => {
       window.removeEventListener("sx:dial-account-ready", check);
       stop();`);
+
+// No client analytics, session replay, uploads, external setup or optional diagnostics in this export.
+for (const component of ["TelemetryAuto", "ClarityGate", "TapReach", "UploadIndicator", "GetAppSheet", "LaunchKeeper"])
+  edit("layout.tsx", "<" + component + " />", "");
+edit("telemetry.ts", 'browser && process.env.NODE_ENV !== "test",', "false,");
+edit("standalone-studio.tsx", "<StuckWatch />", "");
+edit("standalone-studio.tsx", "<PersistentShell>{children}</PersistentShell>", "{children}");
+edit("standalone-studio.tsx", "!!inviteFromPath() ||", 'window.location.pathname.replace(/\\/$/, "") === "/organisation/invites" ||');
+edit("company-connect.tsx", "<p>Is your company new here? It is set up on the website.</p>", `<>
+  <a className={styles.secondary} data-sx-feature="company_find_invite" href="/organisation/invites">
+    Join with an invitation
+  </a>
+  <p>Is your company new here? It is set up on the website.</p>
+</>`);
+edit("company-access.tsx", "data.issued || !checkInvitations", "!checkInvitations");
+edit("deletion-help.tsx", "Settings → Sign-in &amp; security → Delete", "Settings → Delete");
+edit("company-door.tsx", "Login name or work email", "Login name or email");
+edit("company-door.tsx", "<p>Use your company Google account.</p>", "<p>Use the account connected to your company.</p>");
+edit("account-auth.tsx", 'offered("google") || (iPhoneApp && offered("apple")) ? (',
+  'displayedStep === "code" ? code : offered("google") || offered("apple") || available ? (');
+edit("account-auth.tsx", '{iPhoneApp && offered("apple") && providerWay("apple", false)}',
+  '{offered("apple") && providerWay("apple", false)}\n              {available && emailWay(false)}');
+for (const path of ["terms", "privacy"])
+  edit("account-auth.tsx", 'href="https://app.authorityclosers.com/' + path + '"', 'href="/' + path + '"');
+
+function section(path, start, end, replacement = "") {
+  const source = readFileSync(join(app, path), "utf8");
+  const a = source.indexOf(start);
+  const b = source.indexOf(end, a + start.length);
+  if (a < 0 || b < 0 || source.indexOf(start, a + 1) !== -1) throw Error("Check " + path + " near " + start);
+  edit(path, source.slice(a, b), replacement);
+}
+writeFileSync(join(app, "dialer-pages.tsx"), readFileSync(new URL("./dialer-pages.tsx", import.meta.url)));
+section("company-access.tsx", "export function companyRoute(", "export function CompanyRedirect", `
+export function companyRoute(path: string) {
+  return ["/dashboard", "/leads", "/calls", "/analysis/calls", "/settings", "/help/your-data",
+    "/organisation/invites"].includes(path.replace(/\\/$/, ""));
+}
+
+`);
+edit("app-session.tsx", 'import { CompanyFrame }', 'import { DialerPages } from "./dialer-pages";\nimport { CompanyFrame }');
+edit("app-session.tsx", "if (companyOnServer && !company)", "if (!company)");
+edit("app-session.tsx", "{permitted ? children : <CompanyRedirect />}",
+  '{route === "/help/your-data" ? children : permitted ? <DialerPages /> : <CompanyRedirect />}');
+
+// Retain the shared Calls feed and lead controls. Remove secondary actions, even for managers.
+section(home, '        <ScreenLink className={css.row} href="/coaching">', "      </nav>");
+edit(home, 'manager={can(ctx.role, "leads.manage")}', 'manager={false}');
+edit(home, "{(c.ask || c.attach) && (", "{c.ask && (");
+edit(home, "{c.attach && <CallRecordingAttach leadId={c.leadId} eventId={c.id} />}", "");
+edit(home, 'handOverLead(c.leadId, false, c.at, true);\n          go("/leads");',
+  'window.location.assign("/leads?lead=" + encodeURIComponent(c.leadId));');
+edit(home, 'handOverAnswer(c.leadId, c.at);\n                go("/leads");',
+  'window.location.assign("/leads?lead=" + encodeURIComponent(c.leadId));');
+edit(home, "<ScreenLink ", "<a ", 2);
+edit(home, "</ScreenLink>", "</a>", 2);
+edit(sheet, "Boolean(detail.phone && detail.can_edit),", "false,");
+edit(sheet, "const conversations = useLeadConversations(lead.lead_id);", "");
+edit(sheet, "const chats = chatDays(lead.lead_id, conversations.wa, conversations.social);", "const chats = chatDays(lead.lead_id, null, null);");
+edit(sheet, "const waitingRecording = usePendingRecording(lead.lead_id);",
+  "const waitingRecording: ReturnType<typeof usePendingRecording> = { item: null, hidden: false, done: () => {} };");
+edit(sheet, "const report = event.kind === \"call\" ? event.submission_id : null;", "const report: string | null = null;");
+edit(sheet, "<OpenMessage.Provider value={target ? openMessage : null}>", "<OpenMessage.Provider value={null}>");
+section(sheet, '          <ActionBox\n            round\n            kind="message"', "          {detail.can_edit ? (");
+section(sheet, '          <ActionBox\n            round\n            kind="note"\n            channel="more"', "        </div>");
+section(sheet, '      <Picker open={more} onClose={() => setMore(false)} title="More">', "      <TouchSheet");
+section(sheet, "      <AskDipakSheet\n        open={asking}", "      {detail.can_edit ? (");
+section(sheet, '      {permits ? (\n        <section', "      {/* The call history (lead page P5)");
+section(sheet, "        {pricing ? (\n          <PriceSheet", '        <div className={now.group}>\n          <Fold\n            title="Details"');
+section(sheet, "      <CompanyCallStrip\n", "        {/* One row of four");
+section(sheet, "            <PriceLine\n", "            <div className={page.followRow}>");
+section(sheet, "                  {event.kind === \"call\" && !event.mistake ? (\n                    <AutoCaptureState", "                  {onChanged ? (");
+edit(sheet, "{onThings ? <CallDoor things={things} onOpen={onThings} /> : null}", "");
+edit(sheet, "<LeadBrief detail={detail} onChanged={onChanged} headSays />", "");
+edit(sheet, "<SuggestedStage detail={detail} onChanged={onChanged} />", "");
+edit(sheet, "onGenerate={recording && !recordingNow ? toRecording : undefined}", "");
+
+// The phone cannot distinguish backing out from placing a call. Show elapsed time only
+// after the seller says they talked. Never turn the interval into a call duration.
+edit(sheet, "{heard ? <PhoneCallEvidence", '{heard && (!isDial(heard) || talk === "talked") ? <PhoneCallEvidence');
+edit(sheet, "call={after?.heard && !unanswered(after.heard) ? after.heard : null}", "call={null}");
+edit("leads/wrap-up.tsx", "{asking && call ? <AfterCallRecording call={call} /> : null}", "");

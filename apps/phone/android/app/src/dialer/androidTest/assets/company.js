@@ -21,11 +21,15 @@
   window.fetch = async (input, options) => {
     const path = new URL(input.url || input, location.href).pathname.replace(/\/$/, "");
     if (!path.startsWith("/v1/")) return real(input, options);
+    window.checks.push(path);
+    if (path === "/v1/organisation/invites") return json({invites: [{
+      invite_id: id, tenant_id: id, role: "member", organisation_name: "Example"
+    }]});
     if (path === "/v1/me/workspaces") return json({ person_id: person, session_id: "test-" + person,
       selected_tenant_id: tenant.tenant_id, workspaces: [tenant] });
     if (path === "/v1/me/sales-xray-workspaces") return json({ selected_tenant_id: tenant.tenant_id,
       workspaces: [{ ...tenant, kind: "organisation", role: "member", sales_xray_enabled: true }] });
-    if (path === "/v1/me/company-access") return json({ login: "seller", issued: true });
+    if (path === "/v1/me/company-access") return json({ login: "member@example.test", issued: false });
     if (path === "/v1/lead-desk") return json({ me: { person_id: person, name: "Seller", role: "member", can_manage: false },
       numbers: { calls: 0, connected: 0, talk_seconds: 0, follow_ups_done: 0, new_assigned: 1 },
       counts: { open: 1, new: 1, follow_up_due: 0, not_connected: 0, later_today: 0, unassigned: null },

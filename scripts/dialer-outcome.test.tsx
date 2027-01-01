@@ -32,6 +32,8 @@ it("shows one question on replay, timing the trip to the dialer without claiming
     }
     expect(host.querySelectorAll("[data-after-call]")).toHaveLength(1);
     expect(host.textContent).toContain("How did it go?");
+    expect(host.textContent).not.toContain("Time away");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-sx-feature=wrap_up_talked]")!.click());
     expect(host.textContent).toContain("Time away from the app: 1:05");
     expect(host.textContent).not.toMatch(/talked for|automatically|call history|recordings folder/i);
   } finally {

@@ -70,16 +70,18 @@ jobs:
           corepack prepare pnpm@11.19.0 --activate
           pnpm install --frozen-lockfile --filter "@ac/sales-xray-web..."
           cd apps/sales-xray-web
-          pnpm exec vitest run app/company-door.test.tsx app/capture-setup/company-start.test.tsx app/calls/company-calls.test.tsx
+          pnpm exec vitest run app/company-door.test.tsx app/company-access.test.tsx app/capture-setup/company-start.test.tsx app/calls/company-calls.test.tsx
       - name: Company web shell
         run: |
           node ../../scripts/dialer-web.mjs "$GITHUB_WORKSPACE/platform"
           bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
+          node ../../scripts/dialer-assets.mjs "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web
       - name: Check the dialer outcome and unsupported state with the exported sources
         working-directory: platform/apps/sales-xray-web
         run: |
           cp "$GITHUB_WORKSPACE/scripts/dialer-outcome.test.tsx" app/leads/
-          pnpm exec vitest run app/leads/dialer-outcome.test.tsx app/capture-setup/company-start.test.tsx
+          cp "$GITHUB_WORKSPACE/scripts/dialer-access.test.tsx" app/
+          pnpm exec vitest run app/dialer-access.test.tsx app/leads/dialer-outcome.test.tsx app/capture-setup/company-start.test.tsx
       - name: Unit tests and unsigned release
         working-directory: apps/phone/android
         env:

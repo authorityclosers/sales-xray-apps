@@ -1,0 +1,22 @@
+// Run only on the disposable phone export after build-web-shell.sh.
+import { copyFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const [platform, output] = process.argv.slice(2);
+const manifest = join(output, "sx-web.json");
+const web = JSON.parse(readFileSync(manifest, "utf8"));
+const invites = "organisation/invites/index.html";
+mkdirSync(join(output, "organisation/invites"), { recursive: true });
+copyFileSync(join(platform, "apps/sales-xray-web/out", invites), join(output, invites));
+const pages = new Set(["index.html", ...[
+  "dashboard", "leads", "settings", "analysis/calls", "calls", "login", "organisation/invites",
+  "help/your-data", "privacy", "terms", "contact", "data-deletion", "account-closed",
+].map(path => path + "/index.html")]);
+web.files = [...new Set([...web.files, invites])].filter(file => {
+  if (pages.has(file) || !/\.(?:html|txt)$/.test(file)) return true;
+  if (file.endsWith(".txt") && pages.has(file.replace(/\.txt$/, ".html"))) return true;
+  unlinkSync(join(output, file));
+  return false;
+}).sort();
+for (const page of pages)
+  if (!web.files.includes(page)) throw Error("Missing dialer screen " + page);
+writeFileSync(manifest, JSON.stringify(web));

@@ -86,19 +86,28 @@ if names != apk or "android.permission.INTERNET" not in names:
 app = root.find("application")
 if not app.get(namespace+"name", "").endswith(".DialerApplication") or app.get(namespace+"allowBackup") != "false":
     sys.exit("Unexpected application or backup setting")
+if any(node.get(namespace+"name", "").endswith("FirebaseInitProvider") for node in app):
+    sys.exit("Unexpected automatic Firebase startup")
 for component in app:
     if component.get(namespace+"name", "").endswith((".CaptureTriggerJob", ".AfterCallJob", ".CaptureAgainReceiver",
         ".CaptureUndoReceiver", ".CallRecorderService", ".AppRecorder")) or component.get(namespace+"foregroundServiceType"):
         sys.exit("Unexpected recording component")
 for archive, prefix in [(bundle, "base/"), (out / "universal.apk", "")]:
     with zipfile.ZipFile(archive) as z:
+        web = prefix + "assets/web/"
+        pages = {name[len(web):] for name in z.namelist() if name.startswith(web) and name.endswith(".html")}
+        expected = {"index.html"} | {page + "/index.html" for page in (
+            "dashboard leads settings analysis/calls calls login organisation/invites help/your-data "
+            "privacy terms contact data-deletion account-closed").split()}
+        if pages != expected:
+            sys.exit("Unexpected page set: " + str(sorted(pages ^ expected)))
         js = z.read(prefix + "assets/sx-phone.js")
         if b"callLogHealth" not in js or b"unsupported" not in js or any(
             key in js for key in [b"openCalls", b"pickRecordingsFolder", b"autoCaptureSetup"]):
             sys.exit("Wrong phone channel")
         if not any(b"SalesXrayCompany/1" in z.read(name) for name in z.namelist() if name.endswith(".dex")):
             sys.exit("Missing company user agent")
-        required = {b"Time away from the app", b"Call a lead, then save how it went.", b"How did it go?",
+        required = {b"Usage analytics and crash reporting are off", b"Time away from the app", b"Call a lead, then save how it went.", b"How did it go?",
                     b"This version does not read your phone", b"open the lead and log the call by hand."}
         for name in z.namelist():
             if not name.startswith(prefix + "assets/web/") or not name.endswith((".js", ".html")):
