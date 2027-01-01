@@ -31,19 +31,31 @@ class CallLogSource {
 
     CallLogSource(Context context) { this.context = context; }
 
+    long afterId;
+
+    /** Establish an insertion boundary without looking at numbers, dates or accounts. */
+    long newestId() {
+        try (Cursor ids = context.getContentResolver().query(CallLog.Calls.CONTENT_URI,
+                new String[]{CallLog.Calls._ID}, null, null, CallLog.Calls._ID + " DESC", cancellation)) {
+            if (ids == null) return -1;
+            return ids.moveToFirst() ? ids.getLong(0) : 0;
+        } catch (RuntimeException unavailable) { return -1; }
+    }
+
     int ready() { return WorkSim.ready(context); }
 
     Cursor lines(long floor) {
         return context.getContentResolver().query(CallLog.Calls.CONTENT_URI,
             new String[] {CallLog.Calls.PHONE_ACCOUNT_ID, CallLog.Calls.DATE},
-            CallLog.Calls.DATE + " >= ?", new String[] {String.valueOf(floor)}, null, cancellation);
+            CallLog.Calls._ID + " > ? AND " + CallLog.Calls.DATE + " >= ?",
+            new String[] {String.valueOf(afterId), String.valueOf(floor)}, null, cancellation);
     }
 
     Cursor history(String[] columns, long floor, long from, long id) {
         return context.getContentResolver().query(CallLog.Calls.CONTENT_URI, columns,
-            CallLog.Calls.DATE + " >= ? AND (" + CallLog.Calls.DATE + " > ? OR (" +
+            CallLog.Calls._ID + " > ? AND " + CallLog.Calls.DATE + " >= ? AND (" + CallLog.Calls.DATE + " > ? OR (" +
                 CallLog.Calls.DATE + " = ? AND " + CallLog.Calls._ID + " > ?))",
-            new String[] {String.valueOf(floor), String.valueOf(from), String.valueOf(from), String.valueOf(id)},
+            new String[] {String.valueOf(afterId), String.valueOf(floor), String.valueOf(from), String.valueOf(from), String.valueOf(id)},
             CallLog.Calls.DATE + " ASC, " + CallLog.Calls._ID + " ASC", cancellation);
     }
 

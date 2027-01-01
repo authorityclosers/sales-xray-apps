@@ -57,6 +57,8 @@ final class CallLogSync {
     private static final String RESUME = "resume_after_login";
     private static final String LOGOUT_PENDING = "logout_pending";
     private static final String CHANGED = "other_account_seen";
+    private static final String INSERTION = "provider_boundary";
+    private static final String CLOCK = "window_clock";
     private static final String READ_FROM = "window_start";
     private static final String EPOCH = "consent_epoch";
     private static final String HEARTBEAT = "/v1/sales-xray/call-ai/capture-setup/call-log-health";
@@ -148,7 +150,7 @@ final class CallLogSync {
         // A worker can run before the package-replaced receiver or the first page.
         SharedPreferences p = prefs(context);
         return supported(context) && p.getBoolean(ON, false)
-            && (BuildConfig.DIRECT || (p.getBoolean(DISCLOSURE, false) && p.getLong(CONSENT_FROM, 0) > 0
+            && (BuildConfig.DIRECT || (p.getBoolean(DISCLOSURE, false) && p.contains(INSERTION) && p.getLong(CONSENT_FROM, 0) > 0
                 && p.getString("consent_origin", "").equals(LeadAlerts.serverUrl(context))));
     }
 
@@ -201,7 +203,7 @@ final class CallLogSync {
         synchronized (SCOPE_LOCK) {
             SharedPreferences p = prefs(c);
             boolean resume = !BuildConfig.DIRECT && (isOn(c) || p.getBoolean(RESUME, false));
-            if (isOn(c)) setOnLocked(c, false, "", true);
+            if (isOn(c)) setOnLocked(c, false, "", true, 0);
             p.edit().putBoolean(RESUME, resume).putBoolean(LOGOUT_PENDING, pending).commit();
         }
     }
@@ -220,10 +222,13 @@ final class CallLogSync {
             Response r = source.book();
             if (r.code != 200 || r.body == null) return false;
             String who = CaptureRules.identity(new JSONObject(r.body));
+            if (!who.equals(p.getString("workspace_identity", "")) || !hasHistoryAccess(c)) return false;
+            long insertion = source.newestId();
+            if (insertion < 0) return false;
             synchronized (SCOPE_LOCK) {
                 return !who.isEmpty() && who.equals(p.getString("workspace_identity", ""))
                     && epoch == p.getLong(EPOCH, 0) && p.getBoolean(RESUME, false)
-                    && !p.getBoolean(LOGOUT_PENDING, false) && setOnLocked(c, true, "");
+                    && !p.getBoolean(LOGOUT_PENDING, false) && setOnLocked(c, true, "", false, insertion);
             }
         } catch (RuntimeException | JSONException unavailable) { return false; }
     }
@@ -234,18 +239,27 @@ final class CallLogSync {
     }
 
     static boolean accept(Context c, CompanyConsent.Yes yes, String verified) {
+        return accept(c, yes, verified, new CallLogSource(c));
+    }
+
+    static boolean accept(Context c, CompanyConsent.Yes yes, String verified, CallLogSource source) {
+        if (yes == null || !yes.scope.equals(verified) || !hasAccess(c)) return false;
+        return acceptAt(c, yes, verified, source.newestId());
+    }
+
+    static boolean acceptAt(Context c, CompanyConsent.Yes yes, String verified, long insertion) {
         synchronized (SCOPE_LOCK) {
-            if (yes == null || !yes.consume(verified, LeadAlerts.serverUrl(c)) || !hasAccess(c)) return false;
+            if (yes == null || !yes.consume(verified, LeadAlerts.serverUrl(c)) || !hasAccess(c) || insertion < 0) return false;
             authorize(c, verified);
-            return setOnLocked(c, true, "");
+            return setOnLocked(c, true, "", false, insertion);
         }
     }
 
     private static boolean setOnLocked(Context context, boolean on, String sim) {
-        return setOnLocked(context, on, sim, false);
+        return setOnLocked(context, on, sim, false, 0);
     }
 
-    private static boolean setOnLocked(Context context, boolean on, String sim, boolean signingOut) {
+    private static boolean setOnLocked(Context context, boolean on, String sim, boolean signingOut, long insertion) {
         SharedPreferences prefs = prefs(context);
         String chosen = sim == null ? "" : sim;
         if (on && !supported(context)) return false;
@@ -261,7 +275,8 @@ final class CallLogSync {
             long now = System.currentTimeMillis();
             if (!wasOn) {
                 // The disclosure promises from now on, including the first enable.
-                edit.putLong(SINCE, now).putLong(SINCE_ID, -1).putLong(FLOOR, now)
+                edit.putLong(INSERTION, insertion).putLong(CLOCK, now - android.os.SystemClock.elapsedRealtime())
+                    .putLong(SINCE, now).putLong(SINCE_ID, -1).putLong(FLOOR, now)
                     .putLong(CONSENT_FROM, now).putBoolean(FLOOR_ALL, true)
                     .remove(WorkSim.CHOICE).remove(WorkSim.LINES).remove(WorkSim.MODE)
                     .remove(LAST_SYNC).remove(LAST_LOGGED).remove(DEEP_DONE).remove(REPAIR_VERSION)
@@ -362,7 +377,9 @@ final class CallLogSync {
                 String previous = p.getString(WorkSim.CHOICE, "");
                 if (!previous.isEmpty() && !previous.equals(id)) {
                     long now = System.currentTimeMillis();
-                    edit.putLong(READ_FROM, now).putLong(SINCE, now).putLong(SINCE_ID, -1).remove(DEEP_DONE);
+                    long insertion = new CallLogSource(c).newestId();
+                    if (insertion < 0) return false;
+                    edit.putLong(INSERTION, insertion).putLong(READ_FROM, now).putLong(SINCE, now).putLong(SINCE_ID, -1).remove(DEEP_DONE);
                 }
                 edit.putString(WorkSim.CHOICE, id);
             }
@@ -573,8 +590,11 @@ final class CallLogSync {
                     state(context, epoch, "other_company");
                 } else if (active(context, scope, epoch)) {
                     if (p.getBoolean(CHANGED, false)) {
+                        if (!hasHistoryAccess(context)) { state(context, epoch, "no_access"); return status(context); }
+                        long insertion = BuildConfig.DIRECT ? 0 : source.newestId();
+                        if (insertion < 0) { state(context, epoch, "clock"); return status(context); }
                         long boundary = System.currentTimeMillis();
-                        if (!checkpoint(context, scope, epoch, p.edit().remove(CHANGED).putLong(READ_FROM, boundary)
+                        if (!checkpoint(context, scope, epoch, p.edit().remove(CHANGED).putLong(INSERTION, insertion).putLong(READ_FROM, boundary)
                                 .putLong(SINCE, boundary).putLong(SINCE_ID, -1).remove(DEEP_AT).remove(DEEP_ID)
                                 .remove(DEEP_DONE).remove(IN_APP).remove(BACKFILL_UNTIL))) return status(context);
                     }
@@ -687,6 +707,17 @@ final class CallLogSync {
         long consent = prefs.getLong(CONSENT_FROM, now);
         long floor = Math.max(consent, prefs.getLong(READ_FROM, 0));
         if (floor <= 0) return state(context, epoch, "error");
+        if (!BuildConfig.DIRECT) {
+            source.afterId = prefs.getLong(INSERTION, -1);
+            if (source.afterId < 0) return state(context, epoch, "clock");
+            long bootWall = now - android.os.SystemClock.elapsedRealtime();
+            if (now < floor || bootWall + 60_000 < prefs.getLong(CLOCK, bootWall)) {
+                // The clock moved back. Only increasing provider ids can establish the new interval.
+                if (source.newestId() < source.afterId) return state(context, epoch, "clock");
+                floor = consent = since = 1;
+                sinceId = -1;
+            }
+        }
         WorkSim line;
         try (Cursor accounts = source.lines(floor)) {
             int ready = source.ready();
@@ -764,6 +795,7 @@ final class CallLogSync {
                 long date = cursor.getLong(2);
                 if (date < floor || date > now) continue;
                 long rowId = cursor.getLong(0);
+                if (!BuildConfig.DIRECT && rowId <= source.afterId) continue;
                 if (CallLogRules.afterCursor(date, rowId, newest, newestId)) { newest = date; newestId = rowId; }
                 lastRow = date;
                 lastRowId = rowId;

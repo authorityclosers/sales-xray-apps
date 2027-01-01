@@ -93,6 +93,7 @@ final class CallLogHealth {
             case "offline": return "Your calls will sync when you’re back online.";
             case "server":
             case "error": return "Couldn’t check calls. We’ll try again automatically.";
+            case "clock": return "Check the phone date and time, then set up call logging again.";
             case "battery": return "Battery limits may delay calls. Open the app to check now.";
             case "updated": return "App updated. Checking for calls you missed.";
             case "restarted": return "Phone restarted. Checking for calls you missed.";

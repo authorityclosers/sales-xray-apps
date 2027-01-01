@@ -1214,8 +1214,10 @@ final class PhoneBridge {
         io.execute(() -> {
             try {
                 CompanySession fresh = CompanySession.verify(activity, false);
+                if (!yes.scope.equals(fresh.scope) || generation != setupGeneration) { fail(reply, id, "unavailable"); return; }
+                long insertion = new CallLogSource(activity).newestId();
                 main.post(() -> {
-                    if (!currentCompanyPage(generation, fresh) || !CallLogSync.accept(activity, yes, fresh.scope)) {
+                    if (!currentCompanyPage(generation, fresh) || !CallLogSync.acceptAt(activity, yes, fresh.scope, insertion)) {
                         fail(reply, id, "unavailable"); return;
                     }
                     if ("ask".equals(CallLogHealth.read(activity).optString("sim"))) {

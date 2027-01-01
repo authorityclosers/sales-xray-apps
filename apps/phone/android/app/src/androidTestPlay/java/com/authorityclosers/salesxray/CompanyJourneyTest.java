@@ -41,10 +41,12 @@ public class CompanyJourneyTest {
         final Set<String> received = new HashSet<>();
         long start;
         boolean rows = true;
-        boolean volume, noAccounts;
+        boolean volume, noAccounts, clockBack;
+        long latest;
         CountDownLatch reading, resume;
 
         Fixture() { super(c); start = Math.max(CallLogSync.status(c).optLong("fromMs"), CallLogSync.prefs(c).getLong("window_start", 0)); }
+        @Override long newestId() { return latest; }
         @Override int ready() { return slots; }
         @Override Cursor lines(long floor) {
             MatrixCursor lines = new MatrixCursor(new String[]{"account", "date"});
@@ -66,7 +68,10 @@ public class CompanyJourneyTest {
                     return super.getString(column);
                 }
             };
-            if (volume) {
+            if (clockBack) {
+                result.addRow(new Object[]{1, LEAD, start, 30, 1, "line-a"});
+                result.addRow(new Object[]{2, LEAD, start + 1, 30, 1, "line-a"});
+            } else if (volume) {
                 // In every group of three, two lead calls and one unrelated call share a timestamp.
                 for (int n = 0; n < 300; n++)
                     result.addRow(new Object[]{100 + n, n % 3 == 2 ? OTHER : LEAD, start, 15, 1, "line-a"});
@@ -245,6 +250,24 @@ public class CompanyJourneyTest {
         Fixture resumed = new Fixture();
         CallLogSync.run(c, 365, resumed);
         assertEquals(1, resumed.posts);
+    }
+
+    @Test public void clockSetBackBeforeConsent() throws Exception {
+        CallLogSync.setOn(c, false, "");
+        Fixture before = new Fixture();
+        before.latest = 1;
+        assertTrue(CallLogSync.accept(c, tap(SCOPE), SCOPE, before));
+        Fixture after = new Fixture();
+        after.latest = 2;
+        after.clockBack = true;
+        SystemClock.sleep(20);
+        CallLogSync.run(c, 365, after);
+        assertEquals(1, after.received.size());
+        assertEquals(1, after.afterId);
+        assertTrue(CallLogSync.prefs(c).edit().putLong("window_clock", Long.MAX_VALUE).commit());
+        after.latest = 0;
+        assertEquals("clock", CallLogSync.run(c, 365, after).getString("state"));
+        assertEquals(1, after.posts);
     }
 
     @Test public void twoReadyLines() throws Exception {
