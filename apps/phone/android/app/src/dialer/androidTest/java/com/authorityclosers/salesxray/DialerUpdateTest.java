@@ -269,14 +269,16 @@ public class DialerUpdateTest {
         confirmedMember("member");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
         waitFor("document.body.innerText.includes('Usage analytics and crash reporting are off')");
-        assertEquals("true", js("!!document.querySelector('a[href=\"/organisation/invites\"]')"
+        assertEquals("true", js("Array.from(document.links).some(a=>a.pathname==='/organisation/invites'||a.pathname==='/organisation/invites/')"
             + " && document.body.innerText.includes('Delete account') && !document.querySelector('input[type=file]')"));
-        for (String path : new String[]{"/apps", "/review", "/chats", "/settings/plan", "/leads#report=" + LEAD,
+        assertEquals("false", js("/Private|Your team|Apps & devices|App updates|Coaching|Reports/.test(document.body.innerText)"
+            + " || checks.some(p=>/telemetry|diagnostics|capture-|uploads/.test(p))"));
+        for (String path : new String[]{"/settings/team", "/apps", "/review", "/chats", "/settings/plan", "/leads#report=" + LEAD,
                 "/analysis/new", "/ask-dipak", "/analysis/calls?view=reports"}) {
             test.runOnMainSync(() -> activity.startActivity(open().putExtra("sx_open", path)));
             js("location.assign(" + JSONObject.quote(path) + ")");
             SystemClock.sleep(250);
-            assertEquals("true", js("location.pathname==='/settings/' && document.body.innerText.includes('Delete account')"));
+            assertEquals("true", js("['/settings','/settings/'].includes(location.pathname) && document.body.innerText.includes('Delete account')"));
         }
         test.runOnMainSync(() -> activity.startActivity(open().setAction(Intent.ACTION_VIEW)
             .setData(android.net.Uri.parse(SITE + "/organisation/invites?invite_id=" + LEAD))));

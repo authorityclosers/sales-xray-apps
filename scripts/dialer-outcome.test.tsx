@@ -32,9 +32,11 @@ it("shows one question on replay, without displaying a duration or claiming a co
     }
     expect(host.querySelectorAll("[data-after-call]")).toHaveLength(1);
     expect(host.textContent).toContain("How did it go?");
-    expect(host.textContent).not.toContain("Time away");
+    expect(host.textContent).not.toMatch(/time away|(?:^|[^0-9])0:00(?![0-9])/i);
     await act(async () => host.querySelector<HTMLButtonElement>("[data-sx-feature=wrap_up_talked]")!.click());
-    expect(host.textContent).not.toMatch(/time away|0:00/i);
+    // The follow-up picker can say “Tomorrow 10:00 am”. Reject a standalone
+    // zero duration as well as elapsed-time copy on either question step.
+    expect(host.textContent).not.toMatch(/time away|(?:^|[^0-9])0:00(?![0-9])/i);
     expect(host.textContent).not.toMatch(/talked for|automatically|call history|recordings folder/i);
   } finally {
     await act(async () => root.unmount());

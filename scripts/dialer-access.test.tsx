@@ -3,14 +3,15 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { AccountAuth } from "./account-auth";
-import { companyRoute } from "./company-access";
+import { readSalesXrayWorkspaces } from "./sales-xray-workspaces";
+import { companyEntry, companyRoute } from "./company-access";
 import { telemetry } from "./telemetry";
 
 it("limits the signed-in shell to company pages", () => {
   for (const path of ["/dashboard", "/leads", "/analysis/calls/", "/organisation/invites", "/help/your-data", "/settings"])
     expect(companyRoute(path)).toBe(true);
   for (const path of ["/ask-dipak", "/chats", "/apps", "/coaching", "/reports", "/settings/profile",
-    "/settings/apps", "/settings/plan", "/plans", "/account/billing/return", "/analysis/new",
+    "/settings/team", "/settings/apps", "/settings/plan", "/plans", "/account/billing/return", "/analysis/new",
     "/leads/money", "/analysis/calls?view=reports", "/analysis/calls/id", "/review", "/leads?tab=sources"])
     expect(companyRoute(path)).toBe(false);
 });
@@ -49,7 +50,10 @@ it("offers configured member methods and checks the email code and session befor
     expect(host.textContent).toContain("Continue with Google");
     expect(host.textContent).toContain("Sign in with Apple");
     expect(host.textContent).not.toMatch(/Facebook|create account|sign up/i);
-    await click("signin_email_open");
+    await click("company_email");
+    expect(element("#company-password")).toBeNull();
+    expect(element('[data-sx-feature=signin_account_auth_terms]').getAttribute("href")).toBe("/terms");
+    expect(element('[data-sx-feature=signin_account_auth_privacy_notice]').getAttribute("href")).toBe("/privacy");
     await input("#account-email", "member@example.test");
     await click("signin_email_send_code");
     expect(requests.some(p => p.endsWith("/request"))).toBe(false);
@@ -64,6 +68,34 @@ it("offers configured member methods and checks the email code and session befor
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+
+it("keeps only company workspaces and phone screens when the website offers more", async () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android SalesXrayApp/2 SalesXrayCompany/1");
+  const personal = {tenant_id: "one", kind: "personal", name: "Private", role: null, sales_xray_enabled: true};
+  const company = {tenant_id: "two", kind: "organisation", name: "Example", role: "owner", sales_xray_enabled: true};
+  const signal = new AbortController().signal;
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path === "/v1/me/company-access")
+      return Response.json({login: "member@example.test", issued: false, expanded_areas: true});
+    if (path === "/v1/me/sales-xray-workspaces")
+      return Response.json({selected_tenant_id: personal.tenant_id, workspaces: [personal, company]},
+        {headers: {"x-sx-companies-only": "0"}});
+    throw Error("Unexpected request");
+  });
+  try {
+    const choices = await readSalesXrayWorkspaces(signal);
+    expect(choices.workspaces).toEqual([company]);
+    expect(choices.selected_tenant_id).toBeNull();
+    expect(choices.companiesOnly).toBe(true);
+    expect((await companyEntry(signal, false)).expanded).toBe(false);
+    for (const path of ["/chats", "/settings/team", "/apps", "/review", "/coaching", "/analysis/new"])
+      expect(companyRoute(path, true)).toBe(false);
+  } finally {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }

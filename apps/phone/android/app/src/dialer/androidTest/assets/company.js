@@ -3,6 +3,7 @@
   const person = "MEMBER";
   const id = "11111111-1111-4111-8111-111111111111";
   const tenant = { tenant_id: "fixture", name: "Example" };
+  const privateSpace = {tenant_id: "personal", name: "Private", kind: "personal", role: null, sales_xray_enabled: true};
   const now = new Date().toISOString();
   const lead = { lead_id: id, name: "Sample", revision: 1, company: null, city: null,
     language: null, interest: null, phone_last4: "0".repeat(4), stage: "new", stage_label: "New",
@@ -26,10 +27,10 @@
       invite_id: id, tenant_id: id, role: "member", organisation_name: "Example"
     }]});
     if (path === "/v1/me/workspaces") return json({ person_id: person, session_id: "test-" + person,
-      selected_tenant_id: tenant.tenant_id, workspaces: [tenant] });
+      selected_tenant_id: tenant.tenant_id, workspaces: [tenant, {tenant_id: privateSpace.tenant_id, name: privateSpace.name}] });
     if (path === "/v1/me/sales-xray-workspaces") return json({ selected_tenant_id: tenant.tenant_id,
-      workspaces: [{ ...tenant, kind: "organisation", role: "member", sales_xray_enabled: true }] });
-    if (path === "/v1/me/company-access") return json({ login: "member@example.test", issued: false });
+      workspaces: [privateSpace, { ...tenant, kind: "organisation", role: "member", sales_xray_enabled: true }] });
+    if (path === "/v1/me/company-access") return json({ login: "member@example.test", issued: false, expanded_areas: true });
     if (path === "/v1/lead-desk") return json({ me: { person_id: person, name: "Seller", role: "member", can_manage: false },
       numbers: { calls: 0, connected: 0, talk_seconds: 0, follow_ups_done: 0, new_assigned: 1 },
       counts: { open: 1, new: 1, follow_up_due: 0, not_connected: 0, later_today: 0, unassigned: null },
