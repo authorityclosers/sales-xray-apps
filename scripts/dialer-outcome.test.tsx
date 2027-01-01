@@ -40,3 +40,12 @@ it("shows one question on replay, timing the trip to the dialer without claiming
     vi.unstubAllGlobals();
   }
 });
+
+it("an immediate redial is a different question even on the same lead", async () => {
+  const { answeredCallFor, callAnswered } = await import("./pending-answer");
+  const account = "fixture:member";
+  const at = Date.now();
+  answeredCallFor(account, "same", at);
+  expect(callAnswered(account, { leadId: "same", startedMs: at - 2000, endedMs: at })).toBe(true);
+  expect(callAnswered(account, { leadId: "same", startedMs: at + 100, endedMs: at + 1500 })).toBe(false);
+});

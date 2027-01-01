@@ -175,6 +175,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // Capacitor dispatches the initial intent from super.onCreate, before attach.
+        if (phone == null) return;
         phone.signal("launch");
         google.take(intent);
         connect.take(intent);

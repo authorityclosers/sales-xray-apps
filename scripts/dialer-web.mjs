@@ -99,3 +99,24 @@ edit("settings/settings-values.ts", "const recording = useRecording(signedIn);",
 edit("settings/sections.tsx", "<MicrophoneAccess row />", "");
 for (const panel of ["CallUploads", "CaptureSetupPanel"])
   edit("settings/sections.tsx", "return <" + panel + " />;", `return <p className={styles.hint}>{"${manual}"}</p>;`);
+
+// No setup banner, legacy permission wizard or upload retry notices on this device.
+edit("leads/leads-page.tsx", "{inApp ? <PhoneSetupBar /> : null}", "");
+edit("app-session.tsx", "<PhoneOnboarding />", "");
+for (const gate of ["PermissionsGate", "CaptureSetupGate", "PhoneOnboarding"])
+  edit("standalone-studio.tsx", "<" + gate + " />", "");
+edit("shell/lightbox-shell.tsx", "<UploadsBlockedBanner />", "");
+edit("shell/lightbox-shell.tsx", "<UploadReask accountKey={updatesContextKey} openLead={navigateEvent} />", "");
+edit("settings/settings-hub.tsx", "<CompanyHistory />", '<p className={styles.heroLine}>{' + JSON.stringify(manual) + '}</p>');
+edit("settings/settings-sections.ts", 'label: "Call uploads"', 'label: "Logging calls"');
+edit("settings/settings-sections.ts", "Last upload, waiting and failed calls, recordings folder", "How to add a call to a lead");
+edit("settings/settings-sections.ts", "The phone app and call recording", "The phone app and appearance");
+edit("settings/settings-index.tsx", "recordings folder mobile data wifi failed", "add a call by hand");
+edit("settings/settings-values.ts", `if (uploads !== undefined && phone !== undefined)
+      now["call-uploads"] = uploadsWord(uploads, recording?.consent, phone);`, 'now["call-uploads"] = null;');
+edit("call-ai/call-ai-client.ts", "Calls are saved and logged on the lead. No AI reads them.", "Save the call on the lead. No AI reads it.");
+
+// A new dial can start inside the usual five-second grace period for a late report.
+edit("leads/pending-answer.ts", "item.leadId === call.leadId && endedBefore(call.endedMs, item.at)",
+  "item.leadId === call.leadId && call.startedMs <= item.at && endedBefore(call.endedMs, item.at)");
+edit(sheet, "endedBefore(call.endedMs, answeredHere.at)", "call.startedMs <= answeredHere.at && endedBefore(call.endedMs, answeredHere.at)");

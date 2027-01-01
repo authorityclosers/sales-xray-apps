@@ -69,9 +69,11 @@ public class DialerUpdateTest {
             web.loadDataWithBaseURL(SITE + "/", "<body id=seed>", "text/html", "UTF-8", null);
         });
         waitFor("document.getElementById('seed')");
-        js("localStorage.setItem('sx.last-access', JSON.stringify({choices:{selected_tenant_id:'fixture'}}));"
+        js("localStorage.setItem('sx.last-access', JSON.stringify({at:Date.now(),choices:{person_id:'member',selected_tenant_id:'fixture',workspaces:[{tenant_id:'fixture',kind:'organisation'}]}}));"
             + "localStorage.setItem('sx.recordingLine.today','old');"
-            + "const writes=[{url:'/v1/lead-desk/leads/sample/calls/phone',body:'old'}, {url:'/notes',body:'edit'}];"
+            + "const base={identity:'fixture:member',method:'POST',at:Date.now(),nextAt:Date.now()+600000,state:'waiting'};"
+            + "const writes=[{...base,id:'auto',url:'/v1/lead-desk/leads/sample/calls/phone',body:'old'},"
+            + "{...base,id:'note',url:'/notes',body:'edit'}];"
             + "localStorage.setItem('sx-writes:v1',JSON.stringify(writes));"
             + "const db=indexedDB.open('sx-writes',1); db.onupgradeneeded=()=>db.result.createObjectStore('queue');"
             + "db.onsuccess=()=>{const tx=db.result.transaction('queue','readwrite');tx.objectStore('queue').put(writes,'list');"
