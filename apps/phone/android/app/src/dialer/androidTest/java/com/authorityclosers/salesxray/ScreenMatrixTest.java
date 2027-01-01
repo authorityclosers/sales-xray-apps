@@ -147,6 +147,11 @@ public class ScreenMatrixTest {
             SystemClock.sleep(1200);
         }
         capture(name);
+        if (ready != null) {
+            String state = phone.js("[location.pathname,document.documentElement.dataset.theme,"
+                + "(window.writes??[]).map(w=>w.path.split('/').pop())]");
+            append("states.jsonl", new JSONObject().put("step", name).put("state", new JSONArray(state)).toString());
+        }
         append("completed.txt", name);
     }
 
@@ -185,18 +190,24 @@ public class ScreenMatrixTest {
         step("08-cancel", PROMPT + "===0 && writes.length===0 && " + CALL);
         roundTrip("09-repeat", "10-answer");
         feature("wrap_up_talked");
+        phone.waitFor("document.querySelector('[data-sx-feature=wrap_up_next_call-back]')");
+        assertEquals("0", phone.js("document.querySelectorAll('[data-sx-feature^=wrap_up_next_][aria-pressed=true]').length"));
         feature("wrap_up_next_call-back");
         step("11-next", "document.querySelector('[data-sx-feature=wrap_up_next_call-back][aria-pressed=true]')");
         tap("Array.from(document.querySelectorAll('[data-after-call] button')).find(b=>b.innerText.trim()==='Save')");
         step("12-saved", "writes.length===2 && writes[0].path.endsWith('/calls/phone') && writes[1].path.endsWith('/dispose')"
-            + " && !('duration_seconds' in writes[0].body) && writes[1].body.connected && writes[1].body.stage==='follow_up' && Date.parse(writes[1].body.follow_up_at)>Date.now()");
+            + " && Object.keys(writes[0].body).join()==='command_id' && writes[1].body.connected && writes[1].body.stage==='follow_up' && Date.parse(writes[1].body.follow_up_at)>Date.now()");
         feature("wrap_up_back");
         step("13-follow-up", PROMPT + "===0 && " + CALL + " && /follow.up/i.test(document.body.innerText)");
 
         feature("lead_log_call");
         step("14-manual", "document.querySelector('[data-sx-feature=wrap_up_no_answer]')");
+        assertEquals("2", phone.js("writes.length"));
         feature("wrap_up_no_answer");
-        step("15-recorded", "writes.length===3 && writes[2].path.endsWith('/dispose') && writes[2].body.connected===false"
+        // A manual entry now records its own call before the disposition.
+        step("15-recorded", "writes.length===4 && writes[2].path.endsWith('/calls/phone')"
+            + " && writes[2].body.command_id && writes[2].body.command_id!==writes[0].body.command_id"
+            + " && !('duration_seconds' in writes[2].body) && writes[3].path.endsWith('/dispose') && writes[3].body.connected===false"
             + " && document.querySelector('[data-sx-feature=wrap_up_back]')");
         feature("wrap_up_back");
         phone.waitFor(PROMPT + "===0 && " + CALL);
