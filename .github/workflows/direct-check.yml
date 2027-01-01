@@ -79,11 +79,15 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o published.apk "https://github.com/$GITHUB_REPOSITORY/releases/download/sales-xray-android-latest/sales-xray-android.apk"
           echo '42ec4074502ffad82b113c44f94bc35b6b8564f1dc9cde3b14c864756bcda41f  published.apk' | sha256sum -c -
+          debug=$(find "$HOME" -maxdepth 5 -name debug.keystore -type f -print -quit)
+          test -s "$debug"
+          apksigner verify --print-certs tests.apk | grep 'certificate SHA-256 digest:' > tests.signer
           for apk in base update; do
-            apksigner sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out "$apk.apk" "$apk-unsigned.apk"
+            apksigner sign --ks "$debug" --ks-pass pass:android --out "$apk.apk" "$apk-unsigned.apk"
             apksigner verify --print-certs "$apk.apk" | grep 'certificate SHA-256 digest:' > "$apk.signer"
           done
           diff base.signer update.signer
+          diff tests.signer update.signer
           for apk in published base update; do
             aapt dump badging "$apk.apk" | grep "^package: name='com.authorityclosers.salesxray'" | tee -a "$GITHUB_WORKSPACE/proof/checks.txt"
             aapt dump permissions "$apk.apk" | sort > "$GITHUB_WORKSPACE/proof/$apk.permissions"
@@ -91,6 +95,16 @@ jobs:
             unzip -p "$apk.apk" assets/capacitor.config.json > "$apk.json"
             diff published.json "$apk.json"
           done
+      - name: Keep the offline test set for repeat checks
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: emulator-inputs
+          path: |
+            ${{ runner.temp }}/base.apk
+            ${{ runner.temp }}/update.apk
+            ${{ runner.temp }}/tests.apk
+          if-no-files-found: error
+          retention-days: 2
       - name: Offline scans and in-place update for Off and On
         run: bash scripts/direct-update-check.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
