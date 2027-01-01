@@ -37,6 +37,7 @@ if (demoRun && project.hasProperty('sxTrace')) {
         environment 'DEMO_KEY', cfg.keyPassword
         commandLine System.getenv('DEMO_TOOL'), 'sign', '--ks', cfg.storeFile,
             '--ks-key-alias', cfg.keyAlias, '--ks-pass', 'env:DEMO_STORE', '--key-pass', 'env:DEMO_KEY',
+            '--v1-signing-enabled', 'false', '--v2-signing-enabled', 'true',
             '--out', '../../compact/demo-small.apk', '../../aligned.apk'
     }
 }
