@@ -286,8 +286,19 @@ test("the next seller cannot resume an old attachment outbox, even after interru
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(sent, []);
     assert.equal(localStorage["sx.dialer.migrated.v2"], undefined);
-    if (event === "onsuccess") outbox.length = 0;
-    deletion[event]();
+    if (event === "onblocked") {
+      deletion.onblocked?.();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(localStorage["sx.dialer.migrated.v2"], undefined);
+      assert.deepEqual(sent, []);
+      deletion.onerror();
+    } else {
+      if (event === "onsuccess") {
+        deletion.onblocked?.();
+        outbox.length = 0;
+      }
+      deletion[event]();
+    }
     if (event !== "onsuccess") await assert.rejects(firstPage);
     else await firstPage;
   }
@@ -331,7 +342,16 @@ function originStore(data = {}, mirror = [], reports = 0) {
     open(name) {
       if (name === "sx-outbox") return request({
         objectStoreNames: {contains: k => k === "items"}, close() {},
-        transaction: () => ({objectStore: () => ({count: () => request(state.reports)})}),
+        transaction() {
+          const tx = {objectStore: () => ({count() {
+            const result = {result: state.reports};
+            queueMicrotask(() => result.onsuccess?.());
+            state.counting = true;
+            setImmediate(() => { state.counting = false; tx.oncomplete?.(); });
+            return result;
+          }})};
+          return tx;
+        },
       });
       if (state.denied) throw Object.assign(Error(), {name: state.denied});
       assert.equal(name, "sx-writes");
@@ -339,8 +359,9 @@ function originStore(data = {}, mirror = [], reports = 0) {
         assert.equal(k, "queue");
         assert.equal(opts.durability, "strict");
         let next = state.mirror;
-        const tx = {objectStore: () => ({
-          get() {
+        const tx = {abort() { this.onabort(); }, objectStore: () => ({
+          get(name) {
+            if (name === "imported") return {result: state.receipt};
             const read = request(structuredClone(state.mirror));
             queueMicrotask(() => {
               if (state.abort) tx.onabort();
@@ -348,7 +369,11 @@ function originStore(data = {}, mirror = [], reports = 0) {
             });
             return read;
           },
-          put(value) { assert.equal(mode, "readwrite"); next = structuredClone(value); },
+          put(value, name) {
+            assert.equal(mode, "readwrite");
+            if (name === "imported") { if (!state.abort) state.receipt = structuredClone(value); }
+            else next = structuredClone(value);
+          },
           delete() { assert.equal(mode, "readwrite"); next = []; },
         })};
         return tx;
@@ -356,6 +381,7 @@ function originStore(data = {}, mirror = [], reports = 0) {
     },
     deleteDatabase(name) {
       assert.equal(name, "sx-outbox");
+      if (state.counting) throw Error("delete blocked by active count transaction");
       if (state.reports) assert.ok(Number(localStorage["sx.dialer.notice"]) & 1);
       state.reports = 0;
       return request();
@@ -435,4 +461,51 @@ test("an inaccessible mirror stays isolated while local cleanup and closure can 
     assert.deepEqual(JSON.parse(store.localStorage["sx-writes:v1"]), [{identity:"b:team"}]);
     assert.equal(store.localStorage["sx.dialer.migrated.v2"], "1");
   }
+});
+
+test("a restart after sending but before retirement imports neither command twice", async () => {
+  const key = "sx-writes:v1";
+  const edits = ["notes", "calls/phone"].map(id => ({id, identity:"a:team", method:"POST",
+    url:"/v1/lead-desk/leads/lead/" + id, body:JSON.stringify({command_id:id})}));
+  const old = originStore({[key]:JSON.stringify(edits)}, edits);
+  const current = originStore({[key]:JSON.stringify([edits[0]])});
+  const sent = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await current.run("install", await old.run("read"));
+    sent.push(...current.mirror.map(row => row.id));
+    current.mirror = [];
+    delete current.localStorage[key];
+    delete current.localStorage[key + ":closed"];
+  }
+  assert.deepEqual(sent, ["notes", "calls/phone"]);
+  await old.run("clear");
+  assert.equal(old.localStorage[key], undefined);
+});
+
+test("corrupt queue sources stay available for a later cold start", async () => {
+  const key = "sx-writes:v1";
+  const source = originStore({[key]:"["});
+  await assert.rejects(source.run("read"));
+  assert.equal(source.localStorage[key], "[");
+  const badMirror = originStore({}, "broken");
+  await assert.rejects(badMirror.run("read"));
+  assert.equal(badMirror.mirror, "broken");
+});
+
+test("an expired document cannot alter either address or clear a source", async () => {
+  for (const phase of ["read","install","clear"]) {
+    const key = "sx-writes:v1";
+    const localStorage = originStore({[key]:"[1]"}).localStorage;
+    await assert.rejects(vm.runInNewContext(script("upgrade"), {localStorage, phase, expiresAt: 1}), /deferred/);
+    assert.equal(localStorage[key], "[1]");
+  }
+});
+
+test("empty addresses open without creating databases and a completed install stays fast", async () => {
+  const localStorage = originStore().localStorage;
+  const indexedDB = {databases: async () => [], open: () => assert.fail("unexpected database")};
+  const run = phase => vm.runInNewContext(script("upgrade"), {localStorage, indexedDB, phase});
+  assert.equal((await run("read")).clear, false);
+  assert.equal((await run("install")).committed, true);
+  assert.equal((await run("install")).committed, true);
 });

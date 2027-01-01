@@ -9,6 +9,25 @@ public class DialerMigrationTest {
     private static final long NOW = 1_800_000_000_000L;
     private static final long LIMIT = NOW - 30 * 60_000L;
 
+    @Test public void threeFailuresLimitTheNextAttemptToOncePerDay() {
+        for (int count = 0; count < 3; count++) assertTrue(DialerApplication.due(count, NOW, NOW));
+        assertFalse(DialerApplication.due(3, NOW, NOW + 86_399_999));
+        assertTrue(DialerApplication.due(3, NOW, NOW + 86_400_000));
+        assertFalse(DialerApplication.due(4, NOW, NOW));
+        assertTrue(DialerApplication.due(4, NOW, NOW - 1));
+    }
+
+    @Test public void newCallsMadeWhileDeferredStayAlongsideTheOriginalStarts() throws Exception {
+        JSONObject current = LeadDials.start("team:a", "new", "second", NOW);
+        JSONArray earlier = new JSONArray().put(LeadDials.start("team:a", "lead", "first", NOW - 1))
+            .put(LeadDials.start("team:b", "lead", "closed", NOW)).put(current);
+        JSONArray merged = DialerApplication.combine(new JSONArray().put(current).toString(), earlier, "b");
+        assertEquals(2, merged.length());
+        assertEquals("second", merged.getJSONObject(0).getString("appCallId"));
+        assertEquals("first", merged.getJSONObject(1).getString("appCallId"));
+        assertEquals(merged.toString(), DialerApplication.combine(merged.toString(), earlier, "b").toString());
+    }
+
     private JSONObject start(long time) throws Exception {
         return new JSONObject().put("leadId", "lead").put("startedMs", time);
     }

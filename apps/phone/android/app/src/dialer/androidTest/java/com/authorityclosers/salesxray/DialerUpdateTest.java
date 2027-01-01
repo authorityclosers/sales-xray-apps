@@ -199,7 +199,7 @@ public class DialerUpdateTest {
         return new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
 
-    private void launch() throws Exception {
+    void launch() throws Exception {
         activity = (MainActivity) test.startActivitySync(open());
         test.runOnMainSync(() -> web = activity.getBridge().getWebView());
         waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function'");
@@ -273,9 +273,9 @@ public class DialerUpdateTest {
     @Test public void offlineNavigation() throws Exception {
         launch();
         waitFor("document.body.innerText.includes('Check your internet connection')");
-        js("Promise.all(['GET','POST'].map(method=>fetch('/v1/bug-reports',{method}).then(r=>r.status)))"
+        js("Promise.all(['/v1/bug-reports','/v1/lead-desk/phone-log','/v1/lead-desk/%70hone-log/?a=1'].flatMap(url=>['GET','POST'].map(method=>fetch(url,{method}).then(r=>r.status))))"
             + ".then(status=>window.reportStatus=status.join())");
-        waitFor("window.reportStatus==='403,403'");
+        waitFor("window.reportStatus==='403,403,403,403,403,403'");
         // Failed API calls and blocked links must leave the embedded page usable.
         js("location.assign('/growth/')");
         SystemClock.sleep(500);
@@ -371,62 +371,71 @@ public class DialerUpdateTest {
         }
     }
 
-    private void blockedCleanup() throws Exception {
-        // Hold an actual deletion open. Neither a shortcut nor a second intent may bypass it.
+    private void awaitNative() {
+        for (int i = 0; i < 200 && !prefs("sx_lead_dials").getBoolean("clean", false); i++) SystemClock.sleep(25);
+        assertTrue(prefs("sx_lead_dials").getBoolean("clean", false));
+    }
+
+    // Hold an actual old-origin transaction until 9 s, 11 s or indefinitely.
+    // Inspect the source from a second document, without a phone channel.
+    private void delayed(int release) throws Exception {
+        awaitNative();
         test.runOnMainSync(() -> {
             web = new WebView(app);
             web.getSettings().setJavaScriptEnabled(true);
             web.getSettings().setDomStorageEnabled(true);
-            web.loadDataWithBaseURL(SITE + "/", "<body id=seed>", "text/html", "UTF-8", null);
+            web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=seed>", "text/html", "UTF-8", null);
         });
         waitFor("document.getElementById('seed')");
-        js("const blocked=indexedDB.open('sx-outbox',1);blocked.onsuccess=()=>{window.hold=blocked.result;window.seeded=true}");
+        js("localStorage.setItem('sx-writes:v1',JSON.stringify([{id:'a',identity:'other:team',method:'POST',"
+            + "url:'/v1/lead-desk/leads/test/notes',body:'{}'}]));"
+            + "const blocked=indexedDB.open('sx-outbox',1);blocked.onsuccess=()=>{window.hold=blocked.result;window.seeded=true}");
         waitFor("window.seeded");
         WebView held = web;
-        activity = (MainActivity) test.startActivitySync(open().putExtra("sx_open", "/leads"));
-        test.runOnMainSync(() -> web = activity.getBridge().getWebView());
-        waitFor("document.body.innerText.includes('Check available storage')");
-        test.runOnMainSync(() -> { held.evaluateJavascript("window.hold.close()", null); held.destroy(); });
-        assertEquals("true", js("location.origin === " + JSONObject.quote(SITE)
-            + " && performance.getEntriesByType('resource').every(r=>r.name.endsWith('/favicon.ico'))"));
+        long deadline = ((DialerApplication) app.getApplicationContext()).deadline();
+        long target = deadline - 10000 + release;
+        if (release > 0) new android.os.Handler(android.os.Looper.getMainLooper()).postAtTime(
+            () -> held.evaluateJavascript("window.hold.close()", null), target);
+        launch();
+        assertEquals("true", js("!window.SXUpgrade && typeof window.SXPhone.callLogHealth==='function'"));
+        if (release > 10000) SystemClock.sleep(Math.max(0, target + 400 - SystemClock.uptimeMillis()));
+        assertEquals(release == 9000, prefs("sx_local_copies").contains("previousOrigin"));
+        assertEquals(release == 9000, "true".equals(js("localStorage['sx-writes:v1']?.includes('other:team')")));
+        WebView home = web;
+        web = held;
+        assertEquals(release != 9000, "true".equals(js("!!localStorage['sx-writes:v1']")));
+        test.runOnMainSync(() -> { held.destroy(); web = home; });
         resume();
-        SystemClock.sleep(750);
-        assertEquals("true", js("location.pathname==='/' && !window.SXPhone && !window.__sxPhone"
-            + " && !localStorage.getItem('sx.dialer.migrated.v2') && document.body.innerText.includes('Try again')"));
+        waitFor("location.pathname==='/dashboard/' && !window.SXUpgrade");
+        test.runOnMainSync(() -> assertNull(activity.findViewById(R.id.webview_retry)));
+        if (release == 0) {
+            confirmedMember("member");
+            test.runOnMainSync(() -> web.reload());
+            String title = "Some older work has not come over yet.";
+            for (int i = 0; i < 80 && LocalChoiceTest.find(test, title) == null; i++) SystemClock.sleep(150);
+            assertNotNull(LocalChoiceTest.find(test, title));
+            LocalChoiceTest.press(test, "OK");
+            test.waitForIdleSync();
+            assertFalse(((DialerApplication) app.getApplicationContext()).takeNotice());
+        }
     }
 
-    @Test public void stalledCleanup() throws Exception { delayed(false); }
-    @Test public void lateCleanup() throws Exception { delayed(true); }
-
-    private void delayed(boolean complete) throws Exception {
-        blockedCleanup();
-        js("const original=indexedDB.open.bind(indexedDB);indexedDB.open=(...args)=>{"
-            + "const waiting={};window.finish=()=>{indexedDB.open=original;const actual=original(...args);"
-            + "actual.onsuccess=()=>{waiting.result=actual.result;waiting.onsuccess()}};return waiting};"
-            + "document.querySelector('button').click()");
-        waitFor("document.body.innerText.includes('Getting ready…') && !window.SXPhone");
-        android.view.View[] retry = new android.view.View[1];
-        for (int i = 0; i < 200 && retry[0] == null; i++) {
-            SystemClock.sleep(100);
-            test.runOnMainSync(() -> retry[0] = activity.findViewById(R.id.webview_retry));
+    @Test public void emptyUpdate() throws Exception {
+        awaitNative();
+        launch();
+        DialerApplication application = (DialerApplication) app.getApplicationContext();
+        assertTrue(prefs("sx_local_copies").contains("previousOrigin"));
+        // Exclude time spent starting instrumentation and constructing the Activity.
+        long elapsed = application.nativeMillis() + activity.preparationMillis;
+        try (java.io.PrintWriter out = new java.io.PrintWriter(new File(app.getExternalFilesDir(null), "empty.txt"))) {
+            out.println("native=" + application.nativeMillis() + " web=" + activity.preparationMillis + " total=" + elapsed);
         }
-        assertNotNull("Retry after stalled storage", retry[0]);
-        js("SXUpgrade.postMessage('complete')");
-        SystemClock.sleep(250);
-        assertEquals("true", js("location.pathname==='/' && !window.SXPhone"));
-        if (complete) {
-            js("window.finish()");
-            waitFor("location.pathname.startsWith('/leads') && typeof window.SXPhone?.callLogHealth==='function'");
-            test.runOnMainSync(() -> assertFalse(retry[0].isShown()));
-            return;
-        }
-        Instrumentation.ActivityMonitor monitor = test.addMonitor(MainActivity.class.getName(), null, false);
-        test.runOnMainSync(() -> assertTrue(retry[0].isShown() && retry[0].performClick()));
-        MainActivity again = (MainActivity) test.waitForMonitorWithTimeout(monitor, 15000);
-        assertNotNull(again);
-        test.runOnMainSync(() -> web = again.getBridge().getWebView());
-        waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function'");
+        assertTrue("Empty update took " + elapsed + " ms", elapsed < 1000);
     }
+
+    @Test public void stalledCleanup() throws Exception { delayed(0); }
+    @Test public void lateCleanup() throws Exception { delayed(11000); }
+    @Test public void withinDeadline() throws Exception { delayed(9000); }
 
     @Test public void incompatibleMirror() throws Exception {
         test.runOnMainSync(() -> {
@@ -447,14 +456,42 @@ public class DialerUpdateTest {
     }
 
     @Test public void failedCleanup() throws Exception {
-        blockedCleanup();
-        js("document.querySelector('button').click()");
-        waitFor("location.pathname.startsWith('/leads') && typeof window.SXPhone?.callLogHealth==='function'");
+        // Three real cold starts fail on the same damaged source. The fourth skips it.
+        test.runOnMainSync(() -> {
+            web = new WebView(app);
+            web.getSettings().setJavaScriptEnabled(true);
+            web.getSettings().setDomStorageEnabled(true);
+            web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=seed>", "text/html", "UTF-8", null);
+        });
+        waitFor("document.getElementById('seed')");
+        js("localStorage.setItem('sx-writes:v1','[')");
+        WebView held = web;
+        int previous = prefs("sx_preparation").getInt("failures", 0);
+        long last = prefs("sx_preparation").getLong("last", 0);
+        launch();
+        assertEquals(Math.min(3, previous + 1), prefs("sx_preparation").getInt("failures", 0));
+        if (previous >= 3) assertEquals(last, prefs("sx_preparation").getLong("last", 0));
+        WebView home = web;
+        web = held;
+        assertEquals("true", js("localStorage['sx-writes:v1']==='['"));
+        test.runOnMainSync(() -> { held.destroy(); web = home; });
+        confirmedMember("member");
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/leads/?lead=" + LEAD));
+        waitFor("location.pathname.startsWith('/leads') && window.writes && typeof window.SXPhone?.callLogHealth==='function'");
     }
 
     @Test public void verifyUpdate() throws Exception {
         assertEquals("1.0.219", version());
         // Application has started, but no Activity or WebView of the candidate has opened yet.
+        awaitNative();
+        try {
+            app.getPackageManager().getServiceInfo(new ComponentName(app,
+                "androidx.work.impl.background.systemjob.SystemJobService"), 0);
+            fail("The old job cannot bind after updating");
+        } catch (android.content.pm.PackageManager.NameNotFoundException absent) {
+            assertNull(app.getPackageManager().resolveService(new Intent().setComponent(new ComponentName(app,
+                "androidx.work.impl.background.systemjob.SystemJobService")), 0));
+        }
         assertTrue(prefs("sx_lead_dials").getBoolean("clean", false));
         NotificationManager notices = app.getSystemService(NotificationManager.class);
         assertNull(notices.getNotificationChannel("call_outcomes"));
@@ -602,6 +639,7 @@ public class DialerUpdateTest {
     }
 
     @Test public void choices() throws Exception {
+        awaitNative();
         LocalChoiceTest fixture = new LocalChoiceTest();
         assertTrue(prefs("sx_local_copies").edit().clear().commit());
         File first = fixture.seed("first", "team:member", "waiting");

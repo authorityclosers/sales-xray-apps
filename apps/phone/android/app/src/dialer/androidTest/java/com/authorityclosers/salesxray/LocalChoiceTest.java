@@ -36,6 +36,7 @@ public class LocalChoiceTest {
     }
 
     @Test public void restartAndOwners() throws Exception {
+        for (int i = 0; i < 200 && !((DialerApplication) app.getApplicationContext()).finished(); i++) SystemClock.sleep(25);
         assertTrue(app.getSharedPreferences("sx_lead_dials", 0).getBoolean("clean", false));
         assertTrue(files.edit().clear().commit());
         File a = seed("one", "tenant:a", "cancelled");

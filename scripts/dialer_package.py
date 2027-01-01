@@ -67,6 +67,18 @@ def backup(root):
                 and all(item.tag == "exclude" and item.get("path") == "." for item in group), section)
 
 
+def web_files(archive, prefix):
+    base = prefix + "assets/web/"
+    names = sorted(n for n in archive.namelist() if n.startswith(base) and not n.endswith("/"))
+    require(names and len(set(names)) == len(names), "duplicate or empty web inventory")
+    lines = []
+    for name in names:
+        require("\n" not in name and "\r" not in name, "web path")
+        lines.append(f"{hashlib.sha256(archive.read(name)).hexdigest()}  {name[len(prefix):]}\n")
+    inventory = "".join(lines).encode()
+    return inventory + f"# total {hashlib.sha256(inventory).hexdigest()}\n".encode()
+
+
 def assets(archive, prefix):
     names = archive.namelist()
     if prefix:
@@ -107,8 +119,11 @@ def inspect(bundle, out, aapt2):
 
     with ZipFile(bundle) as archive:
         assets(archive, "base/")
+        reviewed = web_files(archive, "base/")
     with ZipFile(apk) as archive:
         assets(archive, "")
+        require(web_files(archive, "") == reviewed, "web contents")
+    (Path(out) / "web-files.sha256").write_bytes(reviewed)
     manifest(ET.parse(Path(out) / "bundle-manifest.xml").getroot(), "@xml/data_extraction_rules")
     resources = dump("resources")
     ids = re.findall(r"resource (0x[0-9a-f]+) xml/data_extraction_rules\s+\(\) \(file\) res/xml/data_extraction_rules\.xml\b", resources)
