@@ -13,7 +13,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.webkit.WebViewCompat;
-import androidx.webkit.WebViewFeature;
 import com.google.firebase.messaging.FirebaseMessaging;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -64,13 +63,11 @@ final class PhoneBridge {
         if (bridge != null) bridge.signal(event);
     }
 
-    void attach() {
+    void attach(String site, String documentStartScript) {
         current = new java.lang.ref.WeakReference<>(this);
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
-        String site = LeadAlerts.serverUrl(activity);
-        if (site == null) return;
-        Set<String> origins = java.util.Collections.singleton(site);
-        WebViewCompat.addDocumentStartJavaScript(webView, asset("dialer-channel.js"), origins);
+        if (documentStartScript != null) {
+            WebViewCompat.addDocumentStartJavaScript(webView, documentStartScript, java.util.Collections.singleton(site));
+        }
     }
 
     // Deliver a private port only to the top frame on the exact application
@@ -368,13 +365,17 @@ final class PhoneBridge {
 
     String asset(String name) {
         try (InputStream stream = activity.getAssets().open(name)) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = stream.read(buffer)) > 0) out.write(buffer, 0, count);
-            return out.toString(StandardCharsets.UTF_8.name());
+            return read(stream);
         } catch (IOException error) {
             return null;
         }
+    }
+
+    static String read(InputStream stream) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int count;
+        while ((count = stream.read(buffer)) > 0) out.write(buffer, 0, count);
+        return out.toString(StandardCharsets.UTF_8.name());
     }
 }

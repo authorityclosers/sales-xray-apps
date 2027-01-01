@@ -54,8 +54,8 @@ public class MainActivity extends BridgeActivity {
     private boolean webAvailable() {
         android.content.pm.PackageInfo provider = WebViewCompat.getCurrentWebViewPackage(this);
         return provider != null && supportedProvider(provider.versionName)
-            && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
-            && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+            // SXUpgrade must finish before the first company document can open.
+            && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
     }
 
     private void updateWebView() {
@@ -157,7 +157,9 @@ public class MainActivity extends BridgeActivity {
         updates = new StoreUpdates(this);
 
         String cleanup = phone.asset("upgrade.js");
-        if (cleanup == null) {
+        String channel = phone.asset("dialer-channel.js");
+        boolean documentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+        if (cleanup == null || channel == null) {
             unavailable();
             return;
         }
@@ -186,7 +188,18 @@ public class MainActivity extends BridgeActivity {
                         if (request.isForMainFrame() && !url.equals(site + "/") && DialerRoutes.link(url, site) == null)
                             return blocked();
                         WebResourceResponse local = bundled.serve(request);
-                        if (local != null) return local;
+                        if (local != null) {
+                            if (!documentStart && DialerRoutes.inlineChannel(url, site, request.isForMainFrame(), local.getMimeType())) {
+                                try (java.io.InputStream input = local.getData()) {
+                                    String page = DialerRoutes.withChannel(PhoneBridge.read(input), channel);
+                                    if (page == null) return blocked();
+                                    local.setData(new java.io.ByteArrayInputStream(page.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                                } catch (java.io.IOException error) {
+                                    return blocked();
+                                }
+                            }
+                            return local;
+                        }
                         // No live fallback for a missing screen, script or stylesheet.
                         String path = request.getUrl().getEncodedPath();
                         if (request.isForMainFrame() || path == null || !path.startsWith("/v1/")
@@ -239,7 +252,7 @@ public class MainActivity extends BridgeActivity {
                             view.clearHistory();
                             firstPage = false;
                         }
-                        phone.inject(view, url);
+                        if (documentStart || DialerRoutes.link(url, site) != null) phone.inject(view, url);
                         google.onPageFinished(view, url);
                         pageReady = DialerRoutes.link(url, site) != null;
                         deliverOpen();
@@ -280,7 +293,7 @@ public class MainActivity extends BridgeActivity {
                 if (pageFailed || !preparing || !main || !"complete".equals(message.getData())) return;
                 WebViewCompat.removeWebMessageListener(webView, "SXUpgrade");
                 preparing = false;
-                phone.attach();
+                phone.attach(site, documentStart ? channel : null);
                 phone.onResume();
                 webView.openHome(site + "/dashboard/");
                 androidx.core.content.pm.ShortcutManagerCompat.removeAllDynamicShortcuts(this);
