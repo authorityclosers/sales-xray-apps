@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Synthetic provider and authenticated API responses, real Android permission, storage and reboot.
+set -euo pipefail
+sdk=${ANDROID_HOME:-$ANDROID_SDK_ROOT}
+image='system-images;android-33;google_apis;x86_64'
+set +o pipefail
+yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$image" >/dev/null
+set -o pipefail
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n company -k "$image" -d pixel_6 --force -p "$ANDROID_AVD_HOME/company.avd" >/dev/null
+"$sdk/emulator/emulator" -avd company -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none >"$RUNNER_TEMP/emulator.log" 2>&1 &
+export PATH="$sdk/platform-tools:$PATH"
+wait_for_boot() {
+  timeout 180 adb wait-for-device
+  for _ in $(seq 1 100); do
+    if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n' || true)" = 1 ]; then
+      adb shell input keyevent 82
+      return 0
+    fi
+    sleep 3
+  done
+  return 1
+}
+wait_for_boot
+package=com.authorityclosers.salesxray
+outputs=apps/phone/android/app/build/outputs/apk
+adb install "$outputs/play/debug/app-play-debug.apk"
+adb install "$outputs/androidTest/play/debug/app-play-debug-androidTest.apk"
+journey() {
+  echo "Company calls · $1"
+  timeout 180 adb shell am instrument -w -e class "$package.CompanyJourneyTest#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/result"
+  grep -q '^OK (1 test)' "$RUNNER_TEMP/result"
+  echo "- Passed $1" >> "$GITHUB_STEP_SUMMARY"
+}
+journey firstStart
+adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+journey pausedAndTwoLines
+adb shell pm revoke "$package" android.permission.READ_CALL_LOG
+journey revoked
+adb shell pm grant "$package" android.permission.READ_CALL_LOG
+adb reboot
+sleep 6
+wait_for_boot
+journey restored

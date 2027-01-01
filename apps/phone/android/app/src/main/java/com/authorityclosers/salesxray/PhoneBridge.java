@@ -1075,8 +1075,7 @@ final class PhoneBridge {
             logReply = reply;
             logId = id;
             logSim = sim;
-            PermissionAsks.asked(activity, CallLogSync.wanted());
-            ActivityCompat.requestPermissions(activity, CallLogSync.wanted(), REQUEST_LOG);
+            CallLogSync.requestAccess(activity, REQUEST_LOG);
         } else {
             CallLogSync.setOn(activity, true, sim);
             reply(reply, id, CallLogSync.status(activity));

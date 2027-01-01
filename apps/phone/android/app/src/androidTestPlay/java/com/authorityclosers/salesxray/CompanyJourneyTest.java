@@ -1,0 +1,210 @@
+package com.authorityclosers.salesxray;
+
+import static org.junit.Assert.*;
+
+import android.Manifest;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityNodeInfo;
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.core.app.ApplicationProvider;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.util.HashSet;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+/** Runner starts each phase in a new process. No account, real call, or external service. */
+@RunWith(AndroidJUnit4.class)
+public class CompanyJourneyTest {
+    private final Context c = ApplicationProvider.getApplicationContext();
+    private static final String SCOPE = "workspace:seller";
+    private static final String LEAD = "5".repeat(10);
+    private static final String OTHER = "4".repeat(10);
+
+    private final class Fixture extends CallLogSource {
+        int bookCode = 200, sendCode = 200, slots = 1, checks, posts, beats;
+        String workspace = "workspace";
+        final Set<String> received = new HashSet<>();
+        long start;
+        boolean rows = true;
+
+        Fixture() { super(c); start = CallLogSync.status(c).optLong("fromMs"); }
+        @Override int ready() { return slots; }
+        @Override Cursor lines(long floor) {
+            MatrixCursor lines = new MatrixCursor(new String[]{"account", "date"});
+            lines.addRow(new Object[]{"line-a", start});
+            if (slots == 2) lines.addRow(new Object[]{"line-b", start + 2});
+            return lines;
+        }
+        @Override Cursor history(String[] columns, long floor, long from, long id) {
+            assertTrue(floor >= start);
+            MatrixCursor result = new MatrixCursor(columns);
+            if (rows) {
+                result.addRow(new Object[]{1, LEAD, start - 1, 31, 2, "line-a"});
+                result.addRow(new Object[]{2, LEAD, start, 33, 2, "line-a"});
+                result.addRow(new Object[]{3, OTHER, start + 1, 35, 1, "line-a"});
+                if (slots == 2) {
+                    result.addRow(new Object[]{4, LEAD, start + 2, 38, 2, "line-b"});
+                    result.addRow(new Object[]{5, LEAD, start + 3, 25, 2, null});
+                }
+            }
+            return result;
+        }
+        @Override CallLogSync.Response book() {
+            checks++;
+            try {
+                JSONObject book = new JSONObject().put("tenant_id", workspace).put("person_id", "seller")
+                    .put("organisation_workspace", true).put("numbers", new JSONArray().put(LEAD));
+                return new CallLogSync.Response(bookCode, bookCode == 200 ? book.toString() : null);
+            } catch (Exception e) { throw new AssertionError(e); }
+        }
+        @Override CallLogSync.Response post(String path, String body, String scope) {
+            assertEquals(SCOPE, scope);
+            assertFalse(body.contains(OTHER));
+            assertFalse(body.contains("line-"));
+            try {
+                JSONObject request = new JSONObject(body);
+                if (path.equals("/v1/sales-xray/call-ai/capture-setup/call-log-health")) {
+                    assertEquals(4, request.length());
+                    assertTrue(request.has("lastCheckedAt") && request.has("waiting") && request.has("state"));
+                    assertEquals(BuildConfig.VERSION_NAME, request.getString("appVersion"));
+                    beats++;
+                    return new CallLogSync.Response(200, "{\"ok\":true}");
+                }
+                assertEquals("/v1/lead-desk/phone-log", path);
+                posts++;
+                JSONArray calls = request.getJSONArray("calls");
+                assertEquals(1, calls.length());
+                JSONObject call = calls.getJSONObject(0);
+                assertTrue(LEAD.equals(call.getString("number")));
+                assertEquals(slots == 2 ? "4" : "2", call.getString("log_id"));
+                if (sendCode != 200) return new CallLogSync.Response(sendCode, null);
+                boolean first = received.add(request.getString("device_id") + ":" + PendingCallRules.key(call));
+                return new CallLogSync.Response(200, new JSONObject().put("logged", first ? 1 : 0)
+                    .put("already", first ? 0 : 1).put("skipped", 0).toString());
+            } catch (Exception e) { throw new AssertionError(e); }
+        }
+    }
+
+    @Test public void firstStart() throws Exception {
+        assertTrue(BuildConfig.COMPANY);
+        assertTrue(AppUserAgent.current().endsWith(" SalesXrayCompany/1"));
+        assertArrayEquals(new String[]{Manifest.permission.READ_CALL_LOG}, CallLogSync.wanted());
+        assertEquals("off", CallLogHealth.read(c).getString("state"));
+        assertFalse(CallLogSync.hasAccess(c));
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, RecordingPicker.intent(c, null).getAction());
+        assertTrue(ShareIn.wants(new Intent(Intent.ACTION_SEND).setType("audio/*")));
+        assertFalse(RecordingFolder.supported());
+        Fixture off = new Fixture();
+        CallLogSync.run(c, 0, off);
+        assertEquals(0, off.checks);
+        CallLogSync.authorize(c, SCOPE);
+        Instrumentation test = InstrumentationRegistry.getInstrumentation();
+        try (ActivityScenario<HistoryPromptActivity> activity = ActivityScenario.launch(HistoryPromptActivity.class)) {
+            boolean clicked = false;
+            for (int i = 0; i < 100 && !clicked; i++) {
+                SystemClock.sleep(150);
+                AccessibilityNodeInfo root = test.getUiAutomation().getRootInActiveWindow();
+                if (root == null) continue;
+                for (AccessibilityNodeInfo item : root.findAccessibilityNodeInfosByText("Allow")) {
+                    if ("Allow".equalsIgnoreCase(String.valueOf(item.getText())) && item.isClickable()) {
+                        clicked = item.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                        break;
+                    }
+                }
+            }
+            assertTrue("Call history question", clicked);
+            for (int i = 0; i < 50 && !CallLogSync.hasAccess(c); i++) SystemClock.sleep(100);
+            assertTrue(CallLogSync.hasAccess(c));
+        }
+        assertTrue(CallLogSync.setOn(c, true, ""));
+        Fixture f = new Fixture();
+        SystemClock.sleep(100);
+        CallLogSync.run(c, 0, f);
+        assertEquals("single", CallLogHealth.read(c).getString("sim"));
+        assertEquals(1, f.received.size());
+        assertEquals(1, f.beats);
+        assertFalse(CallLogHealth.read(c).isNull("lastLoggedAt"));
+        CallLogSync.setOn(c, false, "");
+        CallLogSync.run(c, 365, f);
+        assertEquals(1, f.checks);
+        CallLogSync.sendOff(c, SCOPE, f);
+        assertEquals(2, f.beats);
+        SystemClock.sleep(50);
+        assertTrue(CallLogSync.setOn(c, true, ""));
+        assertTrue(CallLogSync.status(c).optLong("fromMs") > f.start);
+    }
+
+    @Test public void pausedAndTwoLines() throws Exception {
+        Fixture f = new Fixture();
+        f.slots = 2;
+        CallLogSync.run(c, 0, f);
+        JSONObject health = CallLogHealth.read(c);
+        assertEquals("ask", health.getString("sim"));
+        assertEquals(0, f.posts);
+        assertFalse(CallLogSync.chooseSim(c, "unknown"));
+        String choice = health.getJSONArray("sims").getJSONObject(1).getString("id");
+        assertTrue(CallLogSync.chooseSim(c, choice));
+        for (int code : new int[]{503, 403, 401}) {
+            f.sendCode = code;
+            CallLogSync.run(c, 0, f);
+            assertTrue(CallLogSync.isOn(c));
+            assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+        }
+        assertEquals("paused_signed_out", CallLogHealth.read(c).getString("state"));
+        f.sendCode = 200;
+        for (int code : new int[]{401, 403, 0, 502}) {
+            f.bookCode = code;
+            CallLogSync.run(c, 0, f);
+            assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+        }
+        f.bookCode = 200;
+        f.workspace = "another";
+        CallLogSync.run(c, 0, f);
+        assertEquals("paused_other_company", CallLogHealth.read(c).getString("state"));
+        assertEquals(3, f.posts);
+        assertTrue(f.received.isEmpty());
+        f.workspace = "workspace";
+        f.rows = false;
+        CallLogSync.run(c, 0, f);
+        assertEquals(1, f.received.size());
+        assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
+        f.rows = true;
+        CallLogSync.run(c, 365, f);
+        assertEquals(1, f.received.size());
+        f.sendCode = 503;
+        CallLogSync.run(c, 365, f);
+        assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+    }
+
+    @Test public void revoked() throws Exception {
+        Fixture f = new Fixture();
+        CallLogSync.run(c, 0, f);
+        assertEquals("paused_permission", CallLogHealth.read(c).getString("state"));
+        assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+        assertEquals(0, f.posts);
+        assertEquals(1, f.beats);
+    }
+
+    @Test public void restored() throws Exception {
+        assertTrue(CallLogSync.isOn(c));
+        assertEquals("chosen", CallLogHealth.read(c).getString("sim"));
+        assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+        Fixture f = new Fixture();
+        f.slots = 2;
+        f.rows = false;
+        CallLogSync.run(c, 0, f);
+        assertEquals(1, f.received.size());
+        assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
+        CallLogSync.run(c, 0, f);
+        assertEquals(1, f.posts);
+    }
+}

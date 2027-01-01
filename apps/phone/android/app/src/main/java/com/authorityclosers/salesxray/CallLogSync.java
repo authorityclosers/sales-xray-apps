@@ -150,6 +150,11 @@ final class CallLogSync {
         return new String[] { Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_PHONE_STATE };
     }
 
+    static void requestAccess(android.app.Activity activity, int request) {
+        PermissionAsks.asked(activity, wanted());
+        androidx.core.app.ActivityCompat.requestPermissions(activity, wanted(), request);
+    }
+
     static boolean hasAccess(Context context) {
         for (String permission : wanted()) if (!granted(context, permission)) return false;
         return true;
