@@ -1,0 +1,74 @@
+name: Android offline demo
+on:
+  push:
+    branches: [feat/company-dialer-demo]
+permissions:
+  contents: read
+jobs:
+  compact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      API: 35
+      SIZE: 720x1280
+      DPI: 320
+      FONT: "1.0"
+      SX_VERSION_CODE: "100219"
+      SX_VERSION_NAME: "1.0.219"
+    defaults:
+      run:
+        working-directory: apps/phone
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: authorityclosers/authority-closers-platform
+          ref: 7260257594f4f6d3ef49917676c0c57f588252b9
+          path: platform
+          persist-credentials: false
+      - name: Prepare the offline company pages
+        run: |
+          python3 -m pip install zopfli==0.2.3.post1
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx cap sync android
+          node ../../scripts/dialer-web.mjs "$GITHUB_WORKSPACE/platform"
+          bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
+          node ../../scripts/dialer-assets.mjs "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web
+          (cd android && python3 ../../../scripts/dialer-demo.py)
+      - name: Build offline demo and check installed permissions
+        run: |
+          mkdir -p device
+          (cd android && ./gradlew -PsxDialer -PsxDemo :app:assemblePlayDemo)
+          cp android/app/build/outputs/apk/play/demo/app-play-demo.apk device/demo.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "${tools}aapt" dump badging device/demo.apk > device/badging.txt
+          grep -F "package: name='com.authorityclosers.salesxray.demo'" device/badging.txt
+          if grep -E 'INTERNET|READ_CALL_LOG|WRITE_CALL_LOG|RECORD_AUDIO' device/badging.txt; then exit 1; fi
+          python3 ../../scripts/dialer-compact.py prepare
+      - name: Build request recorder and screen checks
+        working-directory: apps/phone/android
+        run: ./gradlew -PsxDialer -PsxDemo -PsxTrace :app:assemblePlayDemo :app:assemblePlayDemoAndroidTest
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Capture requests and replay the installed file
+        run: bash ../../scripts/dialer-compact.sh
+      - name: Keep both screen sequences
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compact
+          path: |
+            apps/phone/device/badging.txt
+            apps/phone/compact/
+            apps/phone/real-screens/system/
+          if-no-files-found: error
+          retention-days: 7

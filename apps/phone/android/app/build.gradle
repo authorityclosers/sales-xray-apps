@@ -3,6 +3,7 @@ apply plugin: 'com.google.firebase.crashlytics'
 
 // Opt-in build from the shared shell and the dialer implementations only.
 def dialer = project.hasProperty("sxDialer")
+def demoRun = dialer && project.hasProperty("sxDemo")
 def sharedShell = """
     AlertRules AppLinkRules AppUserAgent BundledWeb BundledWebRules ConnectRules
     Ed25519 FontScale FontScaleRules GoogleSignIn HapticRules Haptics LeadAlerts LiveWebRules
@@ -142,7 +143,20 @@ android {
             }
         }
     }
+    if (demoRun) {
+        testBuildType "demo"
+        defaultConfig.testInstrumentationRunner "com.authorityclosers.salesxray.ScreenRunner"
+    }
     buildTypes {
+        if (demoRun) {
+            demo {
+                initWith debug
+                applicationIdSuffix ".demo"
+                manifestPlaceholders = [appIcon: "@mipmap/ic_launcher", appRoundIcon: "@mipmap/ic_launcher_round", appLabel: "Offline Demo"]
+                signingConfig signingConfigs.debug
+                matchingFallbacks = ["debug"]
+            }
+        }
         debug {
             signingConfig signingConfigs.debug
         }
@@ -157,6 +171,9 @@ android {
             }
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
+    }
+    if (demoRun) {
+        sourceSets.demo.assets.srcDir layout.buildDirectory.dir("demoPages")
     }
 }
 

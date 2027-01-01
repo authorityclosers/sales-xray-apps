@@ -37,10 +37,10 @@ public class DialerUpdateTest {
     private final Instrumentation test = InstrumentationRegistry.getInstrumentation();
     private final Context app = test.getTargetContext();
     private SharedPreferences prefs(String name) { return app.getSharedPreferences(name, 0); }
-    private WebView web;
+    WebView web;
     private MainActivity activity;
 
-    private String js(String script) throws Exception {
+    String js(String script) throws Exception {
         ArrayBlockingQueue<String> result = new ArrayBlockingQueue<>(1);
         test.runOnMainSync(() -> web.evaluateJavascript(script, result::offer));
         String value = result.poll(8, TimeUnit.SECONDS);
@@ -48,7 +48,7 @@ public class DialerUpdateTest {
         return value;
     }
 
-    private void waitFor(String condition) throws Exception {
+    void waitFor(String condition) throws Exception {
         for (int i = 0; i < 125; i++) {
             if ("true".equals(js("Boolean(" + condition + ")"))) return;
             SystemClock.sleep(200);
@@ -114,7 +114,7 @@ public class DialerUpdateTest {
         return new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
 
-    private void launch() throws Exception {
+    void launch() throws Exception {
         activity = (MainActivity) test.startActivitySync(open());
         test.runOnMainSync(() -> web = activity.getBridge().getWebView());
         waitFor("location.pathname==='/dashboard/' && typeof window.SXPhone?.callLogHealth==='function'");
@@ -285,7 +285,7 @@ public class DialerUpdateTest {
         SystemClock.sleep(1800);
     }
 
-    private void question() throws Exception {
+    void question() throws Exception {
         waitFor(QUESTION + "===1 && document.body.innerText.includes('How did it go?')"
             + " && !document.body.innerText.includes('Time away from the app')");
         JSONObject trip = new JSONArray(prefs("sx_lead_dials").getString("rows", "")).getJSONObject(0);
