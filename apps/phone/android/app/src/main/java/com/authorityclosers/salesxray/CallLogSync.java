@@ -75,6 +75,46 @@ final class CallLogSync {
     private static final Object LOCK = new Object();
     private static volatile long lastStart;
 
+    // LOCK serializes scans and edits to their input. Switching Off must never
+    // wait for a provider query, a network reply or a recording search.
+    private static final Object SWITCH = new Object();
+    private static volatile Scan current = new Scan();
+
+    static final class Scan {
+        private HttpURLConnection sending;
+
+        boolean active() {
+            return current == this;
+        }
+
+        boolean save(SharedPreferences.Editor edit) {
+            synchronized (SWITCH) {
+                if (!active()) return false;
+                edit.apply();
+                return true;
+            }
+        }
+
+        private boolean begin(HttpURLConnection connection) {
+            synchronized (SWITCH) {
+                if (!active()) return false;
+                sending = connection;
+                return true;
+            }
+        }
+
+        private void finish() {
+            synchronized (SWITCH) {
+                sending = null;
+            }
+        }
+    }
+
+    static Scan scan(Context context) {
+        Scan scan = current;
+        return isOn(context) ? scan : null;
+    }
+
     private CallLogSync() {}
 
     private static SharedPreferences prefs(Context context) {
@@ -120,7 +160,14 @@ final class CallLogSync {
             if (prefs.getString(DEVICE, null) == null) edit.putString(DEVICE, UUID.randomUUID().toString());
             edit.putString(SIM, chosen).putString(SIM_ALT, subscriptionOf(context, chosen));
         }
-        edit.apply();
+        HttpURLConnection sending;
+        synchronized (SWITCH) {
+            sending = current.sending;
+            edit.apply();
+            current = new Scan();
+        }
+        // A request already handed to the network may have reached its destination.
+        if (sending != null) new Thread(sending::disconnect, "call-log-stop").start();
         WorkManager work = WorkManager.getInstance(context);
         if (on) {
             Constraints online = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
@@ -249,43 +296,50 @@ final class CallLogSync {
     /** Soon after the app opens, at most once a minute, off the main thread. */
     static void soon(Context context) {
         Context app = context.getApplicationContext();
-        if (!isOn(app)) return;
+        Scan scan = scan(app);
+        if (scan == null) return;
         long now = System.currentTimeMillis();
         if (now - lastStart < RESUME_GAP_MS) return;
         lastStart = now;
-        IO.execute(() -> run(app));
+        IO.execute(() -> run(app, scan));
     }
 
     /** Looks now (blocking) and says how it went. */
     static JSONObject run(Context context) {
+        return run(context, scan(context));
+    }
+
+    private static JSONObject run(Context context, Scan scan) {
+        if (scan == null) return status(context);
         synchronized (LOCK) {
-            int logged = sync(context);
-            if (logged > 0) PhoneBridge.signalActive("calls");
+            int logged = sync(context, scan);
+            if (logged > 0 && scan.active()) PhoneBridge.signalActive("calls");
         }
         // Lead calls that connected look for their recording (owner, 22 Oct).
-        if (RecordingQueue.look(context) > 0) {
+        if (scan.active() && RecordingQueue.look(context, scan) > 0 && scan.active()) {
             PhoneBridge.signalActive("recordings");
-            RecordingQueue.announce(context, !MainActivity.inFront);
+            RecordingQueue.announce(context, !MainActivity.inFront, scan);
         }
         return status(context);
     }
 
-    private static int sync(Context context) {
+    private static int sync(Context context, Scan scan) {
         SharedPreferences prefs = prefs(context);
-        if (!isOn(context)) return 0;
-        if (!granted(context, Manifest.permission.READ_CALL_LOG)) return state(context, "no_access");
+        if (!scan.active()) return 0;
+        if (!granted(context, Manifest.permission.READ_CALL_LOG)) return state(context, scan, "no_access");
         String base = LeadAlerts.serverUrl(context);
-        if (base == null) return state(context, "error");
+        if (base == null) return state(context, scan, "error");
         String cookies;
         try {
             cookies = CookieManager.getInstance().getCookie(base);
         } catch (RuntimeException error) {
             cookies = null;
         }
-        if (cookies == null || cookies.isEmpty()) return state(context, "signed_out");
+        if (cookies == null || cookies.isEmpty()) return state(context, scan, "signed_out");
 
-        Response book = request("GET", base + "/v1/lead-desk/phone-book", base, cookies, null);
-        if (book.code != 200 || book.body == null) return state(context, failure(book.code));
+        Response book = request(scan, "GET", base + "/v1/lead-desk/phone-book", base, cookies, null);
+        if (!scan.active()) return 0;
+        if (book.code != 200 || book.body == null) return state(context, scan, failure(book.code));
         Map<String, String> numbers;
         String person;
         int[] workDays = new int[0];
@@ -309,15 +363,15 @@ final class CallLogSync {
             }
             numbers = CallLogRules.phoneBook(json.getJSONArray("numbers"));
         } catch (JSONException error) {
-            return state(context, "error");
+            return state(context, scan, "error");
         }
         long now = System.currentTimeMillis();
         if (!person.equals(prefs.getString(PERSON, person))) {
             // Someone else signed in on this phone: their logging starts now.
-            prefs.edit().putString(PERSON, person).putLong(SINCE, now).apply();
-            return state(context, "ok");
+            scan.save(prefs.edit().putString(PERSON, person).putLong(SINCE, now));
+            return state(context, scan, "ok");
         }
-        prefs.edit().putString(PERSON, person).apply();
+        if (!scan.save(prefs.edit().putString(PERSON, person))) return 0;
 
         long since = prefs.getLong(SINCE, now);
         String sim = prefs.getString(SIM, "");
@@ -349,7 +403,8 @@ final class CallLogSync {
                 )
         ) {
             int rows = 0;
-            while (cursor != null && rows < MAX_ROWS && cursor.moveToNext()) {
+            while (cursor != null && rows < MAX_ROWS && scan.active() && cursor.moveToNext()) {
+                if (!scan.active()) return 0;
                 rows++;
                 long date = cursor.getLong(2);
                 newest = Math.max(newest, date);
@@ -387,23 +442,28 @@ final class CallLogSync {
                 );
             }
         } catch (RuntimeException | JSONException error) {
-            return state(context, "error");
+            return state(context, scan, "error");
         }
 
         int logged = 0;
         List<JSONObject> waiting = new ArrayList<>();
-        String device = deviceId(context);
+        String device;
+        synchronized (SWITCH) {
+            if (!scan.active()) return 0;
+            device = deviceId(context);
+        }
         for (int start = 0; start < calls.size(); start += BATCH) {
             JSONObject body = new JSONObject();
             try {
                 body.put("device_id", device);
                 body.put("calls", new JSONArray(calls.subList(start, Math.min(calls.size(), start + BATCH))));
             } catch (JSONException error) {
-                return state(context, "error");
+                return state(context, scan, "error");
             }
-            Response sent = request("POST", base + "/v1/lead-desk/phone-log", base, cookies, body.toString());
+            Response sent = request(scan, "POST", base + "/v1/lead-desk/phone-log", base, cookies, body.toString());
             // Not sent: the same rows go again next time, and Sales Xray skips any it has.
-            if (sent.code != 200 || sent.body == null) return state(context, failure(sent.code));
+            if (!scan.active()) return 0;
+            if (sent.code != 200 || sent.body == null) return state(context, scan, failure(sent.code));
             try {
                 JSONObject answer = new JSONObject(sent.body);
                 logged += answer.optInt("logged");
@@ -412,15 +472,14 @@ final class CallLogSync {
                 // Sent; the count is only for the screen.
             }
         }
-        RecordingQueue.add(context, waiting);
-        prefs
+        RecordingQueue.add(context, waiting, scan);
+        scan.save(prefs
             .edit()
             .putString(UNKNOWN, unknown.toString())
             .putLong(SINCE, newest)
             .putLong(LAST_SYNC, now)
             .putInt(LAST_LOGGED, logged)
-            .putString(STATE, "ok")
-            .apply();
+            .putString(STATE, "ok"));
         return logged;
     }
 
@@ -430,8 +489,8 @@ final class CallLogSync {
         return "error";
     }
 
-    private static int state(Context context, String state) {
-        prefs(context).edit().putString(STATE, state).apply();
+    private static int state(Context context, Scan scan, String state) {
+        scan.save(prefs(context).edit().putString(STATE, state));
         return 0;
     }
 
@@ -447,7 +506,7 @@ final class CallLogSync {
     }
 
     /** A JSON request on the seller's session (the web view's cookies), as the page would send it. */
-    private static Response request(String method, String address, String origin, String cookies, String body) {
+    private static Response request(Scan scan, String method, String address, String origin, String cookies, String body) {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(address).openConnection();
@@ -458,15 +517,20 @@ final class CallLogSync {
             connection.setRequestProperty("Accept", "application/json");
             SessionCookies.attach(connection, cookies);
             connection.setRequestProperty("User-Agent", "SalesXrayApp/0.3 (call-log)");
+            if (!scan.begin(connection)) return new Response(0, null);
             if (body != null) {
                 // Sales Xray takes a signed-in change only from its own site.
                 connection.setRequestProperty("Origin", origin);
                 connection.setRequestProperty("Content-Type", "application/json");
                 connection.setDoOutput(true);
+                if (!scan.active()) return new Response(0, null);
                 try (OutputStream out = connection.getOutputStream()) {
-                    out.write(body.getBytes(StandardCharsets.UTF_8));
+                    byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                    if (!scan.active()) return new Response(0, null);
+                    out.write(bytes);
                 }
             }
+            if (!scan.active()) return new Response(0, null);
             int code = connection.getResponseCode();
             if (code != 200) return new Response(code, null);
             try (InputStream stream = connection.getInputStream()) {
@@ -484,6 +548,7 @@ final class CallLogSync {
         } catch (IOException | RuntimeException error) {
             return new Response(0, null);
         } finally {
+            scan.finish();
             if (connection != null) connection.disconnect();
         }
     }

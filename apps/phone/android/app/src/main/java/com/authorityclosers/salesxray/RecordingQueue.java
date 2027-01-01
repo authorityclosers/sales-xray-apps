@@ -58,13 +58,13 @@ final class RecordingQueue {
     }
 
     /** Logged lead calls that connected, each with its call event. */
-    static void add(Context context, List<JSONObject> entries) {
-        if (entries.isEmpty()) return;
+    static void add(Context context, List<JSONObject> entries, CallLogSync.Scan scan) {
+        if (entries.isEmpty() || !scan.active()) return;
         synchronized (LOCK) {
             long now = System.currentTimeMillis();
             JSONArray queue = load(context);
             for (JSONObject entry : entries) queue = CallLogRules.enqueue(queue, entry, now);
-            prefs(context).edit().putString(QUEUE, queue.toString()).apply();
+            scan.save(prefs(context).edit().putString(QUEUE, queue.toString()));
         }
     }
 
@@ -72,7 +72,8 @@ final class RecordingQueue {
      * Finds recordings for the calls still waiting and checks new ones; returns
      * how many calls found their recording now.
      */
-    static int look(Context context) {
+    static int look(Context context, CallLogSync.Scan scan) {
+        if (scan == null || !scan.active()) return 0;
         long now = System.currentTimeMillis();
         JSONArray queue;
         int found = 0;
@@ -82,11 +83,12 @@ final class RecordingQueue {
             for (int i = 0; i < queue.length(); i++) {
                 if (CallLogRules.stillLooking(queue.optJSONObject(i), now)) waiting = true;
             }
-            if (waiting) {
+            if (waiting && scan.active()) {
                 List<JSONObject> items = RecordingScanner.list(context, 200);
                 Set<String> used = used(context, queue);
                 // Oldest call first, so each recording goes to the call it belongs to.
                 for (int i = queue.length() - 1; i >= 0; i--) {
+                    if (!scan.active()) return 0;
                     JSONObject entry = queue.optJSONObject(i);
                     if (!CallLogRules.stillLooking(entry, now)) continue;
                     JSONObject match = RecordingMatch.best(
@@ -103,14 +105,15 @@ final class RecordingQueue {
                     found++;
                 }
             }
-            prefs(context).edit().putString(QUEUE, queue.toString()).apply();
+            scan.save(prefs(context).edit().putString(QUEUE, queue.toString()));
         }
         // Checking decodes audio, so it runs outside the lock.
         int checks = 0;
         List<String[]> checked = new ArrayList<>();
         for (int i = 0; i < queue.length() && checks < CHECKS_PER_LOOK; i++) {
             JSONObject recording = queue.optJSONObject(i).optJSONObject("recording");
-            if (recording == null || recording.has("check")) continue;
+            if (!scan.active()) return 0;
+            if (recording == null || recording.has("check") || !CallLogRules.fullKey(queue.optJSONObject(i).optString("key"))) continue;
             checks++;
             String source = recording.optString("source");
             checked.add(new String[] { source, AudioLevels.check(context, source).toString() });
@@ -128,7 +131,7 @@ final class RecordingQueue {
                         } catch (JSONException ignored) {}
                     }
                 }
-                prefs(context).edit().putString(QUEUE, current.toString()).apply();
+                scan.save(prefs(context).edit().putString(QUEUE, current.toString()));
             }
         }
         return found;
@@ -136,7 +139,7 @@ final class RecordingQueue {
 
     /** What the page shows: the waiting calls, newest first, and whether the recordings folder is hidden. */
     static JSONObject pending(Context context) {
-        look(context);
+        look(context, CallLogSync.scan(context));
         JSONObject result = new JSONObject();
         long now = System.currentTimeMillis();
         synchronized (LOCK) {
@@ -197,7 +200,7 @@ final class RecordingQueue {
      * Leads, where the recorded calls wait. With the app in front ({@code post}
      * false) the page shows them already, so they are only marked as told.
      */
-    static void announce(Context context, boolean post) {
+    static void announce(Context context, boolean post, CallLogSync.Scan scan) {
         int fresh = 0;
         synchronized (LOCK) {
             JSONArray queue = load(context);
@@ -209,7 +212,7 @@ final class RecordingQueue {
                 fresh++;
             }
             if (fresh == 0) return;
-            prefs(context).edit().putString(NOTIFIED, told).apply();
+            if (!scan.save(prefs(context).edit().putString(NOTIFIED, told))) return;
         }
         if (!post) return;
         if (
@@ -238,7 +241,7 @@ final class RecordingQueue {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT);
         try {
-            NotificationManagerCompat.from(context).notify(NOTICE_ID, builder.build());
+            if (scan.active()) NotificationManagerCompat.from(context).notify(NOTICE_ID, builder.build());
         } catch (SecurityException ignored) {
             // Notifications were turned off after the check; Leads still shows them.
         }
