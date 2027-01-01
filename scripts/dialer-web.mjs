@@ -160,9 +160,11 @@ edit("account-auth.tsx", '{iPhoneApp && offered("apple") && providerWay("apple",
   '{offered("apple") && providerWay("apple", false)}');
 for (const path of ["terms", "privacy"])
   edit("account-auth.tsx", 'href="https://app.authorityclosers.com/' + path + '"', 'href="/' + path + '"');
-edit("deletion-help.tsx", "Settings → Sign-in &amp; security → Delete", "Settings → Delete");
+edit("deletion-help.tsx", `open Settings, then Delete account. If it isn’t
+            there, as on the website, open Sign-in &amp; security first.`, "open Settings, then Delete account.");
 edit("policy-content.tsx", '          href="/"', '          href="/dashboard"');
-edit("policy-content.tsx", "open Settings, then Security, then Delete account", "open Settings, then Delete account");
+edit("policy-content.tsx", "open Settings, then Delete account, and type DELETE to confirm. If Delete account is not there, as on the website, open Sign-in & security first.",
+  "open Settings, then Delete account, and type DELETE to confirm.");
 edit("policy-content.tsx", "<PolicyFooter />", "");
 // Keep the general service notice distinct from this build's settings.
 edit("policy-content.tsx", 'title: "Usage analytics",', `title: "Usage analytics in this version",

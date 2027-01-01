@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: authorityclosers/authority-closers-platform
-          ref: 17cfba9db95743997b7e9616e7231fa7ec140ba6
+          ref: 21cd615c64a0b0bef2637a7714fbb7e56395840a
           path: platform
           persist-credentials: false
       - name: Prepare the offline company pages
