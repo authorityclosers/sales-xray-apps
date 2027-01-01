@@ -163,8 +163,8 @@ Tracking: **No.** Data linked to the user, for App Functionality unless noted:
 | User Content | Customer Support | Bug reports and support messages |
 | User Content | Other User Content | Leads, notes, call outcomes the seller enters. App Functionality and Third-Party Advertising, as Email Address |
 | Usage Data | Product Interaction | App Functionality and Analytics, under the seller's consent |
-| Diagnostics | Performance Data | Analytics (page speed) |
-| Diagnostics | Other Diagnostic Data | Analytics (errors on a page) |
+| Diagnostics | Performance Data | Analytics (page speed) and App Functionality (timings in support reports) |
+| Diagnostics | Other Diagnostic Data | Analytics (errors on a page) and App Functionality (diagnostics in support reports) |
 
 Keep this, `PrivacyInfo.xcprivacy`, App Store Connect's answers and the privacy policy in step, and add anything new
 the web app collects in all four.
