@@ -1,10 +1,44 @@
 apply plugin: 'com.android.application'
 apply plugin: 'com.google.firebase.crashlytics'
 
+// Opt-in build from the shared shell and the dialer implementations only.
+def dialer = project.hasProperty("sxDialer")
+def sharedShell = """
+    AlertRules AppLinkRules AppShortcuts AppUserAgent BundledWeb BundledWebRules ConnectFlow ConnectRules
+    Ed25519 FontScale FontScaleRules GoogleSignIn HapticRules Haptics LeadAlertService LeadAlerts LiveWebRules
+    NativeSignIn NativeSignInRules NightMode ReviewAlertRules ReviewAlerts SafeArea SessionCookies SignInRules
+    StoreUpdateRules SystemBarColors ThemeRules UserAgentRules WebViewStart
+""".tokenize()
+
+if (dialer) {
+    def shared = tasks.register("dialerShell", Sync) {
+        into layout.buildDirectory.dir("dialerShell")
+        from("src/main/java") {
+            into "java"
+            sharedShell.each { include "**/${it}.java" }
+        }
+        from("src/test/java") {
+            into "test"
+            sharedShell.each { include "**/${it}Test.java" }
+        }
+        from("src/main/res") {
+            into "res"
+            exclude "xml/call_recorder_service.xml", "xml/file_paths.xml"
+            filesMatching("values/strings.xml") {
+                filter { line -> line.contains('name="call_recorder_') ? null : line }
+            }
+        }
+    }
+    tasks.named("preBuild").configure { dependsOn shared }
+}
+
 android {
+    buildFeatures { buildConfig = true }
     namespace = "com.authorityclosers.salesxray"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
+        buildConfigField "boolean", "COMPANY", dialer.toString()
+        buildConfigField "boolean", "NO_CALL_LOG", dialer.toString()
         applicationId "com.authorityclosers.salesxray"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
@@ -59,9 +93,30 @@ android {
     }
     // Staging uses the Play permission/service overlay, never a fork of native code.
     sourceSets {
+        if (dialer) {
+            main {
+                java.setSrcDirs(["$buildDir/dialerShell/java"])
+                res.setSrcDirs(["$buildDir/dialerShell/res"])
+                manifest.srcFile 'src/dialer/AndroidManifest.xml'
+            }
+            play {
+                java.srcDir 'src/dialer/java'
+                assets.srcDir 'src/dialer/assets'
+                manifest.srcFile 'src/dialer/play.xml'
+            }
+            androidTest.java.setSrcDirs(['src/dialer/androidTest/java'])
+            test.java.setSrcDirs(["$buildDir/dialerShell/test"])
+            debug.java.setSrcDirs([])
+            debug.manifest.srcFile 'src/dialer/debug.xml'
+        }
         staging {
             manifest.srcFile 'src/play/AndroidManifest.xml'
             java.srcDir 'src/play/java'
+        }
+    }
+    if (dialer) {
+        androidComponents.beforeVariants(androidComponents.selector().all()) { variant ->
+            if (variant.flavorName != "play") variant.enable = false
         }
     }
     signingConfigs {
@@ -71,7 +126,7 @@ android {
         // The durable key: CI writes it from GitHub secrets that only the
         // owner's laptop sets, and only for a publish run. It signs release
         // builds only, so a published APK is never debuggable.
-        if (System.getenv("SX_SIGNING_STORE")) {
+        if (!dialer && System.getenv("SX_SIGNING_STORE")) {
             durable {
                 storeFile file(System.getenv("SX_SIGNING_STORE"))
                 storePassword System.getenv("SX_SIGNING_PASSWORD")
@@ -85,7 +140,7 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            if (System.getenv("SX_SIGNING_STORE")) {
+            if (!dialer && System.getenv("SX_SIGNING_STORE")) {
                 signingConfig signingConfigs.durable
             }
             minifyEnabled false
@@ -110,7 +165,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
-    implementation "androidx.work:work-runtime:2.10.0"
+    if (!dialer) implementation "androidx.work:work-runtime:2.10.0"
     // Google sign-in opens in a Chrome Custom Tab: Google refuses web views.
     implementation "androidx.browser:browser:1.8.0"
     // Sign-in inside the app (owner, 23 Oct 2026; NativeSignIn.java): Android's own Google
@@ -125,7 +180,7 @@ dependencies {
     implementation "com.google.firebase:firebase-messaging:24.1.2"
     // Crash reports (S6, owner 23 Oct 2026) through the same Firebase project; the pair
     // Firebase's own bill of materials 33.16.0 ships together.
-    implementation "com.google.firebase:firebase-crashlytics:19.4.4"
+    if (!dialer) implementation "com.google.firebase:firebase-crashlytics:19.4.4"
     // Google Play in-app updates, in the Play build only (src/play/StoreUpdates.java).
     playImplementation "com.google.android.play:app-update:2.1.0"
     stagingImplementation "com.google.android.play:app-update:2.1.0"
@@ -136,7 +191,7 @@ dependencies {
     testImplementation "junit:junit:$junitVersion"
     // Plain-JVM tests read and write JSON (Android's own org.json is only a stub there).
     testImplementation "org.json:json:20240303"
-    androidTestImplementation "androidx.work:work-testing:2.10.0"
+    if (!dialer) androidTestImplementation "androidx.work:work-testing:2.10.0"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')

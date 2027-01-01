@@ -1,0 +1,99 @@
+package com.authorityclosers.salesxray;
+
+import android.app.Application;
+import android.app.job.JobScheduler;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.UriPermission;
+import android.database.sqlite.SQLiteDatabase;
+import java.io.File;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Finish the upgrade before starting the web engine, alerts or any activity. */
+public final class DialerApplication extends Application {
+    @Override public void onCreate() {
+        super.onCreate();
+        migrate();
+        WebViewStart.ifOpening(this);
+        AppUserAgent.remember(this);
+        NightMode.applySaved(this);
+        LeadAlerts.init(this);
+    }
+
+    private SharedPreferences prefs(String name) {
+        return getSharedPreferences(name, MODE_PRIVATE);
+    }
+
+    private void migrate() {
+        SharedPreferences target = prefs("sx_lead_dials");
+        if (target.getBoolean("clean", false)) return;
+        // These releases only scheduled phone work. No WorkManager runtime in this build.
+        getSystemService(JobScheduler.class).cancelAll();
+        String db = "androidx.work.workdb";
+        for (File file : new File[] {getDatabasePath(db), new File(getNoBackupFilesDir(), db)}) {
+            SQLiteDatabase.deleteDatabase(file);
+            if (file.exists()) throw new IllegalStateException("work_cleanup");
+        }
+        for (UriPermission grant : getContentResolver().getPersistedUriPermissions()) {
+            int flags = (grant.isReadPermission() ? Intent.FLAG_GRANT_READ_URI_PERMISSION : 0)
+                | (grant.isWritePermission() ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : 0);
+            try {
+                getContentResolver().releasePersistableUriPermission(grant.getUri(), flags);
+            } catch (SecurityException revoked) {
+                // Already revoked by the provider.
+            }
+        }
+        // If interrupted after this commit, don't overwrite the saved starts on retry.
+        if (!target.contains("rows") && !target.edit().putString("rows", starts().toString()).commit())
+            throw new IllegalStateException("dial_migration");
+        for (String name : new String[] {
+            "sx_calls", "sx_tracked_calls_v1", "sx_call_log", "sx_auto_capture", "sx_capture_scan",
+            "sx_capture_health", "sx_recording_queue", "sx_recordings", "sx_recording_reason",
+            "sx_recording_folders", "sx_recorder", "sx_call_recorder", "sx_outcomes", "sx_setup",
+            "sx_permission_asks", "sx_speech"
+        }) {
+            if (!prefs(name).getAll().isEmpty() && !prefs(name).edit().clear().commit())
+                throw new IllegalStateException("preferences_cleanup");
+        }
+        if (!prefs("sx_telemetry").edit().remove("capture_scan").remove("permissions").commit()
+                || !target.edit().putBoolean("clean", true).commit())
+            throw new IllegalStateException("cleanup_incomplete");
+    }
+
+    private JSONArray starts() {
+        JSONArray kept = new JSONArray();
+        SharedPreferences tracked = prefs("sx_tracked_calls_v1");
+        try {
+            if (tracked.contains("calls")) {
+                JSONArray rows = new JSONArray(tracked.getString("calls", "[]"));
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.optJSONObject(i);
+                    if (row != null) retain(kept, row, row.optString("identity"), row.optString("appCallId"));
+                }
+            } else {
+                // 1.0.154 kept one lead start without an id. Never assign it to the next person signing in.
+                SharedPreferences history = prefs("sx_call_log");
+                String scope = history.getString("workspace_identity", "");
+                String person = history.getString("person", "");
+                String raw = prefs("sx_calls").getString("last", null);
+                if (raw != null && !person.isEmpty() && scope.endsWith(":" + person)) {
+                    JSONObject row = new JSONObject(raw);
+                    if (!row.has("appCallId") && !row.has("identity"))
+                        retain(kept, row, scope, java.util.UUID.randomUUID().toString());
+                }
+            }
+        } catch (JSONException | ClassCastException unreadable) {
+            // An unreadable old queue must never make the original measurements available.
+        }
+        return kept;
+    }
+
+    private static void retain(JSONArray kept, JSONObject row, String scope, String id) throws JSONException {
+        String lead = row.optString("leadId");
+        long at = row.optLong("startedMs");
+        if (row.optBoolean("handled") || !LeadDials.scoped(scope) || lead.isEmpty() || id.isEmpty() || at <= 0) return;
+        kept.put(LeadDials.start(scope, lead, id, at));
+    }
+}

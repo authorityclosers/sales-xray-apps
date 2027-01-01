@@ -1,0 +1,324 @@
+package com.authorityclosers.salesxray;
+
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.WebView;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import com.google.firebase.messaging.FirebaseMessaging;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Messages only from the top-level company page. Responses return to that page alone. */
+final class PhoneBridge {
+    static final Set<String> HOSTS = java.util.Collections.singleton("app.salesxray.in");
+    private static final int REQUEST_PUSH = 7104;
+    private static java.lang.ref.WeakReference<PhoneBridge> current = new java.lang.ref.WeakReference<>(null);
+    private final AppCompatActivity activity;
+    private final WebView webView;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ConnectFlow connect;
+    private final NativeSignIn nativeSignIn;
+    private final LeadDials calls;
+    private JavaScriptReplyProxy pushReply;
+    private String pushId;
+    private String script;
+
+    PhoneBridge(AppCompatActivity activity, WebView webView, ConnectFlow connect) {
+        this.activity = activity;
+        this.webView = webView;
+        this.connect = connect;
+        nativeSignIn = new NativeSignIn(activity);
+        calls = new LeadDials(activity);
+    }
+
+    void onResume() {
+        calls.returned();
+        // Each page must ask for its own account. Never broadcast another seller's result.
+        signal("resume");
+    }
+
+    static void signalActive(String event) {
+        PhoneBridge bridge = current.get();
+        if (bridge != null) bridge.signal(event);
+    }
+
+    void attach() {
+        current = new java.lang.ref.WeakReference<>(this);
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
+        Set<String> origins = new HashSet<>();
+        for (String host : HOSTS) origins.add("https://" + host);
+        WebViewCompat.addWebMessageListener(webView, "SXPhone", origins, (view, message, origin, isMainFrame, reply) -> {
+            if (!isMainFrame || message.getData() == null) return;
+            handle(message.getData(), reply);
+        });
+    }
+
+    void inject(WebView view, String url) {
+        Uri uri = Uri.parse(url);
+        if (!"https".equals(uri.getScheme()) || !HOSTS.contains(uri.getHost())) return;
+        // window.SXHaptics for a WebView that couldn't add it before the page's own scripts (Haptics.install).
+        view.evaluateJavascript(HapticRules.script(), null);
+        if (script == null) script = asset("sx-phone.js");
+        if (script != null) view.evaluateJavascript(script, null);
+    }
+
+    void signal(String event) {
+        main.post(() -> webView.evaluateJavascript("window.__sxPhone&&window.__sxPhone.onNative(" + JSONObject.quote(event) + ")", null));
+    }
+
+    void onPermissionResult(int requestCode) {
+        if (requestCode == REQUEST_PUSH && pushReply != null) {
+            JavaScriptReplyProxy reply = pushReply;
+            String id = pushId;
+            pushReply = null;
+            pushId = null;
+            fetchToken(reply, id);
+            return;
+        }
+    }
+
+    private void handle(String raw, JavaScriptReplyProxy reply) {
+        String id = null;
+        try {
+            JSONObject message = new JSONObject(raw);
+            id = message.optString("id");
+            JSONObject args = message.optJSONObject("args");
+            if (args == null) args = new JSONObject();
+            switch (message.optString("method")) {
+                case "requestCallAccess":
+                case "status":
+                    reply(reply, id, status());
+                    break;
+                case "nativeSignIn": {
+                    // Android's Google sheet or the Facebook app; the token goes back to this page only.
+                    final String signInId = id;
+                    nativeSignIn.start(
+                        args,
+                        new NativeSignIn.Done() {
+                            @Override
+                            public void token(String token) {
+                                JSONObject result = new JSONObject();
+                                try {
+                                    result.put("token", token);
+                                } catch (JSONException ignored) {}
+                                reply(reply, signInId, result);
+                            }
+
+                            @Override
+                            public void failed(String code) {
+                                fail(reply, signInId, code);
+                            }
+                        }
+                    );
+                    break;
+                }
+                case "call":
+                    try {
+                        calls.open(activity, args);
+                        reply(reply, id, new JSONObject().put("mode", "dialer").put("started", true));
+                    } catch (RuntimeException unavailable) {
+                        fail(reply, id, "dialer_unavailable");
+                    }
+                    break;
+                case "pendingCalls":
+                    reply(reply, id, calls.pending(args.optString("identity")));
+                    break;
+                case "lastCall":
+                    reply(reply, id, calls.last(args.optString("identity"), args.optString("leadId")));
+                    break;
+                case "forgetCall":
+                    calls.forget(args.optString("identity"), args.optString("leadId"), args.optString("appCallId"));
+                    reply(reply, id, new JSONObject());
+                    break;
+                case "callLogHealth":
+                case "chooseSim":
+                case "checkCallsNow":
+                    reply(reply, id, new JSONObject().put("v", 1).put("state", "unsupported")
+                        .put("lastCheckedAt", JSONObject.NULL).put("lastLoggedAt", JSONObject.NULL)
+                        .put("waiting", 0).put("sim", "single").put("sims", new JSONArray()));
+                    break;
+                case "webReady":
+                    reply(reply, id, new JSONObject().put("nativeContract", LiveWebRules.NATIVE_CONTRACT));
+                    break;
+                case "review": {
+                    // Google Play's review card (Play build; the page asks after a "Great" rating).
+                    final String reviewId = id;
+                    main.post(() ->
+                        StoreReview.ask(activity, shown -> {
+                            JSONObject result = new JSONObject();
+                            try {
+                                result.put("shown", shown);
+                            } catch (JSONException ignored) {}
+                            reply(reply, reviewId, result);
+                        })
+                    );
+                    break;
+                }
+                case "haptic":
+                    haptic(args.optString("kind"));
+                    reply(reply, id, new JSONObject());
+                    break;
+                case "alertSample":
+                    // How a lead alert, or an urgent one (its own sound), sounds on this phone.
+                    reply(reply, id, new JSONObject().put("shown", LeadAlerts.sample(activity, args.optBoolean("urgent"))));
+                    break;
+                case "pushStatus":
+                    reply(reply, id, pushState());
+                    break;
+                case "pushEnable":
+                    pushEnable(reply, id, args);
+                    break;
+                case "pushReset":
+                    pushReset();
+                    reply(reply, id, pushState());
+                    break;
+                case "theme": {
+                    // The seller's Light, Dark or System pick in Sales X-Ray (owner, 24 Oct 2026).
+                    String mode = NightMode.set(activity, args.optString("mode", "system"));
+                    reply(reply, id, new JSONObject().put("mode", mode).put("dark", NightMode.dark(activity)));
+                    break;
+                }
+                case "bars":
+                    // The colours at the top and bottom of the page, from sx-phone.js.
+                    SystemBarColors.paint(activity, args.optString("status"), args.optString("nav"));
+                    reply(reply, id, new JSONObject());
+                    break;
+                case "openConnect": {
+                    // Facebook or Google sign-in for a Connect, in the phone's browser (ConnectFlow).
+                    JSONObject result = new JSONObject();
+                    result.put("opened", connect.open(args.optString("url"), webView.getUrl()));
+                    reply(reply, id, result);
+                    break;
+                }
+                default:
+                    fail(reply, id, "unknown_method");
+            }
+        } catch (JSONException error) {
+            fail(reply, id, "bad_message");
+        }
+    }
+
+    private JSONObject status() throws JSONException {
+        return new JSONObject().put("platform", "android").put("version", BuildConfig.VERSION_NAME)
+            .put("store", "play").put("calling", true).put("callAccess", true).put("audio", false)
+            .put("callLog", false).put("autoAttach", false).put("autoCapture", false)
+            .put("theme", NightMode.saved(activity)).put("dark", NightMode.dark(activity))
+            .put("connect", true).put("signIn", true).put("push", true)
+            .put("inAppReview", StoreReview.available()).put("nativeSignIn", new JSONArray(NativeSignIn.providers()))
+            .put("haptics", new JSONArray(Arrays.asList(HapticRules.TOKENS)))
+            .put("nativeContract", LiveWebRules.NATIVE_CONTRACT);
+    }
+
+    private void haptic(String kind) {
+        main.post(() -> Haptics.play(activity, webView, kind));
+    }
+
+    private JSONObject pushState() {
+        JSONObject state = new JSONObject();
+        try {
+            state.put("supported", true);
+            state.put("allowed", LeadAlerts.allowed(activity));
+            String token = LeadAlerts.token(activity);
+            state.put("token", token == null ? JSONObject.NULL : token);
+        } catch (JSONException ignored) {}
+        return state;
+    }
+
+    /** Lead alerts on: start Firebase with Sales Xray's settings, ask to notify once, get the address. */
+    private void pushEnable(JavaScriptReplyProxy reply, String id, JSONObject config) {
+        if (!LeadAlerts.configure(activity, config)) {
+            fail(reply, id, "push_config");
+            return;
+        }
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pushReply = reply;
+            pushId = id;
+            ActivityCompat.requestPermissions(activity, new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQUEST_PUSH);
+            return;
+        }
+        fetchToken(reply, id);
+    }
+
+    private void fetchToken(JavaScriptReplyProxy reply, String id) {
+        if (!LeadAlerts.allowed(activity) || !LeadAlerts.init(activity)) {
+            reply(reply, id, pushState());
+            return;
+        }
+        try {
+            FirebaseMessaging messaging = FirebaseMessaging.getInstance();
+            messaging.setAutoInitEnabled(true);
+            messaging
+                .getToken()
+                .addOnCompleteListener(task -> {
+                    if (task.isSuccessful() && task.getResult() != null) LeadAlerts.saveToken(activity, task.getResult());
+                    reply(reply, id, pushState());
+                });
+        } catch (RuntimeException error) {
+            fail(reply, id, "push_unavailable");
+        }
+    }
+
+    /** Signed out on this phone: drop its alert address, so no alert reaches it. */
+    private void pushReset() {
+        if (LeadAlerts.token(activity) == null) return;
+        LeadAlerts.forget(activity);
+        if (!LeadAlerts.init(activity)) return;
+        try {
+            FirebaseMessaging.getInstance().deleteToken();
+        } catch (RuntimeException ignored) {
+            // Firebase isn't running; the server drops the address on its next failed send.
+        }
+    }
+
+    private void reply(JavaScriptReplyProxy proxy, String id, Object result) {
+        JSONObject message = new JSONObject();
+        try {
+            message.put("id", id);
+            message.put("ok", true);
+            message.put("result", result);
+        } catch (JSONException ignored) {}
+        main.post(() -> proxy.postMessage(message.toString()));
+    }
+
+    private void fail(JavaScriptReplyProxy proxy, String id, String code) {
+        JSONObject message = new JSONObject();
+        try {
+            message.put("id", id == null ? JSONObject.NULL : id);
+            message.put("ok", false);
+            message.put("error", code);
+        } catch (JSONException ignored) {}
+        main.post(() -> proxy.postMessage(message.toString()));
+    }
+
+    private String asset(String name) {
+        try (InputStream stream = activity.getAssets().open(name)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = stream.read(buffer)) > 0) out.write(buffer, 0, count);
+            return out.toString(StandardCharsets.UTF_8.name());
+        } catch (IOException error) {
+            return null;
+        }
+    }
+}

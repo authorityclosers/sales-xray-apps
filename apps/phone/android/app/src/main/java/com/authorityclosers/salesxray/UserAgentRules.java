@@ -20,6 +20,10 @@ final class UserAgentRules {
     private UserAgentRules() {}
 
     /** "SalesXrayApp/1.0.26" from Google Play, "SalesXrayApp/0.3.120" from the download link. */
+    static String token(String versionName, boolean company) {
+        return token(versionName) + (company ? " SalesXrayCompany/1" : "");
+    }
+
     static String token(String versionName) {
         StringBuilder version = new StringBuilder();
         if (versionName != null) {
