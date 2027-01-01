@@ -330,7 +330,7 @@ public class DialerUpdateTest {
             test.runOnMainSync(() -> retry[0] = activity.findViewById(R.id.webview_retry));
         }
         assertNotNull("Retry after stalled storage", retry[0]);
-        js("SXUpgrade.postMessage('complete:[]')");
+        js("SXUpgrade.postMessage('complete')");
         SystemClock.sleep(250);
         assertEquals("true", js("location.pathname==='/' && !window.SXPhone"));
         js("indexedDB.deleteDatabase('sx-writes').onsuccess=()=>window.repaired=true");
@@ -361,16 +361,16 @@ public class DialerUpdateTest {
         assertNull(app.getSystemService(JobScheduler.class).getPendingJob(716));
         assertFalse(new File(app.getNoBackupFilesDir(), "androidx.work.workdb").exists());
         JSONArray rows = new JSONArray(prefs("sx_lead_dials").getString("rows", ""));
-        assertEquals(1, rows.length());
-        JSONObject row = rows.getJSONObject(0);
-        assertEquals(4, row.length());
-        assertEquals(SCOPE, row.getString("identity"));
-        assertEquals(LEAD, row.getString("leadId"));
-        assertTrue(row.getLong("startedMs") > 0);
-        assertFalse(row.getString("appCallId").isEmpty());
-        assertNotEquals("missed", row.getString("appCallId"));
         boolean tracked = "218".equals(InstrumentationRegistry.getArguments().getString("fixture"));
-        assertEquals(tracked, CALL_ID.equals(row.getString("appCallId")));
+        assertEquals(tracked ? 1 : 0, rows.length());
+        if (tracked) {
+            JSONObject row = rows.getJSONObject(0);
+            assertEquals(4, row.length());
+            assertEquals(SCOPE, row.getString("identity"));
+            assertEquals(LEAD, row.getString("leadId"));
+            assertTrue(row.getLong("startedMs") > 0);
+            assertEquals(CALL_ID, row.getString("appCallId"));
+        }
         String cookie = CookieManager.getInstance().getCookie(SITE + "/");
         assertTrue("session persisted", cookie != null && cookie.contains("sx_fixture=present"));
         launch();
@@ -388,7 +388,7 @@ public class DialerUpdateTest {
             + " && JSON.parse(rows[1].body).note==='edit'");
         waitFor("intact(JSON.parse(localStorage.getItem('sx-writes:v1'))) && intact(window.mirror)");
         assertFalse(prefs("sx_lead_dials").contains("legacy"));
-        if (queuedLegacy()) assertEquals("[]", prefs("sx_lead_dials").getString("rows", ""));
+        if (!tracked) assertEquals("[]", prefs("sx_lead_dials").getString("rows", ""));
         String oldPage = new JSONArray(js("[SXPhone.page]")).getString(0);
         test.runOnMainSync(() -> web.reload());
         waitFor("window.SXPhone?.page && SXPhone.page!==" + JSONObject.quote(oldPage)
@@ -396,7 +396,7 @@ public class DialerUpdateTest {
         js("window.replies={};SXPhone.addEventListener('message',e=>{let r=JSON.parse(e.data);replies[r.id]=r});"
             + "for(const method of ['status','callLogHealth','callLogSetup','pickRecordingsFolder','autoCaptureSetup','list','openConnect','review','nativeSignIn','pendingCalls'])"
             + "SXPhone.postMessage(JSON.stringify({id:method,method,args:{identity:'fixture:member',on:true}}))");
-        waitFor("replies.pendingCalls?.result.length===" + (queuedLegacy() ? 0 : 1)
+        waitFor("replies.pendingCalls?.result.length===" + (tracked ? 1 : 0)
             + " && replies.pendingCalls.result.every(c=>c.confirmation==='lead_start' && c.durationSeconds===null)"
             + " && replies.callLogHealth.result.state==='unsupported'"
             + " && replies.status.result.callAccess && !replies.status.result.autoCapture"
@@ -406,8 +406,9 @@ public class DialerUpdateTest {
         assertEquals("true", js("!replies.stale"));
         confirmedMember("member");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
-        if (queuedLegacy()) {
-            waitFor("location.pathname.startsWith('/settings') && sessionStorage.savedNote==='edit'");
+        if (!tracked) {
+            waitFor("location.pathname.startsWith('/settings') && document.body.innerText.includes('Help and contact')");
+            if (queuedLegacy()) waitFor("sessionStorage.savedNote==='edit'");
             assertEquals("0", js(QUESTION));
         } else {
             waitFor("location.pathname.startsWith('/leads') && " + QUESTION + "===1");

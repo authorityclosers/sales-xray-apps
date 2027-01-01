@@ -94,8 +94,7 @@ public final class DialerApplication extends Application {
         removeTree(new File(files, "live-web"));
         // If interrupted after this commit, don't overwrite the saved starts on retry.
         if (!target.contains("rows")) {
-            SharedPreferences.Editor migration = target.edit();
-            if (!migration.putString("rows", starts(migration).toString()).commit())
+            if (!target.edit().putString("rows", starts().toString()).commit())
                 throw new IllegalStateException("dial_migration");
         }
         for (String name : new String[] {
@@ -112,29 +111,16 @@ public final class DialerApplication extends Application {
             throw new IllegalStateException("cleanup_incomplete");
     }
 
-    private JSONArray starts(SharedPreferences.Editor migration) {
+    private JSONArray starts() {
+        // Only tracked rows recorded the seller at dial time. The single start
+        // in sx_calls has no owner, even when the current session is known.
         JSONArray kept = new JSONArray();
         long now = System.currentTimeMillis();
-        SharedPreferences tracked = prefs("sx_tracked_calls_v1");
         try {
-            if (tracked.contains("calls")) {
-                JSONArray rows = new JSONArray(tracked.getString("calls", "[]"));
-                for (int i = 0; i < rows.length(); i++) {
-                    JSONObject row = rows.optJSONObject(i);
-                    if (row != null) retain(kept, row, row.optString("identity"), row.optString("appCallId"), now);
-                }
-            } else {
-                // 1.0.154 kept one lead start without an id. Never assign it to the next person signing in.
-                SharedPreferences history = prefs("sx_call_log");
-                String scope = history.getString("workspace_identity", "");
-                String person = history.getString("person", "");
-                String raw = prefs("sx_calls").getString("last", null);
-                if (raw != null && !person.isEmpty() && scope.endsWith(":" + person)) {
-                    JSONObject row = new JSONObject(raw);
-                    if (!row.has("appCallId") && !row.has("identity"))
-                        retain(kept, row, scope, java.util.UUID.randomUUID().toString(), now);
-                    if (kept.length() == 1) migration.putBoolean("legacy", true);
-                }
+            JSONArray rows = new JSONArray(prefs("sx_tracked_calls_v1").getString("calls", "[]"));
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row != null) retain(kept, row, now);
             }
         } catch (JSONException | ClassCastException unreadable) {
             // An unreadable old queue must never make the original measurements available.
@@ -142,45 +128,18 @@ public final class DialerApplication extends Application {
         return kept;
     }
 
-    boolean checkLegacy() { return prefs("sx_lead_dials").getBoolean("legacy", false); }
-
-    boolean finishLegacy(String queued) {
-        if (!ready) return false;
-        if (!checkLegacy()) return true;
-        SharedPreferences target = prefs("sx_lead_dials");
-        try {
-            JSONArray rows = new JSONArray(target.getString("rows", "[]"));
-            SharedPreferences.Editor edit = target.edit().remove("legacy");
-            if (rows.length() == 1 && alreadyQueued(rows.getJSONObject(0), new JSONArray(queued)))
-                edit.putString("rows", "[]");
-            ready = edit.commit();
-        } catch (JSONException | RuntimeException failure) {
-            ready = false;
-        }
-        return ready;
-    }
-
-    static boolean alreadyQueued(JSONObject start, JSONArray queued) throws JSONException {
-        // Web writes use person:company, phone starts use company:person.
-        String[] scope = start.getString("identity").split(":");
-        String writer = scope[1] + ":" + scope[0];
-        for (int i = 0; i < queued.length(); i++) {
-            JSONArray call = queued.getJSONArray(i);
-            if (writer.equals(call.getString(0)) && start.getString("leadId").equals(call.getString(1))) return true;
-        }
-        return false;
-    }
-
-    static void retain(JSONArray kept, JSONObject row, String scope, String id, long now) throws JSONException {
-        String lead = row.optString("leadId");
+    static void retain(JSONArray kept, JSONObject row, long now) throws JSONException {
+        String scope = row.optString("identity");
+        if (!(row.opt("appCallId") instanceof String) || !(row.opt("leadId") instanceof String)) return;
+        String id = row.getString("appCallId");
+        String lead = row.getString("leadId");
         long at = row.optLong("startedMs");
         if (row.optBoolean("handled") || !LeadDials.scoped(scope) || lead.isEmpty() || id.isEmpty() || at <= 0) return;
         // Apply the old question's freshness rule before discarding measurements.
-        boolean legacy = !row.has("appCallId");
         boolean missed = Boolean.FALSE.equals(row.opt("connected"))
             || ("call_log".equals(row.optString("confirmation")) && row.optLong("durationSeconds", -1) == 0);
-        long since = legacy ? at : row.optLong("endedMs", at);
-        if ((legacy || missed) && now - since > 30 * 60_000L) return;
+        long since = row.optLong("endedMs", at);
+        if (missed && now - since > 30 * 60_000L) return;
         kept.put(LeadDials.start(scope, lead, id, at));
     }
 }

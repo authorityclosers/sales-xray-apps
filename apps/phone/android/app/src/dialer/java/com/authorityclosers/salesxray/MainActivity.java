@@ -206,15 +206,14 @@ public class MainActivity extends BridgeActivity {
             unavailable();
             return;
         }
-        DialerApplication app = (DialerApplication) getApplication();
         LeadDials dials = new LeadDials(this);
         String closedPerson = dials.closedPerson();
         String html = "<!doctype html><meta name=viewport content='width=device-width'>"
             + "<style>html{color-scheme:light dark}body{font:1rem sans-serif;text-align:center;margin:25vh 24px}"
             + "button{font:inherit;min-height:48px}</style><body>Getting ready…<script>"
             + "function prepare(){document.body.textContent='Getting ready…';const closedPerson="
-            + JSONObject.quote(closedPerson) + ",checkLegacy=" + app.checkLegacy() + ";" + cleanup
-            + ".then(calls=>SXUpgrade.postMessage('complete:'+JSON.stringify(calls))).catch(()=>{"
+            + JSONObject.quote(closedPerson) + ";" + cleanup
+            + ".then(()=>SXUpgrade.postMessage('complete')).catch(()=>{"
             + "SXUpgrade.postMessage('failed');document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
             + "<button onclick=retry()>Try again</button>'})}"
             + "function retry(){SXUpgrade.postMessage('retry');prepare()}prepare()</script>";
@@ -357,11 +356,10 @@ public class MainActivity extends BridgeActivity {
                     startup.postDelayed(timeout, 15_000);
                     return;
                 }
-                if (!data.startsWith("complete:")) return;
+                if (!"complete".equals(data)) return;
                 startup.removeCallbacks(timeout);
                 WebViewCompat.removeWebMessageListener(webView, "SXUpgrade");
-                if (!app.finishLegacy(data.substring("complete:".length()))
-                        || (!closedPerson.isEmpty() && !dials.finishClosure())) {
+                if (!closedPerson.isEmpty() && !dials.finishClosure()) {
                     unavailable();
                     return;
                 }

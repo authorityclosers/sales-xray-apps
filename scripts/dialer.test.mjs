@@ -74,7 +74,7 @@ test("cleanup waits for a durable mirror write and does not delete later edits",
   assert.match(localStorage["sx-writes:v1"], /new seller entry/);
 });
 
-test("logged calls survive both queues without measurements and identify only their own lead", async () => {
+test("logged calls survive both queues without measurements and retain their command and seller", async () => {
   const call = { id: "waiting", identity: "seller:company", lead: "lead", method: "POST",
     url: "/v1/lead-desk/leads/lead/calls/phone/?retry=1", state: "waiting", at: 101, nextAt: 102,
     body: JSON.stringify({ command_id: "waiting", duration_seconds: 47, tracked_started_at: "start" }) };
@@ -83,10 +83,7 @@ test("logged calls survive both queues without measurements and identify only th
   const bad = ["{", "[]", "null", '"text"', "1"].map(body => ({ ...call, body }));
   const other = { ...call, id: "other", identity: "other:company", body: '{"command_id":"other"}' };
   const rows = [call, ...bad, { ...call, url: "/v1/lead-desk/phone-log?retry=1" }, note];
-  const mine = [call.identity, call.lead], theirs = [other.identity, other.lead];
-  for (const [source, expected] of [
-    ["both", [mine]], ["local", [mine, theirs]], ["mirror", [theirs, mine]], ["closed", [theirs]],
-  ]) {
+  for (const source of ["both", "local", "mirror", "closed"]) {
     const mirrorOnly = source === "mirror" || source === "closed";
     const localStorage = {
       "sx-writes:v1": JSON.stringify(mirrorOnly ? [other] : rows),
@@ -97,17 +94,18 @@ test("logged calls survive both queues without measurements and identify only th
     const tx = { objectStore: () => ({ get: () => read, put: value => { read.result = value; } }) };
     const open = { result: { transaction: () => tx, close() {} } };
     for (let attempt = 0; attempt < 2; attempt++) {
-      // The process can stop between the web marker and the native commit.
+      // Retry after interruption before the marker is durable.
+      delete localStorage["sx.dialer.migrated.v2"];
       const pending = vm.runInNewContext(script("upgrade"), {
-        localStorage, indexedDB: database(open), checkLegacy: true,
+        localStorage, indexedDB: database(open),
       });
       open.onsuccess();
       read.onsuccess();
       tx.oncomplete();
-      const queued = await pending;
+      await pending;
       assert.deepEqual(JSON.parse(localStorage["sx-writes:v1"]), mirrorOnly ? [other] : [clean, note]);
       assert.deepEqual(read.result, source === "local" ? [other] : [clean, note]);
-      assert.deepEqual(JSON.parse(JSON.stringify(queued)), expected);
+      assert.equal(localStorage["sx-writes:v1:closed"], source === "closed" ? '[["waiting", 102]]' : "[]");
     }
   }
 });
