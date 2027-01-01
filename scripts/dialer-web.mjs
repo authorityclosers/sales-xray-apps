@@ -346,3 +346,8 @@ export async function pushStatus()`);
 edit("account-navigation.tsx", 'import { forgetTyped } from "./leads/typed-text";', `import { forgetTyped } from "./leads/typed-text";
 import { pushReset } from "./leads/native-phone";`);
 edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([forgetPerson(), pushReset()]);");
+
+// A mirror unavailable during preparation may not rejoin later in the session.
+edit("sync/write-queue.ts", "      const request = indexedDB.open(MIRROR_DB, 1);",
+  `      if (window.localStorage.getItem("sx.dialer.mirror-off")) return resolve(null);
+      const request = indexedDB.open(MIRROR_DB, 1);`);

@@ -42,9 +42,30 @@ public class MainActivity extends BridgeActivity {
     private boolean firstPage = true;
     private volatile boolean preparing = true;
     private final android.os.Handler startup = new android.os.Handler(android.os.Looper.getMainLooper());
+    private android.view.View delayPage;
+    private volatile String preparationUrl;
+    private volatile byte[] preparation;
     private final Runnable timeout = () -> {
-        if (preparing) unavailable();
+        if (!preparing || pageFailed || isDestroyed() || delayPage != null) return;
+        delayPage = getLayoutInflater().inflate(R.layout.dialer_webview_update, null);
+        delayPage.setClickable(true);
+        delayPage.findViewById(R.id.webview_store).setVisibility(android.view.View.GONE);
+        ((android.widget.TextView) delayPage.findViewById(R.id.webview_message))
+            .setText("This is taking longer than usual. You can wait or try again.");
+        delayPage.findViewById(R.id.webview_retry).setOnClickListener(v -> {
+            pageFailed = true;
+            recreate();
+        });
+        addContentView(delayPage, new ViewGroup.LayoutParams(-1, -1));
+        painted = true;
     };
+
+    private void stopTimer() {
+        startup.removeCallbacks(timeout);
+        if (delayPage != null && delayPage.getParent() instanceof ViewGroup)
+            ((ViewGroup) delayPage.getParent()).removeView(delayPage);
+        delayPage = null;
+    }
 
     // The shell uses Array.findLast (97), Object.hasOwn and crypto.randomUUID.
     static boolean supportedProvider(String version) {
@@ -194,7 +215,7 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void handleOnBackPressed() {
                 WebView page = pageFailed ? null : getBridge().getWebView();
-                if (page != null && page.canGoBack()) page.goBack();
+                if (!preparing && page != null && page.canGoBack()) page.goBack();
                 else moveTaskToBack(true);
             }
         });
@@ -219,16 +240,6 @@ public class MainActivity extends BridgeActivity {
                 return;
             }
         }
-        String html = "<!doctype html><meta name=viewport content='width=device-width'>"
-            + "<style>html{color-scheme:light dark}body{font:1rem sans-serif;text-align:center;margin:25vh 24px}"
-            + "button{font:inherit;min-height:48px}</style><body>Getting ready…<script>"
-            + "function prepare(){document.body.textContent='Getting ready…';const closedPerson="
-            + JSONObject.quote(closedPerson) + ";" + cleanup
-            + ".then(()=>SXUpgrade.postMessage('complete')).catch(()=>{"
-            + "SXUpgrade.postMessage('failed');document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
-            + "<button onclick=retry()>Try again</button>'})}"
-            + "function retry(){SXUpgrade.postMessage('retry');prepare()}prepare()</script>";
-        byte[] preparation = html.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if (closedPerson.isEmpty()) takeOpen(getIntent());
         getBridge()
             .setWebViewClient(
@@ -237,12 +248,13 @@ public class MainActivity extends BridgeActivity {
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                         String url = request.getUrl().toString();
                         if (preparing) {
-                            // Serve only our in-memory cleanup document on the session origin.
-                            if (!request.isForMainFrame() || !url.equals(site + "/")
+                            // Only the active preparation document may load.
+                            byte[] page = preparation;
+                            if (page == null || !request.isForMainFrame() || !url.equals(preparationUrl)
                                     || !"GET".equals(request.getMethod())) return blocked();
                             return new WebResourceResponse("text/html", "UTF-8", 200, "OK",
                                 java.util.Collections.singletonMap("Cache-Control", "no-store"),
-                                new java.io.ByteArrayInputStream(preparation));
+                                new java.io.ByteArrayInputStream(page));
                         }
                         if (!url.startsWith(site + "/") || reportRequest(request)) return blocked();
                         if (DialerRoutes.auth(url, site)) return super.shouldInterceptRequest(view, request);
@@ -318,7 +330,7 @@ public class MainActivity extends BridgeActivity {
                     @Override public void onPageFinished(WebView view, String url) {
                         if (pageFailed) return;
                         super.onPageFinished(view, url);
-                        if (preparing) return;
+                        if (preparing || !url.startsWith(site + "/")) return;
                         if ((site + "/").equals(url)) {
                             if (!firstPage) view.loadUrl(site + "/dashboard/");
                             return;
@@ -363,37 +375,103 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         );
-        WebViewCompat.addWebMessageListener(webView, "SXUpgrade", java.util.Collections.singleton(site),
-            (view, message, origin, main, reply) -> {
-                String data = message.getData();
-                if (pageFailed || isDestroyed() || !preparing || !main || data == null) return;
-                if ("failed".equals(data)) {
-                    startup.removeCallbacks(timeout);
-                    return;
-                }
-                if ("retry".equals(data)) {
-                    startup.removeCallbacks(timeout);
-                    startup.postDelayed(timeout, 15_000);
-                    return;
-                }
-                if (!"complete".equals(data)) return;
-                startup.removeCallbacks(timeout);
-                WebViewCompat.removeWebMessageListener(webView, "SXUpgrade");
-                if (!closedPerson.isEmpty() && !dials.finishClosure()) {
-                    unavailable();
-                    return;
-                }
-                preparing = false;
-                phone.attach(site, documentStart ? channel : null);
-                phone.onResume();
-                webView.openHome(site + (closedPerson.isEmpty() ? "/dashboard/" : "/account-closed/"));
-                androidx.core.content.pm.ShortcutManagerCompat.removeAllDynamicShortcuts(this);
-                if (closedPerson.isEmpty()) google.take(getIntent());
-                webView.postDelayed(updates::start, 4000);
-            });
         startup.postDelayed(timeout, 15_000);
-        webView.prepare(site + "/");
+        new Preparation(webView, site, cleanup, closedPerson, () -> {
+            if (!closedPerson.isEmpty() && !dials.finishClosure()) {
+                unavailable();
+                return;
+            }
+            preparing = false;
+            phone.attach(site, documentStart ? channel : null);
+            phone.onResume();
+            webView.openHome(site + (closedPerson.isEmpty() ? "/dashboard/" : "/account-closed/"));
+            androidx.core.content.pm.ShortcutManagerCompat.removeAllDynamicShortcuts(this);
+            if (closedPerson.isEmpty()) google.take(getIntent());
+            webView.postDelayed(updates::start, 4000);
+        }).start();
         webView.post(() -> SystemBarColors.restore(this));
+    }
+
+    // Read the earlier origin without its page code. Only after a durable import
+    // can a second, empty document at that origin retire the original queue.
+    private final class Preparation {
+        private static final String PREVIOUS = "https://salesxray.authorityclosers.com";
+        private final DialerWebView web;
+        private final String site, script, person;
+        private final Runnable ready;
+        private final android.content.SharedPreferences state = getSharedPreferences("sx_local_copies", MODE_PRIVATE);
+        private int generation;
+        private boolean clear, deferred;
+
+        Preparation(DialerWebView web, String site, String script, String person, Runnable ready) {
+            this.web = web;
+            this.site = site;
+            this.script = script;
+            this.person = person;
+            this.ready = ready;
+        }
+
+        void start() {
+            run(state.contains("previousOrigin") ? "install" : "read", null);
+        }
+
+        void run(String phase, String payload) {
+            String origin = "install".equals(phase) ? site : PREVIOUS;
+            int attempt = ++generation;
+            // A note can contain arbitrary markup. It must remain data even inside a script element.
+            String input = payload == null ? "null" : JSONObject.quote(payload).replace("<", "\\u003c");
+            String html = "<!doctype html><meta name=viewport content='width=device-width'>"
+                + "<style>html{color-scheme:light dark}body{font:1rem sans-serif;text-align:center;margin:25vh 24px}"
+                + "button{font:inherit;min-height:48px}</style><body>Getting ready…<script>"
+                + "function prepare(){document.body.textContent='Getting ready…';const closedPerson="
+                + JSONObject.quote(person) + ",phase=" + JSONObject.quote(phase) + ",previous=JSON.parse(" + input + ");"
+                + script + ".then(result=>SXUpgrade.postMessage(JSON.stringify(result))).catch(()=>{"
+                + "SXUpgrade.postMessage('failed');document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
+                + "<button onclick=retry()>Try again</button>'})}"
+                + "function retry(){SXUpgrade.postMessage('retry');prepare()}prepare()</script>";
+            preparation = html.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            preparationUrl = origin + "/";
+            WebViewCompat.addWebMessageListener(web, "SXUpgrade", java.util.Collections.singleton(origin),
+                (view, message, from, main, reply) -> {
+                    if (!main || !preparing || pageFailed || isDestroyed() || attempt != generation
+                            || !origin.equals(from.getScheme() + "://" + from.getAuthority())) return;
+                    String data = message.getData();
+                    if ("failed".equals(data)) { stopTimer(); return; }
+                    if ("retry".equals(data)) { stopTimer(); startup.postDelayed(timeout, 15_000); return; }
+                    if (data == null || !data.startsWith("{")) return;
+                    try {
+                        JSONObject result = new JSONObject(data);
+                        WebViewCompat.removeWebMessageListener(web, "SXUpgrade");
+                        deferred |= result.optBoolean("deferred");
+                        int notice = result.optInt("notice") & 7;
+                        if (notice != 0 && !state.contains("noticeSeen") && !state.edit()
+                                .putLong("notice", state.getLong("notice", 0) | notice).commit()) {
+                            unavailable();
+                            return;
+                        }
+                        if ("read".equals(phase)) {
+                            clear = result.optBoolean("clear");
+                            run("install", data);
+                            return;
+                        }
+                        if ("install".equals(phase) && clear && result.optBoolean("committed")) {
+                            run("clear", null);
+                            return;
+                        }
+                        if (!deferred && !state.contains("previousOrigin") && !state.edit().putBoolean("previousOrigin", true).commit()) {
+                            unavailable();
+                            return;
+                        }
+                        stopTimer();
+                        preparation = null;
+                        preparationUrl = null;
+                        ready.run();
+                    } catch (org.json.JSONException error) {
+                        unavailable();
+                    }
+                });
+            web.prepare(preparationUrl);
+        }
     }
 
     @Override

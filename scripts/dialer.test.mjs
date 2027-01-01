@@ -30,9 +30,15 @@ test("the phone reports unsupported before and after a repeated page load", () =
   assert.deepEqual(events, ["resume"]);
 });
 
+function emptyOutbox() {
+  const request = {result: {objectStoreNames: {contains: () => false}, close() {}}};
+  queueMicrotask(() => request.onsuccess());
+  return request;
+}
+
 function database(open) {
   return {
-    open: () => open,
+    open: name => name === "sx-outbox" ? emptyOutbox() : open,
     deleteDatabase(name) {
       assert.equal(name, "sx-outbox");
       const request = {};
@@ -270,7 +276,7 @@ test("the next seller cannot resume an old attachment outbox, even after interru
     const deletion = {};
     const tx = { objectStore: () => ({ get: () => ({}) }) };
     const open = { result: { transaction: () => tx, close() {} } };
-    const indexedDB = { open: () => open, deleteDatabase(name) {
+    const indexedDB = { open: name => name === "sx-outbox" ? emptyOutbox() : open, deleteDatabase(name) {
       assert.equal(name, "sx-outbox");
       return deletion;
     } };
@@ -310,4 +316,123 @@ test("account cleanup records the seller before waiting at most five seconds for
   timer();
   await result;
   assert.deepEqual(calls, [["seller", false], ["seller", true]]);
+});
+
+function originStore(data = {}, mirror = [], reports = 0) {
+  const localStorage = {...data, getItem(k) { return this[k] ?? null; },
+    setItem(k,v) { this[k] = v; }, removeItem(k) { delete this[k]; }};
+  const state = {localStorage, mirror, reports};
+  function request(result) {
+    const event = {result};
+    queueMicrotask(() => event.onsuccess());
+    return event;
+  }
+  const indexedDB = {
+    open(name) {
+      if (name === "sx-outbox") return request({
+        objectStoreNames: {contains: k => k === "items"}, close() {},
+        transaction: () => ({objectStore: () => ({count: () => request(state.reports)})}),
+      });
+      if (state.denied) throw Object.assign(Error(), {name: state.denied});
+      assert.equal(name, "sx-writes");
+      return request({ close() {}, transaction(k, mode, opts) {
+        assert.equal(k, "queue");
+        assert.equal(opts.durability, "strict");
+        let next = state.mirror;
+        const tx = {objectStore: () => ({
+          get() {
+            const read = request(structuredClone(state.mirror));
+            queueMicrotask(() => {
+              if (state.abort) tx.onabort();
+              else { state.mirror = next; tx.oncomplete(); }
+            });
+            return read;
+          },
+          put(value) { assert.equal(mode, "readwrite"); next = structuredClone(value); },
+          delete() { assert.equal(mode, "readwrite"); next = []; },
+        })};
+        return tx;
+      }});
+    },
+    deleteDatabase(name) {
+      assert.equal(name, "sx-outbox");
+      if (state.reports) assert.ok(Number(localStorage["sx.dialer.notice"]) & 1);
+      state.reports = 0;
+      return request();
+    },
+  };
+  state.run = (phase, previous = null, closedPerson = "") => vm.runInNewContext(script("upgrade"),
+    {localStorage, indexedDB: state.missing ? undefined : indexedDB, phase, previous, closedPerson});
+  return state;
+}
+
+test("move scoped edits between two origins only after strict confirmation, including interrupted retries", async () => {
+  const row = (id, end, identity = "a:team") => ({id, identity, method: "POST", state: "waiting", at: 1, nextAt: 2,
+    url: "/v1/lead-desk/leads/id/" + end, body: JSON.stringify({command_id: id, note: "</script>", duration_seconds: 42})});
+  const call = row("call", "calls/phone");
+  const key = "sx-writes:v1", closed = key + ":closed";
+  const local = [call, row("unknown","notes","a:"), row("log","phone-log"), row("closed","notes")];
+  const old = originStore({[key]: JSON.stringify(local), [closed]: '[["closed",7]]', "sx-draft:x":"old"},
+    [call, row("note","notes"), row("later","follow-up","b:team"), row("already","dispose")], 2);
+  const current = originStore({[key]: JSON.stringify([row("new","stage")]), [closed]: '[["already",5]]'});
+  const payload = await old.run("read");
+  assert.equal(payload.notice, 3);
+  assert.equal(payload.clear, true);
+  assert.equal(old.reports, 0);
+  assert.equal(old.localStorage["sx-draft:x"], "old");
+  assert.deepEqual(Array.from(payload.rows, r => r.id), ["call","note","later","already"]);
+  assert.equal(JSON.parse(payload.rows[0].body).duration_seconds, undefined);
+  const denied = originStore();
+  denied.denied = "VersionError";
+  assert.equal((await denied.run("install", payload)).deferred, true);
+  assert.equal(denied.localStorage[key], undefined);
+  assert.equal(old.mirror.length, 4);
+  current.abort = true;
+  await assert.rejects(current.run("install", payload));
+  assert.equal(old.mirror.length, 4);
+  assert.equal(old.localStorage[key], JSON.stringify(local));
+  current.abort = false;
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await current.run("install", await old.run("read"))).committed, true);
+    assert.deepEqual(current.mirror.map(r => r.id), ["new","call","note","later"]);
+    assert.deepEqual(JSON.parse(current.localStorage[key]), current.mirror);
+    assert.deepEqual(JSON.parse(current.localStorage[closed]), [["already",5],["closed",7]]);
+  }
+  old.abort = true;
+  await assert.rejects(old.run("clear"));
+  assert.equal(old.mirror.length, 4);
+  old.abort = false;
+  await old.run("clear");
+  assert.equal(old.localStorage[key], undefined);
+  assert.deepEqual(old.mirror, []);
+});
+
+test("unmarked drafts stay out of both seller orders and an old chat triggers only a notice", async () => {
+  for (const first of ["a","b"]) {
+    const store = originStore({"sx-draft:lead":"note","sx.chats.out:one":"pending","sx.last-access":first}, [], 1);
+    assert.equal((await store.run("install")).notice, 7);
+    for (const who of [first, first === "a" ? "b" : "a"]) {
+      store.localStorage["sx:typed-by"] = who;
+      await store.run("install");
+      assert.equal(store.localStorage["sx-draft:lead"], undefined);
+      assert.equal(store.localStorage["sx.dialer.locked:sx-draft:lead"], "note");
+      assert.equal(store.localStorage["sx.chats.out:one"], "pending");
+    }
+    const marked = originStore({"sx:typed-by":first,"sx-draft:lead":"mine"});
+    assert.equal((await marked.run("install")).notice, 0);
+    assert.equal(marked.localStorage["sx-draft:lead"], "mine");
+  }
+});
+
+test("an inaccessible mirror stays isolated while local cleanup and closure can finish", async () => {
+  for (const denial of ["missing","SecurityError","VersionError","NotFoundError","InvalidStateError"]) {
+    const store = originStore({"sx-writes:v1":JSON.stringify([{url:"/phone-log"},{identity:"a:team"},{identity:"b:team"}])});
+    store.denied = denial;
+    store.missing = denial === "missing";
+    assert.equal((await store.run("install")).committed, false);
+    assert.equal(store.localStorage["sx.dialer.mirror-off"], "1");
+    await store.run("install", null, "a");
+    assert.deepEqual(JSON.parse(store.localStorage["sx-writes:v1"]), [{identity:"b:team"}]);
+    assert.equal(store.localStorage["sx.dialer.migrated.v2"], "1");
+  }
 });
