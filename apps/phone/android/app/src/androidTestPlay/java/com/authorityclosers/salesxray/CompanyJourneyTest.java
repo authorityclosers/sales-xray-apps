@@ -503,6 +503,8 @@ public class CompanyJourneyTest {
     @Test public void installedCompanyUpdate() throws Exception {
         InstalledCompanyTest.assertSession(c);
         assertEquals(100219L, c.getPackageManager().getPackageInfo(c.getPackageName(), 0).getLongVersionCode());
+        assertFalse(CallLogSync.prefs(c).getBoolean("on", true));
+        assertFalse(CallLogSync.prefs(c).contains("consent_from_v1"));
         assertFalse(CallLogSync.isOn(c));
         assertFalse(CallLogSync.prefs(c).contains("pending_rows_v1:" + SCOPE));
         Fixture unchanged = new Fixture();

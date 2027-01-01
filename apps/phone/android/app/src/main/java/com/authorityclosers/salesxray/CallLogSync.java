@@ -156,6 +156,23 @@ final class CallLogSync {
                 && p.getString("consent_origin", "").equals(LeadAlerts.serverUrl(context))));
     }
 
+    /** Retire earlier logging before any component can inspect queued data. Ordinary
+     * starts do not initialize WorkManager, contact the server or read the provider. */
+    static void retireLegacyAtStart(Context context) {
+        if (BuildConfig.DIRECT) return;
+        synchronized (SCOPE_LOCK) {
+            SharedPreferences p = prefs(context);
+            if (p.getBoolean(DISCLOSURE, false)) return;
+            if (p.getBoolean(ON, false)) {
+                setOnLocked(context, false, "");
+                return;
+            }
+            String prior = OUTBOX + p.getString("workspace_identity", "");
+            if (p.contains(prior) || p.contains(IN_APP_PENDING))
+                p.edit().remove(prior).remove(IN_APP_PENDING).commit();
+        }
+    }
+
     /** An existing Android grant is separate from agreeing to the company disclosure. */
     static void retirePreviousConsent(Context context) {
         if (BuildConfig.DIRECT) return;
