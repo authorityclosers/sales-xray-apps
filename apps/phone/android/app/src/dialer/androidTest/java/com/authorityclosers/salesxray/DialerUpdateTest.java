@@ -10,6 +10,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.webkit.CookieManager;
 import android.webkit.WebView;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -302,10 +304,31 @@ public class DialerUpdateTest {
 
     @Test public void backFromManualEntry() throws Exception {
         lead("member");
-        waitFor("document.querySelector('[data-sx-feature=lead_log_call]')");
-        js("document.querySelector('[data-sx-feature=lead_log_call]').click()");
-        waitFor(QUESTION + "===1");
+        // WebView can skip history entries added before the first user gesture.
+        // Hit the visible button as the seller does, including the screen offset.
+        String button = "document.querySelector('[data-sx-feature=lead_log_call]')";
+        waitFor(button + "?.getClientRects().length");
+        js(button + ".scrollIntoView({block:'center',behavior:'instant'})");
         SystemClock.sleep(500);
+        String center = "(()=>{const b=" + button + ",r=b.getBoundingClientRect();"
+            + "const x=r.left+r.width/2,y=r.top+r.height/2;"
+            + "return b.contains(document.elementFromPoint(x,y))?[x,y,innerWidth]:null})()";
+        waitFor(center);
+        JSONArray point = new JSONArray(js(center));
+        int[] origin = new int[2];
+        test.runOnMainSync(() -> web.getLocationOnScreen(origin));
+        double scale = web.getWidth() / point.getDouble(2);
+        long down = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                (float)(origin[0] + scale * point.getDouble(0)), (float)(origin[1] + scale * point.getDouble(1)), 0);
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { assertTrue(test.getUiAutomation().injectInputEvent(event, true)); }
+            finally { event.recycle(); }
+            SystemClock.sleep(80);
+        }
+        waitFor(QUESTION + "===1 && history.state?.sxOverlayDepth >= 2");
+        assertEquals("0", js("writes.length"));
         assertTrue(test.getUiAutomation().performGlobalAction(
             android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK));
         waitFor(QUESTION + "===0 && document.querySelector('[aria-label=\"Call Sample\"]')");
