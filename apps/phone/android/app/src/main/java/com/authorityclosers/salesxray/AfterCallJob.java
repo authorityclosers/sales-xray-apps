@@ -28,17 +28,16 @@ public class AfterCallJob extends JobService {
         CallLogSource source = PhoneEnvironment.source(c);
         running = source;
         new Thread(() -> {
-            boolean matched = false;
-            try { matched = CallLogSync.providerChanged(c, source); }
-            finally { finish(params, c, source, matched); }
+            // History changes stay local. The regular worker and explicit checks own network timing.
+            try { CallLogSync.providerChanged(c, source); }
+            finally { finish(params, c, source); }
         }, "sx-after-call").start();
         return true;
     }
 
-    private synchronized void finish(JobParameters params, Context c, CallLogSource source, boolean matched) {
+    private synchronized void finish(JobParameters params, Context c, CallLogSource source) {
         if (!canFinish(running, source, source.cancellation.isCanceled())) return;
         running = null;
-        if (matched) CallLogSync.enqueue(c);
         jobFinished(params, false);
         arm(c);
     }

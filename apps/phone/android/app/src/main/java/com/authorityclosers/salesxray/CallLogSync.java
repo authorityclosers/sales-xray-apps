@@ -57,6 +57,7 @@ final class CallLogSync {
     static final String SESSION = "confirmed_session";
     private static final String PROVISIONAL = "offline_matches";
     private static final String CONFIRMED = "confirmed_at";
+    private static final String LOCAL_PAGE = "local_page";
     private static final String LOCAL_ID = "checked_provider_id";
     private static final String INSERTION = "provider_boundary";
     private static final String ANCHOR_ID = "provider_anchor";
@@ -148,7 +149,7 @@ final class CallLogSync {
             throw new IllegalStateException("other_company");
         if (!identity.equals(previous)) {
             // Retain the previous account's legacy rows locally, never migrate them to a new account.
-            edit.remove(LeadIndex.KEY).remove(LOCAL_ID).putString("legacy_pending:" + previous, prefs.getString(IN_APP_PENDING, "[]"))
+            edit.remove(LeadIndex.KEY).remove(LOCAL_ID).remove(LOCAL_PAGE).putString("legacy_pending:" + previous, prefs.getString(IN_APP_PENDING, "[]"))
                 .putString(IN_APP_PENDING, "[]").putString(IN_APP, "")
                 .remove(CONSENT_FROM).remove(PERSON).remove(LAST_SYNC).remove(LAST_LOGGED)
                 .remove(CallLogHealth.CHECKED).remove(CallLogHealth.LOGGED).remove(WorkSim.LINES).remove(WorkSim.CHOICE);
@@ -233,7 +234,7 @@ final class CallLogSync {
 
     private static SharedPreferences.Editor boundary(Context c, SharedPreferences.Editor edit, long id, long now) {
         return edit.putLong(INSERTION, id).putLong(READ_FROM, now).putLong(SINCE, now).putLong(SINCE_ID, -1)
-            .remove(ANCHOR_ID).remove(ANCHOR_DATE).remove(LOCAL_ID).remove(DEEP_AT).remove(DEEP_ID)
+            .remove(ANCHOR_ID).remove(ANCHOR_DATE).remove(LOCAL_ID).remove(LOCAL_PAGE).remove(DEEP_AT).remove(DEEP_ID)
             .remove(DEEP_FULL).remove(DEEP_DONE).remove(IN_APP).remove(BACKFILL_UNTIL)
             .putInt(BOOT, boot(c)).putLong(CLOCK, now - android.os.SystemClock.elapsedRealtime());
     }
@@ -251,7 +252,7 @@ final class CallLogSync {
             if (BuildConfig.DIRECT || !isOn(c) || epoch != epoch(c)) return;
             SharedPreferences p = prefs(c);
             if (checking != null) checking.cancel();
-            if (!p.edit().remove(SESSION).remove(PROVISIONAL).remove(LeadIndex.KEY).remove(LOCAL_ID)
+            if (!p.edit().remove(SESSION).remove(PROVISIONAL).remove(LeadIndex.KEY).remove(LOCAL_ID).remove(LOCAL_PAGE)
                     .remove(IN_APP).putLong(EPOCH, epoch + 1).putString(STATE, reason).commit())
                 throw new IllegalStateException("session_not_saved");
             AfterCallNotice.clear(c);
@@ -340,7 +341,7 @@ final class CallLogSync {
         SharedPreferences.Editor edit = prefs.edit().putBoolean(ON, on);
         if (!BuildConfig.DIRECT) {
             edit.putBoolean(DISCLOSURE, on).putString("consent_origin", on ? LeadAlerts.serverUrl(context) : "")
-                .remove(LeadIndex.KEY).remove(LOCAL_ID).remove(READ_FROM).remove(PROVISIONAL).remove(SESSION).remove(CONFIRMED);
+                .remove(LeadIndex.KEY).remove(LOCAL_ID).remove(LOCAL_PAGE).remove(READ_FROM).remove(PROVISIONAL).remove(SESSION).remove(CONFIRMED);
             if (on) edit.putString(SESSION, CompanySession.token(context)).putLong(CONFIRMED, System.currentTimeMillis());
         }
         if (on) {
@@ -789,7 +790,15 @@ final class CallLogSync {
         expireIndex(c);
         LeadIndex local = LeadIndex.open(c, scope);
         if (local == null || !active(c, scope, epoch)) return 0;
-        return sync(c, 0, source, new Response(200, local.snapshot.toString()), scope, epoch, local);
+        int matches = 0;
+        SharedPreferences p = prefs(c);
+        Response snapshot = new Response(200, local.snapshot.toString());
+        do {
+            long previous = p.getLong(LOCAL_PAGE, -1);
+            matches += sync(c, 0, source, snapshot, scope, epoch, local);
+            if (p.getLong(LOCAL_PAGE, -1) <= previous) break;
+        } while (active(c, scope, epoch) && !source.cancellation.isCanceled());
+        return matches;
     }
 
     private static int sync(Context context, int lookBackDays, CallLogSource source, Response book, String scope, long epoch, LeadIndex local) {
@@ -933,7 +942,9 @@ final class CallLogSync {
         long fromId = deep ? deepId : sinceId;
         long observed = prefs.getLong(LOCAL_ID, 0);
         if (local != null) {
-            source.afterId = Math.max(source.afterId, observed);
+            source.idOrder = true;
+            // Revisit recent IDs once per trigger to pick up a delayed duration or account.
+            source.afterId = Math.max(source.afterId, prefs.getLong(LOCAL_PAGE, Math.max(0, observed - 64)));
             from = floor;
             fromId = -1;
         }
@@ -968,10 +979,10 @@ final class CallLogSync {
                 source.cancellation.throwIfCanceled();
                 rows++;
                 long date = cursor.getLong(2);
-                if (date < floor || date > now) continue;
                 long rowId = cursor.getLong(0);
                 if (!BuildConfig.DIRECT && rowId <= source.afterId) continue;
                 observed = Math.max(observed, rowId);
+                if (date < floor || date > now) continue;
                 if (CallLogRules.afterCursor(date, rowId, newest, newestId)) { newest = date; newestId = rowId; }
                 lastRow = date;
                 lastRowId = rowId;
@@ -1047,8 +1058,10 @@ final class CallLogSync {
 
         String outboxKey = local == null ? OUTBOX + scope : PROVISIONAL;
         JSONArray outbox;
+        int previousCount;
         try {
             JSONArray saved = new JSONArray(prefs.getString(outboxKey, "[]"));
+            previousCount = saved.length();
             if (local == null && !BuildConfig.DIRECT)
                 saved = PendingCallRules.merge(saved, leads.eligible(new JSONArray(prefs.getString(PROVISIONAL, "[]"))));
             outbox = PendingCallRules.merge(saved, new JSONArray(calls));
@@ -1059,10 +1072,14 @@ final class CallLogSync {
         SharedPreferences.Editor staged = prefs.edit().putString(outboxKey, outbox.toString());
         if (source.cancellation.isCanceled()) return 0;
         if (local == null) staged.remove(PROVISIONAL);
-        if (rows < MAX_ROWS) staged.putLong(LOCAL_ID, observed);
+        if (local != null) {
+            staged.putLong(LOCAL_ID, observed);
+            if (rows == MAX_ROWS) staged.putLong(LOCAL_PAGE, observed);
+            else staged.remove(LOCAL_PAGE);
+        }
         if (local != null && LeadIndex.expired(context, local.snapshot)) { expireIndex(context); return 0; }
         if (!checkpoint(context, scope, epoch, staged)) return state(context, epoch, "error");
-        if (local != null) return calls.size();
+        if (local != null) return outbox.length() - previousCount;
         // Re-check the current authenticated lead book for EVERY replay. An old lead number or
         // another workspace's queue never leaks through a retry. Ineligible rows stay on-device.
         calls.clear();

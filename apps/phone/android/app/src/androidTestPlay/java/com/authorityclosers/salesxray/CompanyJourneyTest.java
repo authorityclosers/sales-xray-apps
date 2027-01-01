@@ -41,6 +41,7 @@ public class CompanyJourneyTest {
         final Set<String> received = new HashSet<>();
         long start;
         boolean rows = true;
+        int pageSize;
         boolean volume, noAccounts, clockBack;
         long latest, queriedFrom, assigned = 1;
         int localRow;
@@ -75,7 +76,11 @@ public class CompanyJourneyTest {
                     return super.getString(column);
                 }
             };
-            if (localRow > 0) {
+            if (pageSize > 0) {
+                assertTrue(idOrder);
+                for (long n = afterId + 1; n <= pageSize; n++)
+                    result.addRow(new Object[]{n, n == 601 ? LEAD : OTHER, start, 27, 1, "line-a", component});
+            } else if (localRow > 0) {
                 result.addRow(new Object[]{localRow, localRow == 7 ? OTHER : LEAD, start, 27, 1, "line-a", component});
             } else if (clockBack) {
                 result.addRow(new Object[]{1, LEAD, start, 30, 1, "line-a", component});
@@ -311,6 +316,34 @@ public class CompanyJourneyTest {
         assertTrue(CallLogSync.status(c).getLong("fromMs") > prior.start);
     }
 
+    @Test public void localPagesAcrossHistoryChanges() throws Exception {
+        CallLogSync.setOn(c, false, "");
+        enable();
+        Fixture book = new Fixture();
+        book.rows = false;
+        book.noAccounts = true;
+        worker(book);
+        Fixture change = new Fixture();
+        change.pageSize = 601;
+        environment("endpoint", change);
+        try {
+            android.app.job.JobScheduler jobs = c.getSystemService(android.app.job.JobScheduler.class);
+            android.content.ComponentName job = new android.content.ComponentName(c, AfterCallJob.class);
+            assertEquals(android.app.job.JobScheduler.RESULT_SUCCESS, jobs.schedule(
+                new android.app.job.JobInfo.Builder(AfterCallJob.JOB_ID, job).setOverrideDeadline(0).build()));
+            for (int n = 0; n < 200 && CallLogHealth.read(c).getInt("waiting") == 0; n++) SystemClock.sleep(100);
+            assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+            assertEquals(2, change.scans);
+            assertEquals(601, CallLogSync.prefs(c).getLong("checked_provider_id", 0));
+            change.pageSize = 602;
+            assertFalse(CallLogSync.providerChanged(c, change));
+            assertEquals(602, CallLogSync.prefs(c).getLong("checked_provider_id", 0));
+            SystemClock.sleep(300);
+            assertEquals(0, change.checks + change.posts + change.beats);
+            assertFalse(CallLogSync.prefs(c).getString("offline_matches", "").contains(OTHER));
+        } finally { environment("endpoint", null); }
+    }
+
     @Test public void localBookUsesThisBoot() throws Exception {
         CallLogSync.setOn(c, false, "");
         enable();
@@ -337,6 +370,7 @@ public class CompanyJourneyTest {
         enable();
         Fixture book = new Fixture();
         book.rows = false;
+        book.noAccounts = true;
         CallLogSync.run(c, 0, book);
         assertNotNull(LeadIndex.open(c, SCOPE));
         assertNull(LeadIndex.open(c, "workspace:second"));
@@ -368,6 +402,7 @@ public class CompanyJourneyTest {
         Fixture replay = new Fixture();
         replay.localRow = -1;
         replay.rows = false;
+        replay.noAccounts = true;
         CallLogSync.run(c, 0, replay);
         CallLogSync.run(c, 365, replay);
         assertEquals(1, replay.posts);

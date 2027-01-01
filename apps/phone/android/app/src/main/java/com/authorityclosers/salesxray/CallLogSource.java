@@ -32,6 +32,7 @@ class CallLogSource {
     CallLogSource(Context context) { this.context = context; }
 
     long afterId;
+    boolean idOrder;
 
     /** Establish an insertion boundary without looking at numbers, dates or accounts. */
     long newestId() {
@@ -68,7 +69,7 @@ class CallLogSource {
             CallLog.Calls._ID + " > ? AND " + CallLog.Calls.DATE + " >= ? AND (" + CallLog.Calls.DATE + " > ? OR (" +
                 CallLog.Calls.DATE + " = ? AND " + CallLog.Calls._ID + " > ?))",
             new String[] {String.valueOf(afterId), String.valueOf(floor), String.valueOf(from), String.valueOf(from), String.valueOf(id)},
-            CallLog.Calls.DATE + " ASC, " + CallLog.Calls._ID + " ASC", cancellation);
+            (idOrder ? "" : CallLog.Calls.DATE + " ASC, ") + CallLog.Calls._ID + " ASC", cancellation);
     }
 
     CallLogSync.Response book() {
