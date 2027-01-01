@@ -1,0 +1,101 @@
+name: Direct update checks
+on:
+  push:
+    branches: [qa/direct-phone-update]
+permissions:
+  contents: read
+concurrency:
+  group: direct-update-checks
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SOURCE: 30a3163f10f0b3ff6c2074f510cf178e1555b5bb
+      PREVIOUS: 1aa1cdb836f4881cdbf8c91831d97fec4449cf10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22
+      - name: Prepare both source trees and the API 34 emulator
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          git merge-base --is-ancestor "$PREVIOUS" "$SOURCE"
+          git worktree add --detach "$RUNNER_TEMP/base" "$PREVIOUS"
+          git worktree add --detach "$RUNNER_TEMP/update" "$SOURCE"
+          for tree in base update; do
+            (cd "$RUNNER_TEMP/$tree/apps/phone" && npm ci --ignore-scripts --no-audit --no-fund && npx cap sync android)
+          done
+          mkdir proof
+          echo "$SOURCE" > proof/source.txt
+          echo "SX_VERSION_CODE=$((40000000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "SX_VERSION_NAME=0.3.$((500 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+      - name: Candidate unit tests and Direct variants
+        run: |
+          cd "$RUNNER_TEMP/update/apps/phone/android"
+          ./gradlew testDirectDebugUnitTest testPlayDebugUnitTest assembleDirectRelease :app:assembleDirectDebugAndroidTest
+          cp app/build/outputs/apk/androidTest/direct/debug/*.apk "$RUNNER_TEMP/tests.apk"
+          cp app/build/outputs/apk/direct/release/*unsigned.apk "$RUNNER_TEMP/update-unsigned.apk"
+          grep -h '<testsuite ' app/build/test-results/*/*.xml > "$GITHUB_WORKSPACE/proof/units.txt"
+      - name: Side-by-side Direct test install
+        run: |
+          cd "$RUNNER_TEMP/update/apps/phone"
+          node -e 'const f="capacitor.config.json", c=require("./"+f); c.server.url="https://salesxray-dev.authorityclosers.com"; require("fs").writeFileSync(f,JSON.stringify(c))'
+          npx cap sync android
+          cd android
+          ./gradlew assembleDirectDebug -PsxDev
+          cp app/build/outputs/apk/direct/debug/*.apk "$GITHUB_WORKSPACE/direct-dev.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$GITHUB_WORKSPACE/direct-dev.apk" | grep "^package: name='com.authorityclosers.salesxray.dev'"
+          sha256sum "$GITHUB_WORKSPACE/direct-dev.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: direct-dev
+          path: direct-dev.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build previous Direct and exercise the number fixtures on both versions
+        run: |
+          cd "$RUNNER_TEMP/base/apps/phone/android"
+          unset SX_VERSION_CODE SX_VERSION_NAME
+          export SX_BUILD_NUMBER=92
+          ./gradlew assembleDirectRelease
+          cp app/build/outputs/apk/direct/release/*unsigned.apk "$RUNNER_TEMP/base-unsigned.apk"
+          testfile=app/src/test/java/com/authorityclosers/salesxray/DirectNumbersTest.java
+          cp "$RUNNER_TEMP/update/apps/phone/android/$testfile" "$testfile"
+          if ./gradlew testDirectDebugUnitTest --tests '*.DirectNumbersTest' > "$RUNNER_TEMP/fixture.log" 2>&1; then exit 1; fi
+          grep -Eq 'tests="4".*failures="[1-4]".*errors="0"' app/build/test-results/testDirectDebugUnitTest/*DirectNumbersTest.xml
+          echo 'Number fixtures distinguish the two versions' >> "$GITHUB_WORKSPACE/proof/checks.txt"
+      - name: Verify package, site, permissions and shared test signature
+        run: |
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o published.apk "https://github.com/$GITHUB_REPOSITORY/releases/download/sales-xray-android-latest/sales-xray-android.apk"
+          echo '42ec4074502ffad82b113c44f94bc35b6b8564f1dc9cde3b14c864756bcda41f  published.apk' | sha256sum -c -
+          for apk in base update; do
+            apksigner sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out "$apk.apk" "$apk-unsigned.apk"
+            apksigner verify --print-certs "$apk.apk" | grep 'certificate SHA-256 digest:' > "$apk.signer"
+          done
+          diff base.signer update.signer
+          for apk in published base update; do
+            aapt dump badging "$apk.apk" | grep "^package: name='com.authorityclosers.salesxray'" | tee -a "$GITHUB_WORKSPACE/proof/checks.txt"
+            aapt dump permissions "$apk.apk" | sort > "$GITHUB_WORKSPACE/proof/$apk.permissions"
+            diff "$GITHUB_WORKSPACE/proof/published.permissions" "$GITHUB_WORKSPACE/proof/$apk.permissions"
+            unzip -p "$apk.apk" assets/capacitor.config.json > "$apk.json"
+            diff published.json "$apk.json"
+          done
+      - name: Offline scans and in-place update for Off and On
+        run: bash scripts/direct-update-check.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: direct-checks
+          path: proof
+          retention-days: 14
