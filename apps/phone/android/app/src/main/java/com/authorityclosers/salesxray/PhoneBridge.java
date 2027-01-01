@@ -173,7 +173,11 @@ final class PhoneBridge {
             JavaScriptReplyProxy proxy = events;
             if (proxy == null) return;
             try {
-                proxy.postMessage(text);
+                if (!BuildConfig.DIRECT && !CallLogSync.isOn(activity)) {
+                    try { message.put("call", TrackedCalls.manual(call)); }
+                    catch (JSONException invalid) { return; }
+                    proxy.postMessage(message.toString());
+                } else proxy.postMessage(text);
             } catch (RuntimeException ignored) {
                 // The page went away; it asks again when it opens.
             }

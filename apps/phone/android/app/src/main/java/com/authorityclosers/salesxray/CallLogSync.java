@@ -162,14 +162,18 @@ final class CallLogSync {
         if (BuildConfig.DIRECT) return;
         synchronized (SCOPE_LOCK) {
             SharedPreferences p = prefs(context);
-            if (p.getBoolean(DISCLOSURE, false)) return;
+            if (p.getBoolean(DISCLOSURE, false) || p.getBoolean("manual_dials_only", false)) return;
+            boolean retired = TrackedCalls.retireMeasurements(context);
+            SharedPreferences.Editor legacy = p.edit();
+            for (String key : p.getAll().keySet())
+                if (key.startsWith(OUTBOX) || key.startsWith("legacy_pending:")) legacy.remove(key);
+            legacy.remove(IN_APP).remove(IN_APP_PENDING).remove(UNKNOWN).remove(SIM).remove(SIM_ALT)
+                .remove(WorkSim.MODE).remove(WorkSim.LINES).remove(WorkSim.CHOICE).remove(PROVISIONAL)
+                .putBoolean("manual_dials_only", retired && !p.getBoolean(ON, false)).commit();
             if (p.getBoolean(ON, false)) {
                 setOnLocked(context, false, "");
                 return;
             }
-            String prior = OUTBOX + p.getString("workspace_identity", "");
-            if (p.contains(prior) || p.contains(IN_APP_PENDING))
-                p.edit().remove(prior).remove(IN_APP_PENDING).commit();
         }
     }
 
@@ -319,6 +323,7 @@ final class CallLogSync {
         } else {
             edit.putString(STATE, "off");
             if (!BuildConfig.DIRECT) {
+                edit.putBoolean("manual_dials_only", TrackedCalls.retireMeasurements(context));
                 edit.remove(OUTBOX + prefs.getString("workspace_identity", "")).remove(IN_APP_PENDING)
                     .remove(IN_APP).remove(WorkSim.CHOICE).remove(WorkSim.LINES).remove(WorkSim.MODE)
                     .remove(CONSENT_FROM).remove(DEEP_AT).remove(DEEP_ID).remove(DEEP_FULL);

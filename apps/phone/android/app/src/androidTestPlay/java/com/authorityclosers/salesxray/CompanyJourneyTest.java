@@ -547,6 +547,16 @@ public class CompanyJourneyTest {
 
     @Test public void installedCompanyUpdate() throws Exception {
         InstalledCompanyTest.assertSession(c);
+        assertFalse(c.getSharedPreferences("sx_calls", Context.MODE_PRIVATE).contains("last"));
+        assertFalse(CallLogSync.prefs(c).contains("pending_rows_v1:workspace:other"));
+        for (String scope : new String[]{SCOPE, "workspace:other"}) {
+            JSONArray unanswered = TrackedCalls.pending(c, scope);
+            assertEquals(1, unanswered.length());
+            JSONObject dial = unanswered.getJSONObject(0);
+            assertEquals("previous", dial.getString("appCallId"));
+            for (String key : new String[]{"recording", "durationSeconds", "confirmation", "logId", "ack"})
+                assertFalse(dial.has(key));
+        }
         assertEquals(100219L, c.getPackageManager().getPackageInfo(c.getPackageName(), 0).getLongVersionCode());
         assertFalse(CallLogSync.prefs(c).getBoolean("on", true));
         assertFalse(CallLogSync.prefs(c).contains("consent_from_v1"));

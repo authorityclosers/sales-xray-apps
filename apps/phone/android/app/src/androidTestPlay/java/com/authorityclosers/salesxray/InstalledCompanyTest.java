@@ -41,6 +41,14 @@ public class InstalledCompanyTest {
             .put("started_at", CallLogRules.iso(start)).put("duration_seconds", 20).put("direction", "incoming");
         assertTrue(p.edit().putBoolean("on", true).putLong("consent_from_v1", start).putLong("since", start)
             .putString("pending_rows_v1:" + SCOPE, new JSONArray().put(row).toString()).commit());
+        JSONObject dial = new JSONObject().put("appCallId", "previous").put("identity", SCOPE)
+            .put("leadId", "lead").put("startedMs", start).put("endedMs", start + 20000)
+            .put("logId", "earlier").put("durationSeconds", 20).put("confirmation", "call_log")
+            .put("ack", "previous").put("recording", new JSONObject().put("source", "fixture"));
+        assertTrue(c.getSharedPreferences("sx_calls", Context.MODE_PRIVATE).edit().putString("last", dial.toString()).commit());
+        JSONArray dials = new JSONArray().put(dial).put(new JSONObject(dial.toString()).put("identity", "workspace:other"));
+        assertTrue(c.getSharedPreferences("sx_tracked_calls_v1", Context.MODE_PRIVATE).edit().putString("calls", dials.toString()).commit());
+        assertTrue(p.edit().putString("pending_rows_v1:workspace:other", new JSONArray().put(row).toString()).commit());
         assertSession(c);
         assertTrue(CallLogSync.isOn(c));
         assertEquals(1, CallLogSync.status(c).getInt("pending"));

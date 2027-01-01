@@ -551,9 +551,7 @@ final class CallTracker {
     }
 
     private synchronized void save(JSONObject call) {
-        TrackedCalls.save(activity, call);
-        if (!prefs().edit().putString(LAST, call.toString()).commit())
-            throw new IllegalStateException("active_call_not_saved");
+        TrackedCalls.saveActive(activity, call);
     }
 
     private synchronized void clear() {
