@@ -111,8 +111,10 @@ final class CallLogSync {
     }
 
     static Scan scan(Context context) {
-        Scan scan = current;
-        return isOn(context) ? scan : null;
+        if (!supported(context)) return null;
+        synchronized (SWITCH) {
+            return prefs(context).getBoolean(ON, false) ? current : null;
+        }
     }
 
     private CallLogSync() {}
@@ -154,20 +156,29 @@ final class CallLogSync {
         String chosen = sim == null ? "" : sim;
         if (on && !supported(context)) return false;
         if (on && chosen.isEmpty() && sims(context).length() > 1) return false;
-        SharedPreferences.Editor edit = prefs.edit().putBoolean(ON, on);
-        if (on) {
-            if (!prefs.getBoolean(ON, false)) edit.putLong(SINCE, System.currentTimeMillis()).putString(STATE, "never");
-            if (prefs.getString(DEVICE, null) == null) edit.putString(DEVICE, UUID.randomUUID().toString());
-            edit.putString(SIM, chosen).putString(SIM_ALT, subscriptionOf(context, chosen));
-        }
+        String alt = on ? subscriptionOf(context, chosen) : "";
         HttpURLConnection sending;
         synchronized (SWITCH) {
+            SharedPreferences.Editor edit = prefs.edit().putBoolean(ON, on);
+            if (on) {
+                if (!prefs.getBoolean(ON, false)) edit.putLong(SINCE, System.currentTimeMillis()).putString(STATE, "never");
+                if (prefs.getString(DEVICE, null) == null) edit.putString(DEVICE, UUID.randomUUID().toString());
+                edit.putString(SIM, chosen).putString(SIM_ALT, alt);
+            }
             sending = current.sending;
-            edit.apply();
             current = new Scan();
+            edit.apply();
         }
         // A request already handed to the network may have reached its destination.
-        if (sending != null) new Thread(sending::disconnect, "call-log-stop").start();
+        if (sending != null) {
+            new Thread(() -> {
+                try {
+                    sending.disconnect();
+                } catch (RuntimeException ignored) {
+                    // The request also closes in its own finally block.
+                }
+            }, "call-log-stop").start();
+        }
         WorkManager work = WorkManager.getInstance(context);
         if (on) {
             Constraints online = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
@@ -316,7 +327,7 @@ final class CallLogSync {
             if (logged > 0 && scan.active()) PhoneBridge.signalActive("calls");
         }
         // Lead calls that connected look for their recording (owner, 22 Oct).
-        if (scan.active() && RecordingQueue.look(context, scan) > 0 && scan.active()) {
+        if (RecordingQueue.look(context, scan) > 0 && scan.active()) {
             PhoneBridge.signalActive("recordings");
             RecordingQueue.announce(context, !MainActivity.inFront, scan);
         }
@@ -523,9 +534,10 @@ final class CallLogSync {
                 connection.setRequestProperty("Origin", origin);
                 connection.setRequestProperty("Content-Type", "application/json");
                 connection.setDoOutput(true);
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                connection.setFixedLengthStreamingMode(bytes.length);
                 if (!scan.active()) return new Response(0, null);
                 try (OutputStream out = connection.getOutputStream()) {
-                    byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                     if (!scan.active()) return new Response(0, null);
                     out.write(bytes);
                 }

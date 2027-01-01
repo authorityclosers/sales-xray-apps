@@ -127,6 +127,15 @@ public class DirectScanTest {
         assertEquals(1, log.getLong("since", 0));
     }
 
+    @Test public void offDuringFinalReply() {
+        onBatch = () -> {
+            if (posts.size() == 2) off();
+        };
+        checkStop(2);
+        assertEquals(1, log.getLong("since", 0));
+        assertFalse(log.contains("state"));
+    }
+
     @Test public void newIntervalStartsIndependently() {
         onBook = () -> {
             off();
