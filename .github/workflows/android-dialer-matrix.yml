@@ -36,6 +36,10 @@ jobs:
         run: |
           gh run download 53171007859 -R "$GITHUB_REPOSITORY" -n device-inputs -D device
           echo '03324205ca1f73f8e10b83d95c63251bc4d951e8d9d1e03f3f0fc2abf146b674  device/demo.apk' | sha256sum -c -
+          gh run download 53174566576 -R "$GITHUB_REPOSITORY" -n compact -D recorded
+          echo 'd6839d3f3f87fff4e35e19dbb41d6322cf88e5aa7c39601dd178ae9cbb6a2723  recorded/compact/requested.txt' | sha256sum -c -
+          grep -q '^OK (1 test)' recorded/compact/trace/test.txt
+          cp -R recorded/compact compact
           python3 -m pip install zopfli==0.2.3.post1
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           npm ci --ignore-scripts --no-audit --no-fund

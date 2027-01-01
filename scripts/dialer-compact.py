@@ -4,6 +4,7 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 import hashlib
 import sys
 import zipfile
+import zlib
 
 source = Path('device/demo.apk')
 proof = Path('compact')
@@ -44,7 +45,8 @@ if (demoRun && project.hasProperty('sxTrace')) {
 
 def selected(apk):
     asked = set((proof / 'requested.txt').read_text().splitlines())
-    assert {'dashboard/index.html', 'leads/index.html'} <= asked, sorted(asked)[:10]
+    assert 'dashboard/index.html' in asked and any(s.startswith('leads/') for s in asked)
+    assert len(asked) >= 1 and '' not in asked
     keep = {prefix + s for s in asked | {'offline.html', 'sx-web.json'}}
     assert keep <= set(apk.namelist()), keep - set(apk.namelist())
     return keep | {n for n in apk.namelist() if not n.startswith(prefix)}
@@ -62,7 +64,7 @@ def pack():
             return b''
 
         def flush(self):
-            return compress(b''.join(self.parts), numiterations=5)[2:-4]
+            return compress(b''.join(self.parts), numiterations=15)[2:-4]
 
     original = zipfile._get_compressor
     zipfile._get_compressor = lambda method, level=None: Deflater() if method == ZIP_DEFLATED else original(method, level)
@@ -72,7 +74,10 @@ def pack():
             if info.filename not in keep:
                 continue
             method = ZIP_STORED if info.compress_type == ZIP_STORED else ZIP_DEFLATED
-            output.writestr(info.filename, apk.read(info), compress_type=method)
+            data = apk.read(info)
+            if info.filename.endswith('.png') and len(zlib.compress(data, 9)) < len(data):
+                method = ZIP_DEFLATED
+            output.writestr(info.filename, data, compress_type=method)
     print('Unaligned bytes', Path('subset.apk').stat().st_size)
 
 

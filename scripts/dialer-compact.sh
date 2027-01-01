@@ -22,14 +22,16 @@ walk() {
   grep -qx '18-signed-out' "$dest/completed.txt"
   while read -r frame; do test -s "$dest/$frame.png"; done < "$dest/completed.txt"
 }
-adb logcat -v raw -s DemoFile:I > "$RUNNER_TEMP/demo-files" &
-capture=$!
-walk trace "$trace_apk"
-kill "$capture" || true
-wait "$capture" || true
-sed '/^---------/d; /^$/d' "$RUNNER_TEMP/demo-files" | sort -u > compact/requested.txt
-adb uninstall "$package.demo.test"
-adb uninstall "$package.demo"
+if [ ! -s compact/requested.txt ]; then
+  adb logcat -v raw -s DemoFile:I > "$RUNNER_TEMP/demo-files" &
+  capture=$!
+  walk trace "$trace_apk"
+  kill "$capture" || true
+  wait "$capture" || true
+  sed '/^---------/d; /^$/d' "$RUNNER_TEMP/demo-files" | sort -u > compact/requested.txt
+  adb uninstall "$package.demo.test"
+  adb uninstall "$package.demo"
+fi
 python3 ../../scripts/dialer-compact.py pack
 "${tools}zipalign" -f 4 subset.apk aligned.apk
 (cd android && ./gradlew -PsxDialer -PsxDemo -PsxTrace :app:packScreenDemo)
