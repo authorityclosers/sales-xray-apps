@@ -11,6 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { api: 33, night: "no", font: "1.3" }
           - { api: 36, night: "yes", font: "1.0" }
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -42,9 +43,10 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Ten fresh emulator starts
+      - name: Compare stationary and replaced company pages
         working-directory: apps/phone
         env:
+          PAGE_COMPARISON: "yes"
           API: ${{ matrix.api }}
           NIGHT: ${{ matrix.night }}
           FONT: ${{ matrix.font }}

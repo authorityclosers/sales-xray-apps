@@ -164,6 +164,27 @@ public class ScreenMatrixTest {
         android.util.Log.i("FirstFrame", "captured");
     }
 
+    @Test public void replaceDashboard() throws Exception {
+        firstFrame();
+        // Compare the same page signal while staying on a document and while replacing it.
+        String ready = "SXPhone.postMessage(JSON.stringify({id:'web-ready',method:'webReady',args:{release:''}}))";
+        phone.js("window.readyCount=0;SXPhone.addEventListener('message',e=>{"
+            + "if(JSON.parse(e.data).id==='web-ready')readyCount++})");
+        for (int i = 1; i <= 10; i++) {
+            phone.js(ready);
+            phone.waitFor("readyCount>=" + i);
+        }
+        android.util.Log.i("FirstFrame", "stationary control complete");
+        for (int i = 1; i <= 32; i++) {
+            android.util.Log.i("FirstFrame", "dashboard replacement " + i);
+            phone.js("window.replacingPage=true");
+            if (i > 16) phone.js("addEventListener('pagehide',()=>{" + ready + "},{once:true})");
+            phone.page("/dashboard/");
+            phone.waitFor("!window.replacingPage && window.writes && typeof window.SXPhone?.callLogHealth==='function'");
+        }
+        step("02-replaced", "window.writes && " + LOGIN);
+    }
+
     @Test public void journey() throws Exception {
         start(false);
         step("01-sign-in", "window.writes && " + LOGIN);

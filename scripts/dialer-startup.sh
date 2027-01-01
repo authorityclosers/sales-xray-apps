@@ -15,7 +15,13 @@ export PATH="$sdk/platform-tools:$PATH"
 mkdir observations
 status=0
 remote="/sdcard/Android/data/$package/files/real-screens"
-for trial in $(seq 1 10); do
+trials=10
+method=firstFrame
+if [ "${PAGE_COMPARISON:-}" = yes ]; then
+  trials=1
+  method=replaceDashboard
+fi
+for trial in $(seq 1 "$trials"); do
 out=observations/$trial
 mkdir "$out"
 "$sdk/emulator/emulator" -avd pictures -wipe-data -timezone Asia/Kolkata -no-window -no-snapshot -no-boot-anim -gpu off -feature -Vulkan -no-audio -camera-back none -camera-front none -memory 3072 >"$out/emulator.txt" 2>&1 &
@@ -58,7 +64,7 @@ if install_fresh proof/universal.apk "$package" &&
    install_fresh android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk "$package.test"; then
 adb shell dumpsys package "$package" | sed -n '/requested permissions:/,/install permissions:/p' > "$out/permissions.txt"
 adb shell dumpsys package "$package" > "$out/installed.txt"
-timeout 95 adb shell am instrument -w -e class "$package.ScreenMatrixTest#firstFrame" \
+timeout 240 adb shell am instrument -w -e class "$package.ScreenMatrixTest#$method" \
   "$package.test/androidx.test.runner.AndroidJUnitRunner" > "$out/result.txt" 2>&1 || true
 else
   echo "Install did not complete" > "$out/result.txt"
