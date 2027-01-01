@@ -93,9 +93,17 @@ for archive, prefix in [(bundle, "base/"), (out / "universal.apk", "")]:
             sys.exit("Wrong phone channel")
         if not any(b"SalesXrayCompany/1" in z.read(name) for name in z.namelist() if name.endswith(".dex")):
             sys.exit("Missing company user agent")
-        if not any(b"Time away from the app" in z.read(name) for name in z.namelist()
-                   if name.startswith(prefix + "assets/web/") and name.endswith(".js")):
-            sys.exit("Missing dialer timing in web assets")
+        required = {b"Time away from the app", b"Call a lead, then save how it went.", b"How did it go?"}
+        for name in z.namelist():
+            if not name.startswith(prefix + "assets/web/") or not name.endswith((".js", ".html")):
+                continue
+            content = z.read(name)
+            required = {phrase for phrase in required if phrase not in content}
+            if any(phrase in content for phrase in [b"Save calls to leads automatically", b"Calls with leads are logged automatically",
+                    b"Call logged automatically from call history", b"Log work calls by themselves"]):
+                sys.exit("Automatic call logging copy in " + name)
+        if required:
+            sys.exit("Missing dialer sign-in or outcome copy")
 print("Checked release application, components, permissions, company token and dialer assets")
 PYTHON
   # Every entry, decompressed: dex strings, compiled resources and the bundled web app are all plain text inside.

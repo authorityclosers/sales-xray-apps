@@ -126,10 +126,15 @@ public class DialerUpdateTest {
             + " && !responses.autoCaptureRetry.ok && !responses.setWatch.ok && !responses.list.ok");
         waitFor("responses.status.result.callAccess && ['audio','watching','folderPickSupported','folderPicked','callLog','autoCapture','autoAttach']"
             + ".every(k=>responses.status.result[k]===false)");
+        android.content.IntentFilter dial = new android.content.IntentFilter(Intent.ACTION_DIAL);
+        dial.addDataScheme("tel");
+        Instrumentation.ActivityMonitor monitor = test.addMonitor(dial, null, false);
         js("document.getElementById('lead').onclick=()=>ask('call',{identity:'fixture:active',leadId:'current',number:'0'.repeat(6)});"
             + "document.getElementById('lead').click()");
         for (int i = 0; i < 100 && MainActivity.inFront; i++) SystemClock.sleep(100);
         assertFalse("dialer opened", MainActivity.inFront);
+        assertEquals(1, monitor.getHits());
+        test.removeMonitor(monitor);
         SystemClock.sleep(1600);
         test.runOnMainSync(() -> activity.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)));
         waitFor("responses.call.result.mode === 'dialer' && ended.length === 1");
@@ -141,6 +146,13 @@ public class DialerUpdateTest {
         waitFor("responses.forgetCall.ok");
         assertEquals(0, TrackedCalls.pending(app, "fixture:active").length());
         assertEquals(1, TrackedCalls.pending(app, SCOPE).length());
+        // A later resume must neither publish another call nor bring back the question.
+        test.runOnMainSync(() -> {
+            test.callActivityOnPause(activity);
+            test.callActivityOnResume(activity);
+        });
+        test.waitForIdleSync();
         assertEquals("1", js("ended.length"));
+        assertEquals(0, TrackedCalls.pending(app, "fixture:active").length());
     }
 }

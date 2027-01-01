@@ -11,6 +11,10 @@ function edit(path, before, after) {
   writeFileSync(file, source.replace(before, () => after));
 }
 
+edit("company-door.tsx", "Save calls to leads automatically.", "Call a lead, then save how it went.");
+edit("capture-setup/company-start.tsx", "Calls with leads are logged automatically. Turn this off to log calls\n          by hand.", "Save the outcome when you return to the app.");
+edit("leads/phone-log-card.tsx", "Log work calls by themselves", "Calls with leads");
+edit("leads/phone-setup-flow.tsx", "So your calls are logged and alerts arrive on time.", "So alerts arrive on time.");
 const sheet = "leads/lead-sheet.tsx";
 edit(sheet, "function heardLine(call: NativeCall): string {", `function heardLine(call: NativeCall): string {
   if (call.confirmation === "dialer" && call.endedMs !== null) {

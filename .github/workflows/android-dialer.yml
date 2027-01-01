@@ -4,7 +4,7 @@ on:
     inputs:
       web_ref:
         type: string
-        description: Company web revision
+        description: Integrated company web revision or the pinned Home revision
         required: true
         default: 80de5264b025b42fed65e2e6ccc6b28a6ac8ebc7
   push:
@@ -39,6 +39,15 @@ jobs:
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           npm ci --ignore-scripts --no-audit --no-fund
           npx cap sync android
+      # Use the matching sign-in files until both changes ship together in the platform repository.
+      - name: Company sign-in for the pinned web revision
+        if: ${{ !inputs.web_ref || inputs.web_ref == '80de5264b025b42fed65e2e6ccc6b28a6ac8ebc7' }}
+        working-directory: platform
+        run: |
+          git fetch --no-tags --depth=1 origin d9acc6588f5d9346068e8f840cce73ef4123a7a6
+          cd apps/sales-xray-web/app
+          git diff --exit-code HEAD FETCH_HEAD -- company-app.ts in-app.ts
+          git restore --source=FETCH_HEAD -- account-auth.tsx company-door.tsx company-door.module.css company-door.test.tsx
       - name: Company web shell
         run: |
           node ../../scripts/dialer-web.mjs "$GITHUB_WORKSPACE/platform"
@@ -47,7 +56,7 @@ jobs:
         working-directory: platform/apps/sales-xray-web
         run: |
           cp "$GITHUB_WORKSPACE/scripts/dialer-outcome.test.tsx" app/leads/
-          pnpm exec vitest run app/leads/dialer-outcome.test.tsx app/capture-setup/company-start.test.tsx
+          pnpm exec vitest run app/company-door.test.tsx app/leads/dialer-outcome.test.tsx app/capture-setup/company-start.test.tsx
       - name: Unit tests and unsigned release
         working-directory: apps/phone/android
         env:

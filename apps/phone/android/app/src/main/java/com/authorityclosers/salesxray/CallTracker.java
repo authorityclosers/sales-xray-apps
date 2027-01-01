@@ -130,6 +130,7 @@ final class CallTracker {
         if (BuildConfig.NO_CALL_LOG) {
             // No call-state access. Only a real return to this activity ends the timer.
             put(call, "dialerStart", SystemClock.elapsedRealtime());
+            put(call, "dialerBoot", Settings.Global.getInt(activity.getContentResolver(), Settings.Global.BOOT_COUNT, -1));
             save(call);
             try {
                 activity.startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", CaptureRules.dialable(number), null)));
@@ -206,7 +207,9 @@ final class CallTracker {
         if (BuildConfig.NO_CALL_LOG) {
             if (!call.isNull("endedMs")) return;
             long elapsed = SystemClock.elapsedRealtime() - call.optLong("dialerStart", -1);
-            boolean measured = call.has("dialerStart") && elapsed >= 0 && elapsed <= KEEP_MS;
+            int boot = Settings.Global.getInt(activity.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+            boolean measured = call.has("dialerStart") && call.optInt("dialerBoot", -2) == boot
+                && elapsed >= 0 && elapsed <= KEEP_MS;
             put(call, "endedMs", measured ? call.optLong("startedMs") + elapsed : System.currentTimeMillis());
             put(call, "confirmation", measured ? "dialer" : "not_confirmed");
             put(call, "durationSeconds", JSONObject.NULL);
