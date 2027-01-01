@@ -36,6 +36,8 @@ public class NativeSaveTest {
                     if ("rows".equals(args[0])) rows.set((String) args[1]);
                     return self;
                 }
+                if (method.getName().equals("putBoolean") || method.getName().equals("remove")) return self;
+                if (method.getName().equals("apply")) return null;
                 if (method.getName().equals("commit")) {
                     commits.incrementAndGet();
                     return false;
@@ -45,7 +47,7 @@ public class NativeSaveTest {
         return (SharedPreferences) Proxy.newProxyInstance(
             getClass().getClassLoader(), new Class<?>[]{SharedPreferences.class}, (self, method, args) -> {
                 switch (method.getName()) {
-                    case "getString": return rows.get();
+                    case "getString": return "rows".equals(args[0]) ? rows.get() : args[1];
                     case "getBoolean":
                     case "contains": return false;
                     case "edit": return editor;
@@ -65,8 +67,14 @@ public class NativeSaveTest {
         assertTrue(prefs("sx_calls").edit().putString("last", "{}").commit());
         DialerApplication blocked = (DialerApplication) Instrumentation.newApplication(DialerApplication.class, failingStore);
         test.runOnMainSync(blocked::onCreate);
+        for (int i = 0; i < 200 && !blocked.finished(); i++) android.os.SystemClock.sleep(25);
+        assertTrue(blocked.finished());
         assertEquals(1, commits.get());
         assertFalse(blocked.ready());
+        assertTrue(prefs("sx_calls").contains("last"));
+        // Deliver the failed native result to the real Activity. The old data stays untouched.
+        test.runOnMainSync(() -> ((DialerApplication) app.getApplicationContext()).result(false));
+        new DialerUpdateTest().launch();
         assertTrue(prefs("sx_calls").contains("last"));
     }
 

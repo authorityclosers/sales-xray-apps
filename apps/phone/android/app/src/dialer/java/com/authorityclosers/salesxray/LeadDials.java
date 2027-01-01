@@ -80,11 +80,19 @@ final class LeadDials {
 
     JSONArray pending(String identity) throws JSONException {
         JSONArray out = new JSONArray();
-        if (!scoped(identity)) return out;
-        JSONArray rows = read();
+        if (!scoped(identity) || identity.endsWith(":" + closedPerson())) return out;
+        JSONArray rows;
+        try {
+            rows = read();
+        } catch (JSONException | ClassCastException damaged) {
+            return out;
+        }
         for (int i = 0; i < rows.length(); i++) {
-            JSONObject row = rows.getJSONObject(i);
-            if (!identity.equals(row.optString("identity")) || !row.optBoolean("returned")) continue;
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null || !identity.equals(row.optString("identity")) || !row.optBoolean("returned")
+                    || !(row.opt("leadId") instanceof String) || row.optString("leadId").isEmpty()
+                    || !(row.opt("appCallId") instanceof String) || row.optString("appCallId").isEmpty()
+                    || row.optLong("startedMs") <= 0) continue;
             // The shared question guard needs a non-null end marker. Reuse the local
             // start key in the reply only. No clock read on return or stored end.
             out.put(row.put("endedMs", row.getLong("startedMs")).put("confirmation", "lead_start")

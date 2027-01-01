@@ -64,7 +64,7 @@ final class PhoneBridge {
     private void localPage(String scope) throws JSONException {
         String person = LeadDials.scoped(scope) ? scope.substring(scope.indexOf(':') + 1) : "";
         if (localChoice != null && !localChoice.forPerson(person)) retireChoice();
-        if (person.isEmpty() || localChoice != null || calls.pending(scope).length() != 0) return;
+        if (person.isEmpty() || person.equals(calls.closedPerson()) || localChoice != null || calls.pending(scope).length() != 0) return;
         localChoice = new LocalChoice(activity, person);
         localChoice.show();
     }

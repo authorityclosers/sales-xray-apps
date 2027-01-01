@@ -491,3 +491,21 @@ test("corrupt queue sources stay available for a later cold start", async () => 
   await assert.rejects(badMirror.run("read"));
   assert.equal(badMirror.mirror, "broken");
 });
+
+test("an expired document cannot alter either address or clear a source", async () => {
+  for (const phase of ["read","install","clear"]) {
+    const key = "sx-writes:v1";
+    const localStorage = originStore({[key]:"[1]"}).localStorage;
+    await assert.rejects(vm.runInNewContext(script("upgrade"), {localStorage, phase, expiresAt: 1}), /deferred/);
+    assert.equal(localStorage[key], "[1]");
+  }
+});
+
+test("empty addresses open without creating databases and a completed install stays fast", async () => {
+  const localStorage = originStore().localStorage;
+  const indexedDB = {databases: async () => [], open: () => assert.fail("unexpected database")};
+  const run = phase => vm.runInNewContext(script("upgrade"), {localStorage, indexedDB, phase});
+  assert.equal((await run("read")).clear, false);
+  assert.equal((await run("install")).committed, true);
+  assert.equal((await run("install")).committed, true);
+});

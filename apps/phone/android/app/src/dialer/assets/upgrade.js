@@ -1,5 +1,9 @@
 // Only served in the empty preparation documents, before either queue reader starts.
 (async () => {
+  function checkTime() {
+    if (typeof expiresAt === "number" && Date.now() >= expiresAt) throw Error("deferred");
+  }
+  checkTime();
   const store = localStorage;
   const key = "sx-writes:v1", closed = key + ":closed";
   const done = "sx.dialer.migrated.v2", isolated = "sx.dialer.mirror-off";
@@ -10,7 +14,7 @@
   const migrated = !reading && !clearing && store.getItem(done) === "1";
   const noticeKey = "sx.dialer.notice";
   let notice = Number(store.getItem(noticeKey)) || 0;
-  if (migrated && !removed && !incoming && !store.getItem(isolated)) return {notice};
+  if (migrated && !removed && !incoming && !store.getItem(isolated)) return {notice, committed: true};
   function flag(bit) {
     notice |= bit;
     store.setItem(noticeKey, String(notice));
@@ -64,6 +68,7 @@
         if (blocked) { db.close(); return; }
         let tx;
         try {
+          checkTime();
           tx = db.transaction("queue", reading ? "readonly" : "readwrite", { durability: "strict" });
           tx.oncomplete = () => { db.close(); resolve(true); };
           tx.onabort = tx.onerror = () => { db.close(); reject(new Error("queue cleanup failed")); };
@@ -74,6 +79,7 @@
           const read = queue.get("list");
           read.onsuccess = () => {
             try {
+              checkTime();
               if (read.result !== undefined && !Array.isArray(read.result)) throw Error("invalid mirror");
               const imported = new Set(receipt?.result);
               const next = change(read.result ?? [], imported);
@@ -108,6 +114,7 @@
   if (clearing) {
     // Called only after the destination committed its strict transaction.
     if (!await mirror(() => [])) return {deferred: true};
+    checkTime();
     store.removeItem(key);
     store.removeItem(closed);
     return {};
@@ -133,13 +140,21 @@
       store.removeItem(name);
   }
 
-  // An empty old address is the common case. Do not create either database there.
-  if (reading && !store.getItem(key) && !closedIds.size) {
+  // Do not create databases at an empty address.
+  if (!store.getItem(key) && !closedIds.size && !incoming?.rows?.length && !incoming?.closed?.length) {
+    let empty = false;
     try {
-      if (globalThis.indexedDB?.databases && !(await indexedDB.databases())
-          .some(db => db.name === "sx-writes" || db.name === "sx-outbox"))
-        return {rows: [], closed: [], notice, clear: false};
+      empty = globalThis.indexedDB?.databases && !(await indexedDB.databases())
+        .some(db => db.name === "sx-writes" || db.name === "sx-outbox");
     } catch { /* The individual stores may still be available. */ }
+    checkTime();
+    if (empty) {
+      if (reading) return {rows: [], closed: [], notice, clear: false};
+      store.removeItem(isolated);
+      store.setItem(done, "1");
+      if (store.getItem(done) !== "1") throw Error("migration marker missing");
+      return {notice, committed: true};
+    }
   }
   let rows = keep(list(key));
   if (!reading && store.getItem(key)) {
@@ -160,6 +175,7 @@
     rows = merge(merge(rows, other, closedIds), additions, closedIds);
     return rows;
   }, transferring);
+  checkTime();
   // Leave the old address intact if the destination cannot make a durable copy.
   if (transferring && available) {
     const written = JSON.stringify(rows);
@@ -191,6 +207,7 @@
             finally { db.close(); }
           };
         });
+        checkTime();
         if (count) flag(1);
         await new Promise((resolve, reject) => {
           const deletion = indexedDB.deleteDatabase("sx-outbox");
@@ -205,6 +222,7 @@
       if (!unavailable(error)) throw error;
     }
   }
+  checkTime();
   if (reading) {
     const scoped = rows.filter(row => {
       if (typeof row?.identity === "string" && /^[^:\s]+:[^:\s]+$/.test(row.identity)

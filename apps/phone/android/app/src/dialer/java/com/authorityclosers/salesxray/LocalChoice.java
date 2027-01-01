@@ -68,10 +68,11 @@ final class LocalChoice {
 
     void show() {
         if (retired || activity.isFinishing() || activity.isDestroyed()) return;
+        boolean delayed = ((DialerApplication) activity.getApplication()).takeNotice();
         List<Long> locked = copies.lockedTimes();
         long count = copies.folderCount(person);
         long notice = copies.notice();
-        if (rows.isEmpty() && locked.isEmpty() && count == 0 && notice == 0) return;
+        if (!delayed && rows.isEmpty() && locked.isEmpty() && count == 0 && notice == 0) return;
         dialog = new Dialog(activity, NightMode.dark(activity)
             ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -85,6 +86,11 @@ final class LocalChoice {
         TextView later = dialog.findViewById(R.id.local_later);
         View save = dialog.findViewById(R.id.local_save);
         DateFormat date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT);
+        if (delayed) {
+            notice("Some older work has not come over yet.",
+                "It is still on this phone. We'll try again when you reopen the app.", () -> {});
+            return;
+        }
         if (notice != 0) {
             List<String> kinds = new java.util.ArrayList<>();
             if ((notice & 1) != 0) kinds.add("unsent problem reports or feedback");

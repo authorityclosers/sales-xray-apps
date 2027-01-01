@@ -60,6 +60,10 @@ for version in 154 154-queued 218; do
   for permission in READ_CALL_LOG RECORD_AUDIO; do
     if adb shell dumpsys package "$package" | grep "android.permission.$permission: granted=true"; then exit 1; fi
   done
+  # Try the old scheduled job before starting our Activity. Its service must
+  # be absent even when Android kept a scheduler entry across replacement.
+  adb shell cmd jobscheduler run -f "$package" 716 > "$out/job-$version.txt" 2>&1 || true
+  if adb logcat -d -b crash | grep -F "Process: $package"; then exit 1; fi
   exercise verifyUpdate
   adb pull "/sdcard/Android/data/$package/files/choice.png" "$out/choice-$version.png"
   test -s "$out/choice-$version.png"
@@ -67,6 +71,9 @@ for version in 154 154-queued 218; do
 done
 adb shell pm clear "$package"
 version=journey
+exercise emptyUpdate
+adb pull "/sdcard/Android/data/$package/files/empty.txt" "$out/empty.txt"
+adb shell pm clear "$package"
 exercise failedNativeSave NativeSaveTest
 exercise failedDialSave NativeSaveTest
 exercise failedStart NativeSaveTest
@@ -75,7 +82,13 @@ exercise restartAndOwners LocalChoiceTest
 adb shell pm clear "$package"
 exercise choices
 adb shell pm clear "$package"
-exercise failedCleanup
+for attempt in 1 2 3 4; do
+  version="journey-$attempt"
+  exercise failedCleanup
+done
+version=journey
+adb shell pm clear "$package"
+exercise withinDeadline
 adb shell pm clear "$package"
 exercise stalledCleanup
 adb shell pm clear "$package"
