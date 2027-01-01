@@ -50,12 +50,15 @@ public class CompanyJourneyTest {
         long anchor;
         @Override long anchorDate(long id, long floor) { return anchor; }
         @Override long newestId() { return latest; }
+        boolean sameHandle;
+        String component = "";
+        @Override String layout() { return Integer.toString(slots); }
         @Override int ready() { return slots; }
         @Override Cursor lines(long floor) {
-            MatrixCursor lines = new MatrixCursor(new String[]{"account", "date"});
+            MatrixCursor lines = new MatrixCursor(new String[]{"account", "date", "component"});
             if (noAccounts) return lines;
-            lines.addRow(new Object[]{"line-a", start});
-            if (slots == 2) lines.addRow(new Object[]{"line-b", start + 2});
+            lines.addRow(new Object[]{"line-a", start, component});
+            if (slots == 2) lines.addRow(new Object[]{sameHandle ? "line-a" : "line-b", start + 2, component});
             return lines;
         }
         @Override Cursor history(String[] columns, long floor, long from, long id) {
@@ -73,22 +76,22 @@ public class CompanyJourneyTest {
                 }
             };
             if (localRow > 0) {
-                result.addRow(new Object[]{localRow, localRow == 7 ? OTHER : LEAD, start, 27, 1, "line-a"});
+                result.addRow(new Object[]{localRow, localRow == 7 ? OTHER : LEAD, start, 27, 1, "line-a", component});
             } else if (clockBack) {
-                result.addRow(new Object[]{1, LEAD, start, 30, 1, "line-a"});
-                result.addRow(new Object[]{2, LEAD, start + 1, 30, 1, "line-a"});
+                result.addRow(new Object[]{1, LEAD, start, 30, 1, "line-a", component});
+                result.addRow(new Object[]{2, LEAD, start + 1, 30, 1, "line-a", component});
             } else if (volume) {
                 // In every group of three, two lead calls and one unrelated call share a timestamp.
                 for (int n = 0; n < 300; n++)
-                    result.addRow(new Object[]{100 + n, n % 3 == 2 ? OTHER : LEAD, start, 15, 1, "line-a"});
+                    result.addRow(new Object[]{100 + n, n % 3 == 2 ? OTHER : LEAD, start, 15, 1, "line-a", component});
             } else if (rows) {
-                result.addRow(new Object[]{1, LEAD, start - 1, 31, 2, "line-a"});
-                result.addRow(new Object[]{2, LEAD, start, 33, 2, "line-a"});
-                result.addRow(new Object[]{6, "+" + LEAD, start, 34, 1, "line-a"});
-                result.addRow(new Object[]{3, OTHER, start + 1, 35, 1, "line-a"});
+                result.addRow(new Object[]{1, LEAD, start - 1, 31, 2, "line-a", component});
+                result.addRow(new Object[]{2, LEAD, start, 33, 2, "line-a", component});
+                result.addRow(new Object[]{6, "+" + LEAD, start, 34, 1, "line-a", component});
+                result.addRow(new Object[]{3, OTHER, start + 1, 35, 1, "line-a", component});
                 if (slots == 2) {
-                    result.addRow(new Object[]{4, LEAD, start + 2, 38, 2, "line-b"});
-                    result.addRow(new Object[]{5, LEAD, start + 3, 25, 2, null});
+                    result.addRow(new Object[]{4, LEAD, start + 2, 38, 2, "line-b", component});
+                    result.addRow(new Object[]{5, LEAD, start + 3, 25, 2, null, component});
                 }
             }
             return result;
@@ -500,8 +503,40 @@ public class CompanyJourneyTest {
         assertEquals("ask", CallLogHealth.read(c).getString("sim"));
         assertTrue(CallLogSync.chooseSim(c, work, SCOPE));
         CallLogSync.run(c, 0, f);
-        assertEquals(1, f.scans);
+        assertEquals(0, f.posts);
+        assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
+        f.start = CallLogSync.status(c).getLong("fromMs");
+        SystemClock.sleep(20);
+        CallLogSync.run(c, 0, f);
+        assertEquals(2, f.scans);
         assertEquals(1, f.received.size());
+        CallLogSync.setOn(c, false, "");
+        enable();
+    }
+
+    @Test public void distinctAccountsAndLineChanges() throws Exception {
+        CallLogSync.setOn(c, false, "");
+        enable();
+        Fixture f = new Fixture();
+        f.slots = 2;
+        f.sameHandle = true;
+        worker(f);
+        String only = WorkSim.stored(CallLogSync.prefs(c)).getJSONObject(0).getString("id");
+        assertFalse(CallLogSync.chooseSim(c, only, SCOPE));
+        assertEquals(0, f.scans + f.posts);
+        f.sameHandle = false;
+        worker(f);
+        assertTrue(CallLogSync.chooseSim(c, only, SCOPE));
+        f.start = CallLogSync.status(c).getLong("fromMs");
+        f.component = "other.provider";
+        worker(f);
+        assertEquals("ask", CallLogHealth.read(c).getString("sim"));
+        assertFalse(CallLogSync.chooseSim(c, only, SCOPE));
+        assertEquals(0, f.scans + f.posts);
+        f.slots = 1;
+        worker(f);
+        assertEquals("ask", CallLogHealth.read(c).getString("sim"));
+        assertEquals(0, f.scans + f.posts);
         CallLogSync.setOn(c, false, "");
         enable();
     }
@@ -517,6 +552,7 @@ public class CompanyJourneyTest {
         assertFalse(CallLogSync.chooseSim(c, "unknown", SCOPE));
         String choice = health.getJSONArray("sims").getJSONObject(1).getString("id");
         assertTrue(CallLogSync.chooseSim(c, choice, SCOPE));
+        f.start = CallLogSync.status(c).getLong("fromMs");
         for (int n = 0; n < 50 && statusNotice() == 0; n++) SystemClock.sleep(100);
         assertTrue("Line choice notice", statusNotice() > 0);
         for (int code : new int[]{503, 403, 401}) {

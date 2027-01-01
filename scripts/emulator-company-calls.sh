@@ -73,6 +73,7 @@ journey dailyRepairAndRecentChecks
 journey twoReadyLines
 journey removedLineStillNeedsChoice
 journey twoLinesWaitForChoice
+journey distinctAccountsAndLineChanges
 # Set the optional notification grant for the notice test after the independent reboot.
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 journey pausedAndTwoLines

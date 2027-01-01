@@ -336,7 +336,7 @@ final class CallLogSync {
                 boundary(context, edit, insertion, now)
                     .putLong(SINCE, now).putLong(SINCE_ID, -1).putLong(FLOOR, now)
                     .putLong(CONSENT_FROM, now).putBoolean(FLOOR_ALL, true)
-                    .remove(WorkSim.CHOICE).remove(WorkSim.LINES).remove(WorkSim.MODE)
+                    .remove(WorkSim.CHOICE).remove(WorkSim.LINES).remove(WorkSim.MODE).remove(WorkSim.LAYOUT).remove(WorkSim.IDENTIFIED)
                     .remove(LAST_SYNC).remove(LAST_LOGGED).remove(DEEP_DONE).remove(REPAIR_VERSION)
                     .remove(CallLogHealth.CHECKED).remove(CallLogHealth.LOGGED).remove(IN_APP)
                     .remove(IN_APP_PENDING).remove(OUTBOX + prefs.getString("workspace_identity", ""))
@@ -356,7 +356,7 @@ final class CallLogSync {
                 cleaned = TrackedCalls.retireMeasurements(context);
                 edit.putBoolean("manual_dials_only", cleaned);
                 edit.remove(OUTBOX + prefs.getString("workspace_identity", "")).remove(IN_APP_PENDING)
-                    .remove(IN_APP).remove(WorkSim.CHOICE).remove(WorkSim.LINES).remove(WorkSim.MODE)
+                    .remove(IN_APP).remove(WorkSim.CHOICE).remove(WorkSim.LINES).remove(WorkSim.MODE).remove(WorkSim.LAYOUT).remove(WorkSim.IDENTIFIED)
                     .remove(CONSENT_FROM).remove(DEEP_AT).remove(DEEP_ID).remove(DEEP_FULL);
             }
         }
@@ -445,17 +445,14 @@ final class CallLogSync {
             } else {
                 if (verified.isEmpty() || !verified.equals(p.getString("workspace_identity", "")) || !p.contains(SESSION)
                         || WorkSim.lookup(WorkSim.stored(p), id).isEmpty()) return false;
-                String previous = p.getString(WorkSim.CHOICE, "");
-                if (!previous.isEmpty() && !previous.equals(id)) {
-                    long now = System.currentTimeMillis();
-                    long insertion = PhoneEnvironment.source(c).newestId();
-                    if (insertion < 0) return false;
-                    edit.putLong(INSERTION, insertion).putLong(READ_FROM, now).putLong(SINCE, now).putLong(SINCE_ID, -1).remove(DEEP_DONE);
-                }
+                if (!hasHistoryAccess(c) || !p.getBoolean(WorkSim.IDENTIFIED, false)
+                        || !CompanySession.token(c).equals(p.getString(SESSION, ""))) return false;
+                long insertion = PhoneEnvironment.source(c).newestId();
+                if (insertion < 0) return false;
+                boundary(c, edit, insertion, Math.max(System.currentTimeMillis(), p.getLong(READ_FROM, 0)));
                 edit.putString(WorkSim.CHOICE, id);
             }
-            return edit.putString(WorkSim.MODE, "chosen").putLong(EPOCH, p.getLong(EPOCH, 0) + 1)
-                .putLong(DEEP_AT, p.getLong(CONSENT_FROM, System.currentTimeMillis())).remove(DEEP_ID).remove(DEEP_FULL).commit();
+            return edit.putString(WorkSim.MODE, "chosen").putLong(EPOCH, p.getLong(EPOCH, 0) + 1).commit();
         }
     }
 
@@ -874,14 +871,23 @@ final class CallLogSync {
                     .put("account", chosen).put("id", chosen)), chosen);
                 else if (available.length() > 1) line = new WorkSim(2, line.lines, "");
             }
-            if (local != null && "ask".equals(line.mode)) {
-                if (ready > 1 || line.lines.length() > 1)
-                    checkpoint(context, scope, epoch, prefs.edit().putBoolean(WorkSim.MULTIPLE, true));
-                return 0;
+            String layout = source.layout();
+            int count = line.lines.length();
+            boolean identified = ready > 0 && count == ready && !layout.isEmpty();
+            SharedPreferences.Editor discovered = prefs.edit().putString(WorkSim.LAYOUT, layout)
+                .putBoolean(WorkSim.IDENTIFIED, identified)
+                .putBoolean(WorkSim.MULTIPLE, prefs.getBoolean(WorkSim.MULTIPLE, false) || ready > 1 || count > 1);
+            if (!BuildConfig.DIRECT && (!layout.equals(prefs.getString(WorkSim.LAYOUT, layout))
+                    || count > ready && ready > 0 || ready == 0 && prefs.contains(WorkSim.CHOICE))) {
+                long head = source.newestId();
+                if (head < 0) return state(context, epoch, "error");
+                boundary(context, discovered, head, now).remove(WorkSim.CHOICE).remove(WorkSim.LINES)
+                    .putBoolean(WorkSim.MULTIPLE, true).putBoolean(WorkSim.IDENTIFIED, false).putString(WorkSim.MODE, "ask");
+                if (!checkpoint(context, scope, epoch, discovered)) return 0;
+                return state(context, epoch, "choose_sim");
             }
-            if (local == null && !checkpoint(context, scope, epoch, prefs.edit().putString(WorkSim.LINES, line.lines.toString())
-                .putBoolean(WorkSim.MULTIPLE, prefs.getBoolean(WorkSim.MULTIPLE, false) || ready > 1 || line.lines.length() > 1)
-                .putString(WorkSim.MODE, line.mode))) return 0;
+            if (!checkpoint(context, scope, epoch, discovered.putString(WorkSim.LINES, line.lines.toString())
+                    .putString(WorkSim.MODE, line.mode))) return 0;
             if ("ask".equals(line.mode)) return state(context, epoch, "choose_sim");
         } catch (JSONException unreadable) { return state(context, epoch, "error"); }
         long until = prefs.getLong(BACKFILL_UNTIL, 0);
@@ -938,6 +944,7 @@ final class CallLogSync {
             CallLog.Calls.DURATION,
             CallLog.Calls.TYPE,
             CallLog.Calls.PHONE_ACCOUNT_ID,
+            CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME,
         };
         if (!active(context, scope, epoch)) return 0;
         try (Cursor cursor = source.history(columns, floor, from, fromId)) {
@@ -957,9 +964,9 @@ final class CallLogSync {
                 String direction = CallLogRules.direction(CallLogRules.normalType(cursor.getInt(4), cursor.getLong(3), false));
                 if (direction == null) continue;
                 if (!CallLogRules.inWorkHours(date, workDays, workStart, workEnd)) continue;
-                String account = cursor.isNull(5) ? "" : cursor.getString(5);
+                String account = BuildConfig.DIRECT ? (cursor.isNull(5) ? "" : cursor.getString(5)) : WorkSim.handle(cursor, 5, 6);
                 boolean workLine = BuildConfig.DIRECT && !sim.isEmpty()
-                    ? CallLogRules.onWorkSim(account, sim, alt) : line.accepts(account);
+                    ? CallLogRules.onWorkSim(account, sim, alt) : BuildConfig.DIRECT || line.accepts(account);
                 if (!workLine) continue;
                 String key = BuildConfig.DIRECT ? CallLogRules.key(cursor.getString(1)) : CaptureRules.canonicalPhone(cursor.getString(1));
                 // A number that is not a lead's never leaves the phone. A real

@@ -16,6 +16,8 @@ import org.json.JSONObject;
  * Two slots do not mean two SIMs. When more than one line is possible the seller can
  * identify the most recently used line without exposing any call time to the page. */
 final class WorkSim {
+    static final String LAYOUT = "slot_layout";
+    static final String IDENTIFIED = "identified_accounts";
     static final String LINES = "lines_v1";
     static final String MULTIPLE = "multiple_lines_seen";
     static final String MODE = "line_mode";
@@ -42,8 +44,27 @@ final class WorkSim {
 
     boolean accepts(String row) {
         if ("ask".equals(mode)) return false;
-        if (row == null || row.isEmpty()) return "single".equals(mode);
+        if (row == null || row.isEmpty()) return false;
         return !account.isEmpty() && account.equals(row);
+    }
+
+    static String handle(Cursor cursor, int account, int component) {
+        String id = cursor.getString(account);
+        if (id == null || id.trim().isEmpty()) return "";
+        String owner = cursor.getColumnCount() <= component ? "" : cursor.getString(component);
+        return owner == null || owner.isEmpty() ? id : owner.length() + ":" + owner + ":" + id;
+    }
+
+    static String layout(Context context) {
+        try {
+            TelephonyManager phone = context.getSystemService(TelephonyManager.class);
+            if (phone == null) return "";
+            int count = Build.VERSION.SDK_INT >= 30 ? phone.getActiveModemCount() : phone.getPhoneCount();
+            StringBuilder result = new StringBuilder();
+            for (int i = 0; i < count; i++)
+                result.append(Build.VERSION.SDK_INT >= 26 ? phone.getSimState(i) : phone.getSimState()).append('/');
+            return result.toString();
+        } catch (RuntimeException unavailable) { return ""; }
     }
 
     static int ready(Context context) {
@@ -89,7 +110,7 @@ final class WorkSim {
         }
         while (!cancellation.isCanceled() && cursor.moveToNext()) {
             cancellation.throwIfCanceled();
-            String account = cursor.getString(0);
+            String account = BuildConfig.DIRECT ? cursor.getString(0) : handle(cursor, 0, 2);
             long date = cursor.getLong(1);
             if (date < floor || account == null || account.trim().isEmpty()) continue;
             JSONObject line = known.get(account);
@@ -108,6 +129,8 @@ final class WorkSim {
             line.put("label", label);
         }
         boolean multiple = prefs.getBoolean(MULTIPLE, false) || ready > 1 || known.size() > 1;
+        if (!BuildConfig.DIRECT && (ready == 0 || ready > 1 && known.size() != ready || known.size() > ready))
+            return new WorkSim(0, new JSONArray(known.values()), "");
         return new WorkSim(multiple ? 2 : ready, new JSONArray(known.values()), prefs.getString(CHOICE, ""));
     }
 }

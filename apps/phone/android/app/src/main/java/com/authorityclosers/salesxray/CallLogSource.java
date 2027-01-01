@@ -52,11 +52,13 @@ class CallLogSource {
         }
     }
 
+    String layout() { return WorkSim.layout(context); }
+
     int ready() { return WorkSim.ready(context); }
 
     Cursor lines(long floor) {
         return context.getContentResolver().query(CallLog.Calls.CONTENT_URI,
-            new String[] {CallLog.Calls.PHONE_ACCOUNT_ID, CallLog.Calls.DATE},
+            new String[] {CallLog.Calls.PHONE_ACCOUNT_ID, CallLog.Calls.DATE, CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME},
             CallLog.Calls._ID + " > ? AND " + CallLog.Calls.DATE + " >= ?",
             new String[] {String.valueOf(afterId), String.valueOf(floor)}, null, cancellation);
     }

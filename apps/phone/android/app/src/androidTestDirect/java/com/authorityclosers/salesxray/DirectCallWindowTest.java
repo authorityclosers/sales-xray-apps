@@ -48,8 +48,8 @@ public class DirectCallWindowTest {
                 }
             };
             if (time <= start) {
-                if (!interrupt) rows.addRow(new Object[]{1L, "+" + NUMBER, start, 15, 1, "work"});
-                rows.addRow(new Object[]{2L, NUMBER, start, 20, 2, "work"});
+                if (!interrupt) rows.addRow(new Object[]{1L, "+" + NUMBER, start, 15, 1, "work", null});
+                rows.addRow(new Object[]{2L, NUMBER, start, 20, 2, "work", null});
             }
             return rows;
         }

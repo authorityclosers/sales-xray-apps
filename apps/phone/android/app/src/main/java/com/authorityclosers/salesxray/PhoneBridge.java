@@ -1203,7 +1203,9 @@ final class PhoneBridge {
                         if (!CallLogSync.isOn(activity) || !session.scope.equals(CallLogSync.prefs(activity).getString("workspace_identity", ""))) {
                             fail(reply, id, "other_company"); return;
                         }
-                        setupPage = CompanyConsent.choose(activity, session.name, WorkSim.stored(CallLogSync.prefs(activity)), choice -> {
+                        setupPage = CompanyConsent.choose(activity, session.name,
+                                CallLogSync.prefs(activity).getBoolean(WorkSim.IDENTIFIED, false)
+                                    ? WorkSim.stored(CallLogSync.prefs(activity)) : new JSONArray(), choice -> {
                             if (choice == null) { pageStatus(reply, id, !setup); return; }
                             io.execute(() -> {
                                 try {
