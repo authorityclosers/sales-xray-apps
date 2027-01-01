@@ -40,7 +40,7 @@
   // The account menu waits for this exact success before discarding the page.
   // A login redirect, expired session or failed sign-out must leave logging enabled.
   var fetchPage = window.fetch;
-  if (fetchPage) window.fetch = async function (input, init) {
+  if (fetchPage && !window.__sxCallSession) window.fetch = async function (input, init) {
     var response = await fetchPage.apply(this, arguments);
     var method = (init && init.method) || (input && input.method) || "GET";
     if (response.status === 204 && method.toUpperCase() === "POST") {

@@ -57,3 +57,22 @@ test("only the confirmed same-origin sign-out switches off", async () => {
   assert.equal(messages[1].method, "callLogSetup");
   assert.deepEqual(messages[1].args, { on: false });
 });
+
+test("both flavours await native sign-out even with fetch saved before page injection", async () => {
+  const hook = readFileSync(new URL("../apps/phone/android/app/src/main/assets/sx-call-session.js", import.meta.url), "utf8");
+  const window = new EventTarget(), messages = [];
+  window.top = window;
+  window.SXPhone = new EventTarget();
+  window.SXPhone.postMessage = raw => {
+    const message = JSON.parse(raw);
+    messages.push(message.method);
+    window.SXPhone.dispatchEvent(Object.assign(new Event("message"), {data: JSON.stringify({id:message.id})}));
+  };
+  window.fetch = async () => ({ status:204, ok:true });
+  runInNewContext(hook, {window, URL, location:new URL("https://example.invalid/"), setTimeout, clearTimeout});
+  const saved = window.fetch;
+  await saved("/v1/auth/logout", {method:"POST"});
+  window.dispatchEvent(new Event("sx:pending-logout"));
+  await saved("/v1/context", {method:"POST"});
+  assert.deepEqual(messages, ["callLogSignOut", "callLogSignOut", "callLogSession"]);
+});

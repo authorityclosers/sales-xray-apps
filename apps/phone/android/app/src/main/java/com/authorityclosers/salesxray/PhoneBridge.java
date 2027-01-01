@@ -183,6 +183,10 @@ final class PhoneBridge {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
         Set<String> origins = new HashSet<>();
         for (String host : HOSTS) origins.add("https://" + host);
+        String sessionHook = asset("sx-call-session.js");
+        String configured = LeadAlerts.serverUrl(activity);
+        if (sessionHook != null && configured != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            WebViewCompat.addDocumentStartJavaScript(webView, sessionHook, java.util.Collections.singleton(configured));
         WebViewCompat.addWebMessageListener(webView, "SXPhone", origins, (view, message, origin, isMainFrame, reply) -> {
             if (!isMainFrame || message.getData() == null) return;
             events = reply;
@@ -196,6 +200,10 @@ final class PhoneBridge {
         if (!"https".equals(uri.getScheme()) || !HOSTS.contains(uri.getHost())) return;
         // window.SXHaptics for a WebView that couldn't add it before the page's own scripts (Haptics.install).
         view.evaluateJavascript(HapticRules.script(), null);
+        if (CompanyConsent.sameOrigin(LeadAlerts.serverUrl(activity), uri)) {
+            String hook = asset("sx-call-session.js");
+            if (hook != null) view.evaluateJavascript(hook, null);
+        }
         if (script == null) script = asset("sx-phone.js");
         if (script != null) view.evaluateJavascript(script, null);
     }
@@ -613,6 +621,20 @@ final class PhoneBridge {
                 case "callCheck":
                     showCallCheck();
                     reply(reply, id, new JSONObject().put("opened", true));
+                    break;
+                case "callLogSignOut":
+                    setupGeneration++;
+                    if (setupPage != null) setupPage.dismiss();
+                    if (logReply != null) fail(logReply, logId, "cancelled");
+                    logReply = null;
+                    approval = null;
+                    CallLogSync.signOut(activity, args.optBoolean("pending"));
+                    AfterCall.signedOut(activity);
+                    reply(reply, id, new JSONObject().put("on", false));
+                    break;
+                case "callLogSession":
+                    CallLogSync.sessionChanged(activity);
+                    reply(reply, id, new JSONObject());
                     break;
                 case "callLogHealth":
                     reply(reply, id, CallLogHealth.read(activity));

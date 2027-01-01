@@ -37,14 +37,14 @@ public class CompanyJourneyTest {
 
     private final class Fixture extends CallLogSource {
         int bookCode = 200, sendCode = 200, slots = 1, checks, scans, posts, beats;
-        String workspace = "workspace";
+        String workspace = "workspace", person = "seller";
         final Set<String> received = new HashSet<>();
         long start;
         boolean rows = true;
         boolean volume;
         CountDownLatch reading, resume;
 
-        Fixture() { super(c); start = CallLogSync.status(c).optLong("fromMs"); }
+        Fixture() { super(c); start = Math.max(CallLogSync.status(c).optLong("fromMs"), CallLogSync.prefs(c).getLong("window_start", 0)); }
         @Override int ready() { return slots; }
         @Override Cursor lines(long floor) {
             MatrixCursor lines = new MatrixCursor(new String[]{"account", "date"});
@@ -80,7 +80,7 @@ public class CompanyJourneyTest {
         @Override CallLogSync.Response book() {
             checks++;
             try {
-                JSONObject book = new JSONObject().put("tenant_id", workspace).put("person_id", "seller")
+                JSONObject book = new JSONObject().put("tenant_id", workspace).put("person_id", person)
                     .put("organisation_workspace", true).put("numbers", new JSONArray().put(LEAD));
                 return new CallLogSync.Response(bookCode, bookCode == 200 ? book.toString() : null);
             } catch (Exception e) { throw new AssertionError(e); }
@@ -215,6 +215,33 @@ public class CompanyJourneyTest {
         assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
     }
 
+    @Test public void twoPeopleAndSignOut() throws Exception {
+        Fixture a = new Fixture();
+        a.person = "second";
+        CallLogSync.run(c, 0, a);
+        assertEquals("paused_other_company", CallLogHealth.read(c).getString("state"));
+        assertEquals(0, a.scans);
+        SystemClock.sleep(30);
+        a.person = "seller";
+        CallLogSync.run(c, 365, a);
+        assertEquals(0, a.posts);
+        CallLogSync.signOut(c, true);
+        CallLogSync.run(c, 365, a);
+        assertFalse(CallLogSync.isOn(c));
+        CallLogSync.signOut(c, false);
+        a.person = "second";
+        CallLogSync.run(c, 365, a);
+        assertFalse(CallLogSync.isOn(c));
+        a.person = "seller";
+        CallLogSync.run(c, 365, a);
+        assertTrue(CallLogSync.isOn(c));
+        assertEquals(0, a.posts);
+        assertTrue(CallLogSync.status(c).getLong("fromMs") > a.start);
+        Fixture resumed = new Fixture();
+        CallLogSync.run(c, 365, resumed);
+        assertEquals(1, resumed.posts);
+    }
+
     @Test public void twoLinesWaitForChoice() throws Exception {
         CallLogSync.setOn(c, false, "");
         enable();
@@ -287,6 +314,10 @@ public class CompanyJourneyTest {
         f.rows = true;
         CallLogSync.run(c, 365, f);
         assertEquals(1, f.received.size());
+        f.start = CallLogSync.prefs(c).getLong("window_start", f.start);
+        SystemClock.sleep(30);
+        CallLogSync.run(c, 365, f);
+        assertEquals(2, f.received.size());
         f.sendCode = 503;
         CallLogSync.run(c, 365, f);
         assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
