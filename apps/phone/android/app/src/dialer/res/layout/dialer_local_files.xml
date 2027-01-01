@@ -11,7 +11,7 @@
         <TextView android:id="@+id/local_message" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:gravity="center" android:textSize="16sp"
             android:textColor="?android:attr/textColorPrimary"
-            android:text="This version can\'t send call recordings. Save them to this phone or delete them here. Until you choose, they stay in the app. Removing the app or deleting your account deletes them." />
+            android:text="This version can\'t send call recordings. Save them to this phone or delete them here. Until you choose, they stay in the app. Removing the app deletes them." />
         <TextView android:id="@+id/local_dates" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:gravity="center" android:textSize="14sp"
             android:layout_marginTop="12dp" android:layout_marginBottom="20dp"

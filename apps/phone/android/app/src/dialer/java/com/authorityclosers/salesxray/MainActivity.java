@@ -366,19 +366,20 @@ public class MainActivity extends BridgeActivity {
         webView.post(() -> SystemBarColors.restore(this));
     }
 
-    // Read the earlier origin without its page code. Only after a durable import
-    // can a second, empty document at that origin retire the original queue.
+    // Both origins use empty documents. A later cold start can retire a committed import.
     private final class Preparation {
         private static final String PREVIOUS = "https://salesxray.authorityclosers.com";
         private final DialerWebView web;
-        private final String site, script, person;
+        private final String site, script;
+        private String person;
         private final java.util.function.Consumer<Boolean> ready;
         private final DialerApplication app = (DialerApplication) getApplication();
         private boolean listening, ended;
         private long deadline;
         private final android.content.SharedPreferences state = getSharedPreferences("sx_local_copies", MODE_PRIVATE);
         private int generation;
-        private boolean clear, deferred;
+        private boolean deferred;
+        private final boolean retire = state.contains("previousOrigin") && !app.complete() && new LeadDials(MainActivity.this).closedPerson().isEmpty();
 
         Preparation(DialerWebView web, String site, String script, String person, java.util.function.Consumer<Boolean> ready) {
             this.web = web;
@@ -412,7 +413,13 @@ public class MainActivity extends BridgeActivity {
             } else if (!app.ready()) {
                 finish(false);
             } else if (!person.isEmpty()) {
-                background(() -> new LocalCopies(MainActivity.this).eraseOwner(person), this::begin);
+                background(() -> {
+                    for (String id : person.split(",")) {
+                        try { new LeadDials(MainActivity.this).accountClosed(id); }
+                        catch (org.json.JSONException error) { throw new IllegalStateException(error); }
+                        new LocalCopies(MainActivity.this).eraseOwner(id);
+                    }
+                }, this::begin);
             } else begin();
         }
 
@@ -430,7 +437,7 @@ public class MainActivity extends BridgeActivity {
         }
 
         private void begin() {
-            run(state.contains("previousOrigin") ? "install" : "read", null);
+            run("read", null);
         }
 
         void finish(boolean success) {
@@ -466,7 +473,7 @@ public class MainActivity extends BridgeActivity {
                 + "<style>html{color-scheme:light dark}body{font:1rem sans-serif;text-align:center;margin:25vh 24px}"
                 + "</style><body>Getting ready…<script>const expiresAt="
                 + (System.currentTimeMillis() + deadline - SystemClock.uptimeMillis()) + ",closedPerson="
-                + JSONObject.quote(person) + ",phase=" + JSONObject.quote(phase) + ",previous=JSON.parse(" + input + ");"
+                + JSONObject.quote(person) + ",retire=" + retire + ",phase=" + JSONObject.quote(phase) + ",previous=JSON.parse(" + input + ");"
                 + script + ".then(result=>SXUpgrade.postMessage(JSON.stringify(result)))"
                 + ".catch(()=>SXUpgrade.postMessage('failed'))</script>";
             preparation = html.getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -485,9 +492,9 @@ public class MainActivity extends BridgeActivity {
                         WebViewCompat.removeWebMessageListener(web, "SXUpgrade");
                         listening = false;
                         deferred |= result.optBoolean("deferred");
-                        int notice = result.optInt("notice") & 7;
+                        int notice = result.optInt("notice") & 15;
                         Runnable next = () -> advance(phase, data, result);
-                        if (notice != 0 && !state.contains("noticeSeen")) {
+                        if ((notice & ~state.getLong("notice", 0)) != 0) {
                             background(() -> {
                                 if (!state.edit().putLong("notice", state.getLong("notice", 0) | notice).commit())
                                     throw new IllegalStateException("notice");
@@ -505,16 +512,25 @@ public class MainActivity extends BridgeActivity {
             if (expired() || deferred) {
                 finish(false);
             } else if ("read".equals(phase)) {
-                clear = result.optBoolean("clear");
                 run("install", data);
-            } else if ("install".equals(phase) && !result.optBoolean("committed")) {
+            } else if (result.optJSONArray("retry") != null) {
+                org.json.JSONArray requests = result.optJSONArray("retry");
+                background(() -> {
+                    LeadDials dials = new LeadDials(MainActivity.this);
+                    for (int i = 0; i < requests.length(); i++) {
+                        try { dials.accountClosed(requests.optString(i)); }
+                        catch (org.json.JSONException error) { throw new IllegalStateException(error); }
+                    }
+                    person = dials.closedPerson();
+                }, this::awaitNative);
+            } else if (!result.optBoolean("committed")) {
                 finish(false);
-            } else if ("install".equals(phase) && clear) {
-                run("clear", null);
             } else if (!state.contains("previousOrigin") || !person.isEmpty()) {
                 background(() -> {
-                    if (!state.edit().putBoolean("previousOrigin", true).commit()
-                            || (!person.isEmpty() && !new LeadDials(MainActivity.this).finishClosure()))
+                    // Conflicting commands stay isolated at their original addresses.
+                    if (result.optInt("conflicts") == 0 && !state.edit().putBoolean("previousOrigin", true).commit())
+                        throw new IllegalStateException("import");
+                    if (!person.isEmpty() && !new LeadDials(MainActivity.this).finishClosure())
                         throw new IllegalStateException("finish");
                 }, () -> finish(true));
             } else finish(true);

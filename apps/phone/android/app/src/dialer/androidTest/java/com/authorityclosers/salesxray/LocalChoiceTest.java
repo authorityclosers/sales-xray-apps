@@ -62,7 +62,11 @@ public class LocalChoiceTest {
             assertTrue(files.edit().remove("lockedSeen").commit());
             for (String seller : new String[]{first, first.equals("a") ? "ab" : "a"}) {
                 assertEquals(seller.equals(first) ? 1 : 0, copies.lockedTimes().size());
-                if (seller.equals(first)) assertEquals(unknown.lastModified(), copies.lockedTimes().get(0).longValue());
+                if (seller.equals(first)) {
+                    String day = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+                        .format(new java.util.Date(unknown.lastModified()));
+                    assertEquals(day, LocalChoice.sharedDay(copies.lockedTimes().get(0)));
+                }
                 copies.acknowledge("lockedSeen");
                 assertEquals(seller.equals("a") ? a : b, copies.source(copies.visible(seller, 1).get(0)));
             }
@@ -76,6 +80,15 @@ public class LocalChoiceTest {
         assertFalse(a.exists());
         assertTrue(b.exists());
         assertTrue(unknown.exists());
+        assertTrue(files.edit().putLong("notice", 4).commit());
+        copies.acknowledgeKinds(copies.notice());
+        assertTrue(files.edit().putLong("notice", 5).commit());
+        assertEquals(1, copies.notice());
+        copies.acknowledgeKinds(1);
+        assertEquals(0, new LocalCopies(app).notice());
+        assertTrue(b.delete() && unknown.delete() && dir.delete());
+        copies.eraseOwner("ab");
+        assertTrue(copies.visible("ab", 10).isEmpty());
     }
 
     static AccessibilityNodeInfo find(Instrumentation test, String text) {

@@ -215,8 +215,13 @@ edit("account-delete.tsx", "  const [typed, setTyped]", `  const access = useWor
 edit("account-delete.tsx", 'if (step.state !== "ready" || sending) return;', 'if (step.state !== "ready" || sending || !person) return;');
 edit("account-delete.tsx", 'disabled={!matches || sending}', 'disabled={!matches || sending || !person}');
 edit("account-delete.tsx", "      if (response.ok) {", "      if (response.ok && (await response.clone().json()).closed === true) {");
-edit("account-delete.tsx", "        await forgetPerson();", `        forgetTyped();
-        const marked = accountClosed(person).then(() => true, () => false);
+edit("account-delete.tsx", "        leaveIPhone();", "");
+edit("account-delete.tsx", "          Within 2 days we delete:", "          Locked items from older versions stay on this phone until you remove the app. Within 2 days we delete:");
+edit("account-delete.tsx", "        await forgetPerson();", `        const marked = accountClosed(person).then(() => true, () => false);
+        // An interrupted bridge request is retried by the next preparation.
+        try { window.localStorage.setItem("sx-company-close:" + person, "1"); } catch {}
+        leaveIPhone();
+        forgetTyped();
         await Promise.race([
           Promise.allSettled([forgetPerson(), writesMirrored()]),
           new Promise<void>(resolve => window.setTimeout(resolve, 5000)),
@@ -347,14 +352,11 @@ edit("account-navigation.tsx", 'import { forgetTyped } from "./leads/typed-text"
 import { pushReset } from "./leads/native-phone";`);
 edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([forgetPerson(), pushReset()]);");
 
-// A mirror unavailable during preparation may not rejoin later in the session.
-edit("sync/write-queue.ts", "      const request = indexedDB.open(MIRROR_DB, 1);",
-  `      if (window.localStorage.getItem("sx.dialer.mirror-off")) return resolve(null);
-      const request = indexedDB.open(MIRROR_DB, 1);`);
-
 // The page can open before either store was prepared. Apply the same rules to
 // both queue readers, including a mirror that becomes readable after startup.
 const queue = "sync/write-queue.ts";
+edit(queue, '"sx-writes:v1"', '"sx-company-writes:v1"');
+edit(queue, '"sx-writes"', '"sx-company-writes"');
 edit(queue, "function items(): QueuedWrite[] {", String.raw`function companyBody(url: string, body: RequestInit["body"]): RequestInit["body"] | false {
   let path;
   try { path = decodeURIComponent(new URL(url, window.location.href).pathname); }
@@ -368,9 +370,11 @@ edit(queue, "function items(): QueuedWrite[] {", String.raw`function companyBody
 }
 
 function companyWrites(values: unknown[]): QueuedWrite[] {
-  const closed = (window as Window & { sxClosedPerson?: string }).sxClosedPerson;
+  const closed = (window as Window & { sxClosedPerson?: string }).sxClosedPerson?.split(",");
   return values.filter(isWrite).flatMap(item => {
-    if (!/^[^:\s]+:[^:\s]+$/.test(item.identity) || (closed && item.identity.startsWith(closed + ":"))) return [];
+    if (!/^[^:\s]+:[^:\s]+$/.test(item.identity) || closed?.includes(item.identity.split(":")[0])) return [];
+    try { if (window.localStorage.getItem("sx-company-close:" + item.identity.split(":")[0])) return []; }
+    catch { /* The native list is also enforced when storage is unavailable. */ }
     const body = companyBody(item.url, item.body);
     return typeof body === "string" ? [{ ...item, body }] : [];
   });
@@ -387,30 +391,59 @@ edit(queue, "        if (!item || item.state !== \"waiting\") continue;",
   '        if (!item || item.identity !== who || item.state !== "waiting") continue;');
 edit(queue, "          remove(item.id);\n          savedAt", "          rememberClosed(item.id);\n          remove(item.id);\n          savedAt");
 
-// Never claim, read, overwrite or discard unassigned text if preparation was interrupted.
+// A confirmed account sets the namespace in memory, even at storage quota.
+// No separate owner marker can be inherited by a later login.
 const typed = "leads/typed-text.ts";
-edit(typed, "export function forgetTyped() {", `function unassigned() {
-  return !window.localStorage.getItem(OWNER)?.trim() && Object.keys(window.localStorage)
-    .some(key => key.startsWith(DRAFTS) || key === "sx:task-titles");
+const oldTyped = readFileSync(join(app, typed), "utf8");
+if (!oldTyped.includes('const OWNER = "sx:typed-by"')) throw Error("Check text ownership");
+edit(typed, oldTyped, `let scope = "";
+export function claimTyped(person?: string | null, company?: string | null) {
+  scope = person && company && !person.includes(":") && !company.includes(":")
+    ? "sx-company:" + person + ":" + company + ":" : "";
 }
+export function typedKey(kind: string) {
+  if (!scope) throw Error("No confirmed company");
+  return scope + kind;
+}
+export function forgetTyped() {
+  const current = scope;
+  scope = "";
+  if (!current) return;
+  try {
+    for (const key of Object.keys(window.localStorage))
+      if (key.startsWith(current)) window.localStorage.removeItem(key);
+  } catch {}
+}
+`);
+edit("last-access.ts", "export function forgetAccess(): void {", "export function forgetAccess(): void {\n  claimTyped(null);");
+function scoped(path, name, original, kind, count) {
+  const from = path.startsWith("shell/") ? "../../leads/typed-text" : "./typed-text";
+  const source = readFileSync(join(app, path), "utf8");
+  const declaration = 'const ' + name + ' = "' + original + '";';
+  const uses = new RegExp("\\b" + name + "\\b", "g");
+  if (!source.includes(declaration) || source.match(uses)?.length !== count + 1)
+    throw Error("Check storage in " + path + " " + name);
+  const imported = source.includes("import { typedKey }") ? "" : 'import { typedKey } from "' + from + '";';
+  edit(path, source, source.replace(declaration, imported).replace(uses, 'typedKey("' + kind + '")'));
+}
+scoped("leads/drafts.ts", "DRAFTS", "sx-draft:", "draft:", 3);
+scoped("leads/add-task-sheet.tsx", "TITLES_KEY", "sx:task-titles", "titles", 2);
+scoped("leads/after-call-draft.ts", "KEY", "sx-after-call-state:v1", "picks", 3);
+scoped("leads/pending-answer.ts", "KEY", "sx-after-call-pending", "question", 2);
+scoped("leads/pending-answer.ts", "DIAL_KEY", "sx-after-call-dialled", "dialled", 3);
+scoped("leads/pending-answer.ts", "SHUT_KEY", "sx-after-call-shut", "shut", 3);
+scoped("leads/leads-client.ts", "PENDING_CALL", "sx-leads-pending-call", "pending", 4);
+scoped(sheet, "APP_CALL", "sx-leads-app-call", "start", 7);
+scoped(sheet, "ASKED_CALLS", "sx-leads-asked-calls", "asked", 2);
+scoped("shell/calm/recents.ts", "STORAGE_KEY", "sx.recents", "recents", 2);
 
-export function forgetTyped() {`);
-edit(typed, "    const drafts = Object.keys", `    const preserve = unassigned();
-    const drafts = Object.keys`);
-edit(typed, "      window.localStorage.removeItem(key);", `      if (!preserve || (!key.startsWith(DRAFTS) && key !== "sx:task-titles"))
-        window.localStorage.removeItem(key);`);
-edit(typed, "    if (owner !== person) {", `    if (unassigned()) return;
-    if (owner !== person) {`);
-edit("leads/drafts.ts", "    return localStorage.getItem(DRAFTS", `    if (!localStorage.getItem("sx:typed-by")?.trim()) return "";
-    return localStorage.getItem(DRAFTS`);
-edit("leads/drafts.ts", "    if (text.trim())", `    if (!localStorage.getItem("sx:typed-by")?.trim()) return;
-    if (text.trim())`);
-edit("leads/add-task-sheet.tsx", "    const value = JSON.parse(localStorage.getItem(TITLES_KEY)", `    if (!localStorage.getItem("sx:typed-by")?.trim()) return [];
-    const value = JSON.parse(localStorage.getItem(TITLES_KEY)`);
-edit("leads/add-task-sheet.tsx", "    localStorage.setItem(TITLES_KEY,", `    if (!localStorage.getItem("sx:typed-by")?.trim()) return;
-    localStorage.setItem(TITLES_KEY,`);
-
-
-// The native list is authoritative for questions brought over from a prior build.
-edit("leads/pending-answer.ts", 'const KEY = "sx-after-call-pending";', 'const KEY = "sx-dialer-pending";');
-edit("leads/pending-answer.ts", 'const DIAL_KEY = "sx-after-call-dialled";', 'const DIAL_KEY = "sx-dialer-started";');
+// Other chunks included by the common export cannot open previous stores either.
+for (const [path, name] of [
+  ["bug-report/outbox.ts","sx-outbox"], ["chats/outbox.ts","sx.chats.out:"],
+  ["review-fixture/chats/chats-preview.tsx","sx.chats.out:"],
+  ["capture-source.ts","sx.capture:"], ["capture-setup/capture-setup-rules.ts","sx-recordings-later:"],
+  ["capture-setup/capture-setup-rules.ts","sx-capture-setup:"],
+  ["capture-setup/recording-check.tsx","sx.recordingLine.today"], ["capture-setup/fix-recording-link.ts","sx-fix-recording"],
+  [sheet,"sx.recording-terms."], ["leads/list-cache-slot.ts","sx:leads-cache:v1"],
+  ["leads/phone-onboarding.tsx","sx-phone-onboarded"],
+]) edit(path, name, "sx-company-" + name.slice(3), name === "sx-phone-onboarded" ? 2 : 1);

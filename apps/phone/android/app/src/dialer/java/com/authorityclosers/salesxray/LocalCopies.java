@@ -218,7 +218,11 @@ final class LocalCopies {
         return times;
     }
 
-    long notice() { return store.contains("noticeSeen") ? 0 : store.getLong("notice", 0); }
+    long notice() { return store.getLong("notice", 0) & ~store.getLong("seenKinds", 0); }
+
+    void acknowledgeKinds(long kinds) {
+        store.edit().putLong("seenKinds", store.getLong("seenKinds", 0) | kinds).apply();
+    }
 
     long folderCount(String person) { return store.getLong("folder:" + person, 0); }
 
@@ -235,12 +239,15 @@ final class LocalCopies {
 
     // Unlink first. An interruption can leave a stale row, never an unowned file.
     void remove(JSONObject row) {
-        File file = path(row);
-        if (mode(file) != 0 && !file.delete()) throw new IllegalStateException("local_remove");
+        String name = row.optString("name");
+        if (mode(dir) != 0) {
+            File file = path(row);
+            if (mode(file) != 0 && !file.delete()) throw new IllegalStateException("local_remove");
+        }
         JSONArray rows = read();
         if (rows == null) return;
         for (int i = rows.length() - 1; i >= 0; i--) {
-            if (file.getName().equals(rows.optJSONObject(i).optString("name"))) rows.remove(i);
+            if (name.equals(rows.optJSONObject(i).optString("name"))) rows.remove(i);
         }
         write(rows);
     }
