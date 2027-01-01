@@ -112,6 +112,7 @@ public class CompanyCallsTest {
         assertFalse(LeadIndex.valid(100, day + 100, 100, 101));
         assertFalse(LeadIndex.valid(100, 101, 100, day + 100));
         assertFalse(LeadIndex.valid(100, 99, 100, 101));
+        assertFalse(LeadIndex.valid(100_000_000, 103_600_000, 36_000_000, 1_800_000));
     }
 
     @Test public void mixedAcknowledgementKeepsAnUnresolvedLead() throws Exception {

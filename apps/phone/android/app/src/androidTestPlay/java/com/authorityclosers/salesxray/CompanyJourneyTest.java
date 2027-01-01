@@ -311,6 +311,26 @@ public class CompanyJourneyTest {
         assertTrue(CallLogSync.status(c).getLong("fromMs") > prior.start);
     }
 
+    @Test public void localBookUsesThisBoot() throws Exception {
+        CallLogSync.setOn(c, false, "");
+        enable();
+        Fixture f = new Fixture();
+        f.rows = false;
+        worker(f);
+        android.content.SharedPreferences p = CallLogSync.prefs(c);
+        JSONObject index = new JSONObject(p.getString(LeadIndex.KEY, "{}"));
+        index.put("boot", CallLogSync.boot(c) - 1);
+        assertTrue(p.edit().putString(LeadIndex.KEY, index.toString()).commit());
+        assertFalse(CallLogSync.providerChanged(c, new Fixture()));
+        assertFalse(p.contains(LeadIndex.KEY));
+        worker(f);
+        index = new JSONObject(p.getString(LeadIndex.KEY, "{}"));
+        index.put("elapsed", SystemClock.elapsedRealtime() + 60_000);
+        assertTrue(p.edit().putString(LeadIndex.KEY, index.toString()).commit());
+        androidx.work.testing.TestWorkerBuilder.from(c, IndexExpiry.class, Runnable::run).build().doWork();
+        assertFalse(p.contains(LeadIndex.KEY));
+    }
+
     @Test public void localChangeAndOfflineCall() throws Exception {
         CallLogSync.setOn(c, false, "");
         assertFalse(CallLogSync.prefs(c).contains(LeadIndex.KEY));
@@ -318,8 +338,8 @@ public class CompanyJourneyTest {
         Fixture book = new Fixture();
         book.rows = false;
         CallLogSync.run(c, 0, book);
-        assertNotNull(LeadIndex.open(CallLogSync.prefs(c), SCOPE));
-        assertNull(LeadIndex.open(CallLogSync.prefs(c), "workspace:second"));
+        assertNotNull(LeadIndex.open(c, SCOPE));
+        assertNull(LeadIndex.open(c, "workspace:second"));
         assertFalse(CallLogSync.prefs(c).getString(LeadIndex.KEY, "").contains(LEAD));
         Fixture stranger = new Fixture();
         stranger.localRow = 7;
@@ -341,6 +361,9 @@ public class CompanyJourneyTest {
     }
 
     @Test public void offlineReceiptAfterReboot() throws Exception {
+        assertNull(LeadIndex.open(c, SCOPE));
+        assertFalse(CallLogSync.providerChanged(c, new Fixture()));
+        assertFalse(CallLogSync.prefs(c).contains(LeadIndex.KEY));
         assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
         Fixture replay = new Fixture();
         replay.localRow = -1;

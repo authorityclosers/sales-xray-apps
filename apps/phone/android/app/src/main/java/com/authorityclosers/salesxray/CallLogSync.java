@@ -753,14 +753,15 @@ final class CallLogSync {
         }
     }
 
-    static void expireIndex(Context c) {
+    static boolean expireIndex(Context c) {
         synchronized (SCOPE_LOCK) {
             SharedPreferences p = prefs(c);
-            if (!p.contains(LeadIndex.KEY)) return;
+            if (!p.contains(LeadIndex.KEY)) return true;
             try {
-                if (!LeadIndex.expired(new JSONObject(p.getString(LeadIndex.KEY, "{}")))) return;
+                if (!LeadIndex.expired(c, new JSONObject(p.getString(LeadIndex.KEY, "{}")))) return false;
             } catch (JSONException invalid) { /* Discard unreadable entries too. */ }
-            p.edit().remove(LeadIndex.KEY).commit();
+            if (p.edit().remove(LeadIndex.KEY).commit()) return true;
+            return p.edit().remove(LeadIndex.KEY).putLong("index_retired", System.currentTimeMillis()).commit();
         }
     }
 
@@ -786,7 +787,7 @@ final class CallLogSync {
         observeCookies(c, CompanySession.token(c));
         if (!hasHistoryAccess(c) || !prefs(c).contains(SESSION)) return 0;
         expireIndex(c);
-        LeadIndex local = LeadIndex.open(prefs(c), scope);
+        LeadIndex local = LeadIndex.open(c, scope);
         if (local == null || !active(c, scope, epoch)) return 0;
         return sync(c, 0, source, new Response(200, local.snapshot.toString()), scope, epoch, local);
     }
@@ -818,7 +819,7 @@ final class CallLogSync {
             leads = new LeadBook(json);
             if (local == null && !BuildConfig.DIRECT) {
                 String cache = null;
-                try { cache = LeadIndex.build(scope, leads.since, hours); }
+                try { cache = LeadIndex.build(context, scope, leads.since, hours); }
                 catch (Exception unavailable) { /* Online matching still works without secure storage. */ }
                 synchronized (SCOPE_LOCK) {
                     if (!checkpoint(context, scope, epoch, prefs.edit().putString(LeadIndex.KEY, cache))) return 0;
@@ -985,6 +986,7 @@ final class CallLogSync {
                 String key = BuildConfig.DIRECT ? CallLogRules.key(cursor.getString(1)) : CaptureRules.canonicalPhone(cursor.getString(1));
                 // A number that is not a lead's never leaves the phone. A real
                 // conversation with one is kept here to offer "Save as lead?".
+                if (local != null && LeadIndex.expired(context, local.snapshot)) { expireIndex(context); return 0; }
                 String number = local == null ? leads.match(cursor.getString(1), date) : local.match(cursor.getString(1), date);
                 if (number == null) {
                     // A row read before (a look back) was already offered as "Save as lead?" once.
@@ -1058,6 +1060,7 @@ final class CallLogSync {
         if (source.cancellation.isCanceled()) return 0;
         if (local == null) staged.remove(PROVISIONAL);
         if (rows < MAX_ROWS) staged.putLong(LOCAL_ID, observed);
+        if (local != null && LeadIndex.expired(context, local.snapshot)) { expireIndex(context); return 0; }
         if (!checkpoint(context, scope, epoch, staged)) return state(context, epoch, "error");
         if (local != null) return calls.size();
         // Re-check the current authenticated lead book for EVERY replay. An old lead number or

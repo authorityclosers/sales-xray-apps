@@ -59,8 +59,10 @@ final class LeadIndex {
         return !canonical.isEmpty() && start > 0 && date >= start ? canonical : null;
     }
 
-    static String build(String scope, Map<String, Long> numbers, JSONObject hours) throws Exception {
-        JSONObject data = new JSONObject().put("scope", scope).put("salt", UUID.randomUUID().toString())
+    static String build(Context c, String scope, Map<String, Long> numbers, JSONObject hours) throws Exception {
+        int boot = CallLogSync.boot(c);
+        if (boot < 0) return null;
+        JSONObject data = new JSONObject().put("boot", boot).put("scope", scope).put("salt", UUID.randomUUID().toString())
             .put("tags", new JSONObject()).put("time", System.currentTimeMillis()).put("elapsed", SystemClock.elapsedRealtime())
             .put("person_id", scope.substring(scope.indexOf(':') + 1)).put("numbers", new JSONArray()).put("work_hours", hours);
         LeadIndex index = new LeadIndex(data);
@@ -70,17 +72,17 @@ final class LeadIndex {
     }
 
     static boolean valid(long at, long now, long elapsed, long uptime) {
-        return at > 0 && now >= at && now - at < TTL && (uptime < elapsed || uptime - elapsed < TTL);
+        return at > 0 && now >= at && now - at < TTL && elapsed >= 0 && uptime >= elapsed && uptime - elapsed < TTL;
     }
 
-    static boolean expired(JSONObject data) {
-        return !valid(data.optLong("time"), System.currentTimeMillis(), data.optLong("elapsed"), SystemClock.elapsedRealtime());
+    static boolean expired(Context c, JSONObject data) {
+        return data.optInt("boot", -1) < 0 || data.optInt("boot") != CallLogSync.boot(c) || !valid(data.optLong("time"), System.currentTimeMillis(), data.optLong("elapsed"), SystemClock.elapsedRealtime());
     }
 
-    static LeadIndex open(SharedPreferences p, String scope) {
+    static LeadIndex open(Context c, String scope) {
         try {
-            JSONObject data = new JSONObject(p.getString(KEY, "{}"));
-            if (!scope.equals(data.getString("scope")) || expired(data)) return null;
+            JSONObject data = new JSONObject(CallLogSync.prefs(c).getString(KEY, "{}"));
+            if (!scope.equals(data.getString("scope")) || expired(c, data)) return null;
             return new LeadIndex(data);
         } catch (Exception unavailable) { return null; }
     }

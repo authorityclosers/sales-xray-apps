@@ -62,6 +62,7 @@ adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 journey twoHundredLeadCallsAndOneHundredOthers
 journey twoPeopleAndSignOut
 journey confirmedCallsAndNewSignIn
+journey localBookUsesThisBoot
 journey localChangeAndOfflineCall
 adb reboot
 sleep 6

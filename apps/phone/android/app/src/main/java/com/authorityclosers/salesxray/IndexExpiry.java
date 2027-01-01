@@ -10,7 +10,6 @@ public final class IndexExpiry extends Worker {
     public IndexExpiry(@NonNull Context context, @NonNull WorkerParameters params) { super(context, params); }
 
     @NonNull @Override public Result doWork() {
-        CallLogSync.expireIndex(getApplicationContext());
-        return Result.success();
+        return CallLogSync.expireIndex(getApplicationContext()) ? Result.success() : Result.retry();
     }
 }
