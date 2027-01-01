@@ -96,6 +96,8 @@ jobs:
         run: npx cap sync ios
       - name: Check the plists
         run: plutil -lint ios/App/App/Info.plist ios/App/App/PrivacyInfo.xcprivacy
+      - name: Check iPhone copy and privacy declarations
+        run: node --test ios/rules-check/listing.test.mjs ../../scripts/ios-privacy.test.mjs
       - name: Check signing setup for upload
         if: inputs.testflight && github.ref == 'refs/heads/main'
         id: apple
