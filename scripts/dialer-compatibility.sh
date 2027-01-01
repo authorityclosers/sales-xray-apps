@@ -48,8 +48,15 @@ else
   exercise below ProviderTest#updatePage
   grep -E 'Current WebView package .* 96\.' "$frames/below/provider.txt" || status=1
   provider 20d965d43b2be06ca8df5889d83361145ad927c7 b07ba357223b3a3b6dc3f9ec1ae34853475ff218
+  exercise shell ProviderTest#updatePage
+  grep -E 'Current WebView package .* 97\.' "$frames/shell/provider.txt" || status=1
+  # The AndroidX document-start interface also requires the versioned provider feature.
+  provider 4a1b767e6ed756456c6d7ffbd6c2395f101e601e 2bec0e7214c4aefa3c4d6318382180b7736804c5
+  exercise beforeBridge ProviderTest#updatePage
+  grep -E 'Current WebView package .* 100\.' "$frames/beforeBridge/provider.txt" || status=1
+  provider d87ab7af6a94f073acfea01933c03683db20da69 bff9b24b50c2aeec7f975025777048021f6b3911
   exercise minimum ScreenMatrixTest#firstFrame
-  grep -E 'Current WebView package .* 97\.' "$frames/minimum/provider.txt" || status=1
+  grep -E 'Current WebView package .* 101\.' "$frames/minimum/provider.txt" || status=1
   exercise lead RotationTest#turn
 fi
 if adb logcat -b crash -d | grep -F 'osers.salesxray'; then status=1; fi

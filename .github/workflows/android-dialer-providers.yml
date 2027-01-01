@@ -1,0 +1,53 @@
+name: Android WebView compatibility
+on:
+  push:
+    branches: [feat/company-dialer-providers]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 29, scenario: providers, batch: 1 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53177184980
+          name: paired-test
+          path: apps/phone/pair
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check installed compatibility
+        working-directory: apps/phone
+        env:
+          BATCH: ${{ matrix.batch }}
+          API: ${{ matrix.api }}
+          NIGHT: "yes"
+          SCENARIO: ${{ matrix.scenario }}
+          FONT: "1.0"
+          SIZE: 720x1280
+          DPI: "320"
+        run: |
+          echo "5a329ccebe16256e6ad6ddde27538d373cabbebcb239e47f34508a8eb200a690  pair/app.apk" | sha256sum -c -
+          echo "8649b021841e3f4ad9b127e485ee4569d1cba5a965a9294246f1fe389796e90b  pair/test.apk" | sha256sum -c -
+          bash ../../scripts/dialer-compatibility.sh
+      - name: Keep emulator observations
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ matrix.scenario }}-${{ matrix.batch }}
+          path: apps/phone/real-screens/
+          if-no-files-found: error
+          retention-days: 7
