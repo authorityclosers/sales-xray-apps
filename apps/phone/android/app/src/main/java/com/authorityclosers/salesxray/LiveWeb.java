@@ -404,11 +404,7 @@ final class LiveWeb {
     // ---- Network ----
 
     private String userAgent() {
-        try {
-            return "SalesXrayApp/" + context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName + " live-web";
-        } catch (Exception error) {
-            return "SalesXrayApp live-web";
-        }
+        return AppUserAgent.current() + " live-web";
     }
 
     private HttpURLConnection open(String address) throws IOException {

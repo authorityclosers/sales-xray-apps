@@ -41,6 +41,11 @@
     });
   }
 
+  window.SXPhone.callLogSignOut = function (args) { return call("callLogSignOut", args || {}); };
+  window.SXPhone.callLogHealth = function () { return call("callLogHealth"); };
+  window.SXPhone.chooseSim = function (id) { return call("chooseSim", { id: id }); };
+  window.SXPhone.checkCallsNow = function () { return call("checkCallsNow"); };
+
   var SENT_KEY = "sx.phone.sent";
   var SEEN_KEY = "sx.phone.seen";
   var PICK_KEY = "sx.phone.pick";

@@ -64,6 +64,17 @@ final class PhoneSetup {
         String family = family();
         boolean autostartNeeded = CallLogRules.hasAutostart(family);
         // Which dialer records, where it saves, and whether it's on (19 Oct: check, don't ask).
+        if (!BuildConfig.DIRECT) {
+            try {
+                checks.put("callLog", CallLogSync.isOn(context)).put("calls", CallLogSync.hasAccess(context))
+                    .put("notifications", notificationsAllowed(context)).put("battery", batteryUnrestricted(context))
+                    .put("autostart", !autostartNeeded || prefs.getBoolean(AUTOSTART, false));
+                status.put("checks", checks).put("family", family).put("autostartNeeded", autostartNeeded)
+                    .put("device", CallLogSync.deviceId(context)).put("callLogSupported", CallLogSync.supported(context))
+                    .put("store", Permissions.store(context));
+            } catch (JSONException ignored) {}
+            return status;
+        }
         JSONObject recorder = RecorderProfile.status(context);
         // On Xiaomi the recordings folder stays hidden until All files access is allowed (#49).
         boolean needsAllFiles = recorder.optBoolean("needsAllFiles");
@@ -152,6 +163,7 @@ final class PhoneSetup {
      */
     static String screen(Activity activity, String what) {
         String app = activity.getPackageName();
+        if (!BuildConfig.DIRECT && ("recorder".equals(what) || "allFiles".equals(what) || "truecaller".equals(what))) return null;
         switch (what) {
             case "battery": {
                 // Bug 147: the Play build can't ask Android's question, which then closes before it shows.

@@ -11,6 +11,7 @@ public class CaptureNetWorker extends Worker {
     static final long IDLE_MS = 5_000L;
     public CaptureNetWorker(@NonNull Context c, @NonNull WorkerParameters p) { super(c, p); }
     @NonNull public Result doWork() {
+        if (!BuildConfig.DIRECT) return Result.success();
         long end = SystemClock.elapsedRealtime() + HOLD_MS, idle = 0;
         while (!isStopped() && SystemClock.elapsedRealtime() < end) {
             long now = SystemClock.elapsedRealtime();

@@ -106,14 +106,14 @@ public class CallLogRulesTest {
 
     @Test
     public void onlyTheWorkSimCounts() {
-        assertTrue(CallLogRules.onWorkSim("8991-2", "", ""));
+        assertFalse(CallLogRules.onWorkSim("8991-2", "", ""));
         assertTrue(CallLogRules.onWorkSim("8991-2", "8991-2", "3"));
         assertTrue(CallLogRules.onWorkSim("3", "8991-2", "3"));
         assertFalse(CallLogRules.onWorkSim("8991-1", "8991-2", "3"));
         assertFalse(CallLogRules.onWorkSim("1", "8991-2", ""));
-        // A row that names no SIM is kept: it is a lead's number either way.
-        assertTrue(CallLogRules.onWorkSim("", "8991-2", "3"));
-        assertTrue(CallLogRules.onWorkSim(null, "8991-2", "3"));
+        // An unknown account cannot prove this was the selected SIM.
+        assertFalse(CallLogRules.onWorkSim("", "8991-2", "3"));
+        assertFalse(CallLogRules.onWorkSim(null, "8991-2", "3"));
     }
 
     @Test
@@ -294,4 +294,13 @@ public class CallLogRulesTest {
         // Never stuck: it always moves past where it started.
         assertEquals(last + 1, CallLogRules.deepNext(last, 600, 600, last, since));
     }
+
+    @Test
+    public void aRefusalIsToldFromASignOutAndAPoorConnection() {
+        assertEquals("signed_out", CallLogRules.failure(401));
+        for (int code : new int[] { 403, 404, 410, 426 }) assertEquals("refused", CallLogRules.failure(code));
+        for (int code : new int[] { 0, -1 }) assertEquals("offline", CallLogRules.failure(code));
+        for (int code : new int[] { 409, 422, 429, 500, 503 }) assertEquals("error", CallLogRules.failure(code));
+    }
+
 }

@@ -11,6 +11,14 @@ import org.junit.Test;
 public class UserAgentRulesTest {
 
     @Test
+    public void companyTokenIsOptInAndSurvivesAnUnknownVersion() throws Exception {
+        assertEquals("SalesXrayApp/1.2", UserAgentRules.token("1.2", false));
+        assertEquals("SalesXrayApp/0.3 SalesXrayCompany/1", UserAgentRules.token(null, true));
+        String config = UserAgentRules.config("{}", UserAgentRules.token("1.2", true));
+        assertEquals("SalesXrayApp/1.2 SalesXrayCompany/1", new JSONObject(config).getString("appendUserAgent"));
+    }
+
+    @Test
     public void theTokenCarriesTheBuildsVersion() {
         assertEquals("SalesXrayApp/1.0.26", UserAgentRules.token("1.0.26"));
         assertEquals("SalesXrayApp/0.3.120", UserAgentRules.token("0.3.120"));

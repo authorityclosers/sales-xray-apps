@@ -22,40 +22,48 @@ Why necessary:
 > Sales XRay is a sales CRM. Signed-in company sellers may enable work-call logging after a
 > prominent disclosure. The app matches call history numbers against leads visible in the current
 > organisation workspace and sends only matching lead calls, with number, time, duration and
-> direction. This captures business calls made outside the app. Personal-workspace users cannot
-> enable this permission flow. Call history is not used to record audio, advertise or profile users.
+> direction. This captures business calls made outside the app. The permission does not enable
+> audio recording, advertising or user profiling.
 
-Corporate login gating:
-> Before asking Android for call-history permission, the app authenticates through its existing
-> signed-in WebView session and requires a current organisation membership from its own API.
-> The phone-book response identifies both organisation workspace and seller. Each background
-> sync obtains a fresh phone book before querying history. A changed workspace/person or a
-> failed membership check stops logging. Android permission alone never authorizes a sync.
+## Company access and matching
 
-Disclosure, shown before the runtime prompt:
-> Sales XRay reads call history only while you are signed in to an organisation workspace, to
-> log the number, time, duration and direction of calls with that workspace's leads. Other calls
-> are not uploaded. You can turn work-call logging off at any time.
+The phone verifies the signed-in seller and selected organisation on the configured server before
+showing the disclosure. It verifies the same account again after the Android prompt. A prior system
+grant alone cannot start logging. Two active lines require a work line choice on the phone.
+The phone uses the permitted line and time columns to present the options.
 
-Retention/deletion:
-> Uploaded call metadata follows the existing organisation CRM retention policy. Sellers can mark
-> eligible calls private using the existing call control; deletion follows the existing call/account
-> deletion process. The app's local pending recording jobs expire after three days. Local unknown
-> call offers are a pre-existing direct-build feature and must not be enabled in the Play build.
-> Audio retention is defined by the current upload terms, independently of call-log metadata.
+A provider change checks numbers locally against a keyed lead index usable for up to 24 hours.
+An offline match waits on the phone. With no current index, recovery depends on Android retaining
+the row. An authenticated check revalidates the seller, company, line and current lead book before
+sending. A separate health report carries the state, check time, waiting count and app version.
+The server receives no unrelated call records. The phone can remind the seller to log an outcome
+when an authenticated check confirms a call made from a lead.
 
-## 45-second declaration video
-0–8 s: launch and sign in to the fictional Example Sales organisation. Show organisation selection.
-8–15 s: Leads → Enable work-call logging. Pause on the full disclosure and seller's explicit action.
-15–22 s: show Android's READ_CALL_LOG permission prompt; the tester grants it personally.
-22–32 s: show a seeded call with fictional lead +1 202 555 0123 appearing on that lead, with time,
-duration and direction. Show a seeded non-lead call staying absent from CRM history.
-32–39 s: switch to Personal. Show that enablement is rejected and no permission prompt appears.
-39–45 s: return to the organisation; show Turn off and the existing call privacy/deletion controls.
-Do not describe this permission as a call recorder. Folder upload is a separate demonstration.
+## Native disclosure
 
-## Data safety changes
-Declare **Contacts → Contacts** (lead contact numbers and call history) collected for App functionality, optional,
-non-ephemeral, encrypted in transit, user-deletable through existing paths. Add audio entries only
-with the separate folder-upload feature (`auto-capture-compliance.md`). Reconcile the full app's
-existing provider/SDK declaration; do not mark the whole app as collecting only these fields.
+**Log work calls?**
+
+> Sales XRay collects call history from your work SIM (number, time, length, in or out) to save calls with your company's leads, even when the app is closed or not in use. With two SIMs you then choose your work SIM. Until you choose, no call is saved or sent.
+>
+> These calls are sent to &lt;company&gt;. You, owners, administrators, sales managers and viewers can see them.
+>
+> Other calls are checked on this phone and never sent.
+
+The phone supplies the verified organisation name, a Privacy policy link and the actions
+**Log work calls** and **Not now**. When permission is needed, Android asks immediately after
+the affirmative action. Manual entry remains available.
+
+## Retention and controls
+
+Settings → Call logging stops automatic checks, clears the local index and discards waiting calls.
+Already saved calls follow the organisation's CRM retention and deletion controls. Explicit sign-out
+also closes the collection interval. An expired session pauses delivery. A verified account change
+excludes the intervening calls. The user can separately pick or share a file for manual attachment.
+
+## Demonstration
+
+1. Sign in with a company test account. Open setup and show the complete disclosure.
+2. Tap **Log work calls**, grant call history and select the work line if prompted.
+3. Show a test lead call appearing once with its time, duration and direction. Use an unrelated
+   test line and verify that no corresponding CRM call appears.
+4. Show the state and last check in Settings. Turn off logging and verify the saved call remains.

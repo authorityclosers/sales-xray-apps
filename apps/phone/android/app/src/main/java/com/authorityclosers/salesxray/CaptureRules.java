@@ -162,18 +162,21 @@ final class CaptureRules {
         return CONSENT;
     }
 
+    static String canonicalPhone(String raw) {
+        if (raw == null || !raw.trim().matches("[+]?[0-9 ().-]+")) return "";
+        String digits = CallLogRules.digits(raw);
+        boolean international = raw.trim().startsWith("+") || digits.startsWith("00");
+        if (digits.startsWith("00")) digits = digits.substring(2);
+        if (!international) {
+            if (digits.length() == 11 && digits.startsWith("0")) digits = digits.substring(1);
+            if (digits.length() == 10 || tollFree(digits)) digits = "91" + digits;
+        }
+        return digits.length() >= 10 && digits.length() <= 15 && !digits.startsWith("0") ? "+" + digits : "";
+    }
+
     static boolean samePhone(String raw, String lead) {
-        String a = raw.replaceAll("[^0-9]", "");
-        String b = lead.replaceAll("[^0-9]", "");
-        if (a.startsWith("00")) a = a.substring(2);
-        if (b.startsWith("00")) b = b.substring(2);
-        if (a.length() == 11 && a.startsWith("0")) a = a.substring(1);
-        if (b.length() == 11 && b.startsWith("0")) b = b.substring(1);
-        if (a.equals(b)) return a.length() >= 10;
-        // The dial pin, provider and lead book may each hold the national or +91 form.
-        // Eleven national digits are valid for Indian toll-free/shared-cost numbers.
-        return ((a.length() == 10 || tollFree(a)) && b.equals("91" + a))
-            || ((b.length() == 10 || tollFree(b)) && a.equals("91" + b));
+        String number = canonicalPhone(raw);
+        return !number.isEmpty() && number.equals(canonicalPhone(lead));
     }
 
     /** An Indian toll-free or shared-cost number's national digits (1800 or 1860, then 6 or 7 digits). */

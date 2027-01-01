@@ -5,6 +5,7 @@ import androidx.work.*;
 public class CaptureWatchWorker extends Worker {
     public CaptureWatchWorker(@NonNull Context c, @NonNull WorkerParameters p) { super(c, p); }
     @NonNull public Result doWork() {
+        if (!BuildConfig.DIRECT) return Result.success();
         Context c = getApplicationContext();
         if (!AutoCapture.prefs(c).getBoolean("on", false)) return Result.success();
         CaptureNet.begin();

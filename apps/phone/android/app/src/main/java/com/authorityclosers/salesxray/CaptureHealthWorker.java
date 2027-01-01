@@ -9,6 +9,7 @@ import androidx.work.WorkerParameters;
 public class CaptureHealthWorker extends Worker {
     public CaptureHealthWorker(@NonNull Context c, @NonNull WorkerParameters p) { super(c, p); }
     @NonNull @Override public Result doWork() {
+        if (!BuildConfig.DIRECT) return Result.success();
         try {
             CaptureHealth.report(getApplicationContext(), new CaptureApi(getApplicationContext()));
             return Result.success();

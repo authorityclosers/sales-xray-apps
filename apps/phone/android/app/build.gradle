@@ -4,7 +4,9 @@ apply plugin: 'com.google.firebase.crashlytics'
 android {
     namespace = "com.authorityclosers.salesxray"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures { buildConfig = true }
     defaultConfig {
+        buildConfigField "boolean", "DIRECT", "false"
         applicationId "com.authorityclosers.salesxray"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
@@ -42,6 +44,8 @@ android {
     flavorDimensions = ["store"]
     productFlavors {
         direct {
+            buildConfigField "boolean", "DIRECT", "true"
+            buildConfigField "boolean", "COMPANY", (project.findProperty("sxCompany") ?: "false").toBoolean().toString()
             dimension "store"
         }
         staging {
@@ -51,10 +55,12 @@ android {
             manifestPlaceholders = [appIcon: "@drawable/staging_icon", appRoundIcon: "@drawable/staging_icon", appLabel: "Sales XRay Staging"]
             resValue "string", "sx_self_package", "com.authorityclosers.salesxray.staging"
             resValue "string", "sx_store", "play"
+            buildConfigField "boolean", "COMPANY", "true"
         }
         play {
             dimension "store"
             resValue "string", "sx_store", "play"
+            buildConfigField "boolean", "COMPANY", "true"
         }
     }
     // Staging uses the Play permission/service overlay, never a fork of native code.
@@ -62,6 +68,7 @@ android {
         staging {
             manifest.srcFile 'src/play/AndroidManifest.xml'
             java.srcDir 'src/play/java'
+            assets.srcDir 'src/play/assets'
         }
     }
     signingConfigs {
@@ -119,7 +126,7 @@ dependencies {
     implementation "androidx.credentials:credentials:1.6.0"
     implementation "androidx.credentials:credentials-play-services-auth:1.6.0"
     implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"
-    implementation "com.facebook.android:facebook-login:18.3.0"
+    directImplementation "com.facebook.android:facebook-login:18.3.0"
     // Lead alerts. Firebase starts with settings Sales Xray sends at run time
     // (LeadAlerts.java), so no google-services.json is needed or kept here.
     implementation "com.google.firebase:firebase-messaging:24.1.2"

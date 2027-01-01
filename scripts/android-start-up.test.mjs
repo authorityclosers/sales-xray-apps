@@ -52,7 +52,9 @@ test("the Facebook SDK starts with sign-in, not with the app", () => {
     manifest,
     /<provider\s+android:name="com\.facebook\.internal\.FacebookInitProvider"[^>]*tools:node="remove"\s*\/>/,
   );
-  assert.match(java("NativeSignIn"), /FacebookSdk\.sdkInitialize\(/);
+  const direct = readFileSync(new URL("../direct/java/com/authorityclosers/salesxray/SocialLogin.java", main), "utf8");
+  assert.match(direct, /FacebookSdk\.sdkInitialize\(/);
+  assert.doesNotMatch(java("NativeSignIn"), /import com\.facebook/);
 });
 
 test("the screen reads its web copy on another thread while Capacitor creates the WebView", () => {

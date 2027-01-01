@@ -154,7 +154,7 @@ final class DeviceTelemetry {
      * background while the page may be closed; the next drain sends it.
      */
     static void captureScan(Context context, JSONObject fields) {
-        if (!on(context)) return;
+        if (!BuildConfig.DIRECT || !on(context)) return;
         JSONObject event = new JSONObject();
         try {
             event.put("name", "sx.capture_scan");
@@ -164,6 +164,8 @@ final class DeviceTelemetry {
     }
 
     static JSONObject drain(Context context) {
+        if (!BuildConfig.DIRECT && prefs(context).contains(CAPTURE_SCAN))
+            prefs(context).edit().remove(CAPTURE_SCAN).commit();
         JSONObject result = new JSONObject();
         JSONArray events = new JSONArray();
         if (on(context)) {
@@ -172,7 +174,7 @@ final class DeviceTelemetry {
             synchronized (LOCK) {
                 while (!EVENTS.isEmpty()) events.put(EVENTS.pollFirst());
             }
-            String scan = prefs(context).getString(CAPTURE_SCAN, null);
+            String scan = BuildConfig.DIRECT ? prefs(context).getString(CAPTURE_SCAN, null) : null;
             if (scan != null) {
                 prefs(context).edit().remove(CAPTURE_SCAN).apply();
                 try {
