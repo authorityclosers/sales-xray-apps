@@ -512,7 +512,7 @@ public class DialerUpdateTest {
         WebView current = web;
         if (!tracked) {
             test.runOnMainSync(() -> {
-                web = new WebView(app);
+                web = new WebView(activity);
                 web.getSettings().setJavaScriptEnabled(true);
                 web.getSettings().setDomStorageEnabled(true);
                 web.loadDataWithBaseURL(PREVIOUS + "/", "<body id=original>", "text/html", "UTF-8", null);
@@ -588,6 +588,13 @@ public class DialerUpdateTest {
         assertTrue(prefs("sx_local_copies").contains("previousOrigin"));
         assertEquals(7L, prefs("sx_local_copies").getLong("notice", 0));
         assertEquals("true", js("!window.SXUpgrade && !localStorage['sx-company:member:fixture:draft:lead']"));
+        // Choose on the first dashboard, before opening the test-only
+        // inspection WebView or replacing the seller's document.
+        waitFor("document.body.innerText.includes('Check your internet connection')");
+        String theme = queuedLegacy() ? "dark" : "light";
+        js("localStorage.setItem('sales-xray:theme','" + theme + "');"
+            + "window.dispatchEvent(new Event('sales-xray:theme-change'))");
+        assertTheme(theme);
         inspectEarlier(tracked, false);
         waitFor("SXPhone.callLogHealth().state==='unsupported'");
         waitFor("JSON.parse(localStorage.getItem('sx.last-access')).choices.selected_tenant_id==='fixture'");
@@ -617,17 +624,7 @@ public class DialerUpdateTest {
         js(PhoneBridge.delivery(SITE, oldPage, "{\"id\":\"stale\"}"));
         assertEquals("true", js("!replies.stale"));
         assertNull(LocalChoiceTest.find(test, "1 recording may not have been sent"));
-        // Wait for the page's initial settings before using its own preference
-        // notification. A direct Android change can race the first page effect.
-        waitFor("document.body.innerText.includes('Check your internet connection')");
-        String theme = queuedLegacy() ? "dark" : "light";
-        js("localStorage.setItem('sales-xray:theme','" + theme + "');"
-            + "window.dispatchEvent(new Event('sales-xray:theme-change'))");
-        waitFor("document.documentElement.dataset.theme==='" + theme + "'"
-            + " && matchMedia('(prefers-color-scheme: dark)').matches===" + queuedLegacy());
-        for (int i = 0; i < 100 && !theme.equals(NightMode.saved(activity)); i++) SystemClock.sleep(50);
-        assertEquals(theme, NightMode.saved(activity));
-        assertEquals(queuedLegacy(), NightMode.dark(activity));
+        assertTheme(theme);
         confirmedMember("member");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
         if (!tracked) {
@@ -661,6 +658,16 @@ public class DialerUpdateTest {
         assertEquals("true", js("sessionStorage.callCount==='1' && JSON.parse(sessionStorage.callRequests).length>="
             + (tracked ? 2 : 1) + " && JSON.parse(sessionStorage.callRequests).every(c=>c.command_id==='"
             + CALL_ID + "' && !('duration_seconds' in c))"));
+    }
+
+    private void assertTheme(String theme) throws Exception {
+        boolean dark = theme.equals("dark");
+        waitFor("document.documentElement.dataset.theme==='" + theme + "'"
+            + " && document.documentElement.style.colorScheme==='" + theme + "'");
+        for (int i = 0; i < 100 && !theme.equals(NightMode.saved(activity)); i++) SystemClock.sleep(50);
+        assertEquals(theme, NightMode.saved(activity));
+        assertEquals(dark, NightMode.dark(activity));
+        waitFor("matchMedia('(prefers-color-scheme: dark)').matches===" + dark);
     }
 
     private void localPrompt(boolean dark) throws Exception {
