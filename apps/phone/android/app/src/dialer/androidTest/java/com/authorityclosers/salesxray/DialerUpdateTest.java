@@ -472,7 +472,10 @@ public class DialerUpdateTest {
         js(PhoneBridge.delivery(SITE, oldPage, "{\"id\":\"stale\"}"));
         assertEquals("true", js("!replies.stale"));
         assertNull(LocalChoiceTest.find(test, "1 recording was not sent"));
-        test.runOnMainSync(() -> NightMode.set(activity, queuedLegacy() ? "dark" : "light"));
+        // Each new document restores the seller's page preference before painting.
+        String theme = queuedLegacy() ? "dark" : "light";
+        js("localStorage.setItem('sales-xray:theme','" + theme + "')");
+        test.runOnMainSync(() -> NightMode.set(activity, theme));
         waitFor("matchMedia('(prefers-color-scheme: dark)').matches===" + queuedLegacy());
         confirmedMember("member");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
@@ -514,6 +517,8 @@ public class DialerUpdateTest {
         assertNotNull(LocalChoiceTest.find(test, "1 recording was not sent"));
         SystemClock.sleep(500);
         assertEquals(dark, NightMode.dark(activity));
+        assertEquals("true", js("document.documentElement.dataset.theme==='" + (dark ? "dark" : "light")
+            + "' && matchMedia('(prefers-color-scheme: dark)').matches===" + dark));
         android.graphics.Bitmap frame = test.getUiAutomation().takeScreenshot();
         assertNotNull(frame);
         try (FileOutputStream stream = new FileOutputStream(new File(app.getExternalFilesDir(null), "choice.png"))) {
