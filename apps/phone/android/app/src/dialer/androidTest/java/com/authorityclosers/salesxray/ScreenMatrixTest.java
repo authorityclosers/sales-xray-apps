@@ -168,6 +168,13 @@ public class ScreenMatrixTest {
         feature("shell_lightbox_leads");
         step("04-leads", "location.pathname.startsWith('/leads') && document.body.innerText.includes('Amber Kite')");
         tap("Array.from(document.querySelectorAll('[aria-label=\"Open Amber Kite\"] span')).find(b=>b.getClientRects().length && b.textContent.trim()==='Amber Kite')");
+        String preview = "Array.from(document.querySelectorAll('button')).find(b=>b.getClientRects().length"
+            + " && b.innerText.trim()==='Open' && document.body.innerText.includes('Book the next call'))";
+        phone.waitFor("(" + CALL + ")?.getClientRects().length || (" + preview + ")");
+        if ("true".equals(phone.js("!!(" + preview + ")"))) {
+            capture("04-preview");
+            tap(preview);
+        }
         step("05-lead", CALL + "?.getClientRects().length && window.SXPhone && document.querySelector('[data-sx-feature=lead_log_call]')");
         roundTrip("06-dial", "07-return");
         feature("wrap_up_didnt_call");
