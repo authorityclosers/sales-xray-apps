@@ -84,6 +84,55 @@ enum CompanyPhone {
     })();
     """
 
+    // The company pages use same-site assets. Provider authentication runs
+    // separately in the system sheet. Apply before the first remote load.
+    static let contentRules = """
+    [
+      {"trigger":{"url-filter":".*","load-type":["third-party"]},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"/v1/telemetry"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"/(analytics|clarity|replay|tracking)/"},"action":{"type":"block"}}
+    ]
+    """
+
+    // Next also routes through the history API, without a WKNavigationAction.
+    static let navigation = """
+    (() => {
+      if (location.origin !== "https://app.salesxray.in") return;
+      const pages = new Set(\(SignInRules.pages.sorted()));
+      function allowed(raw) {
+        const url = new URL(raw, location.href);
+        return url.origin === location.origin && !url.username && !url.password &&
+          pages.has(url.pathname.replace(/[/]$/, '') || '/');
+      }
+      for (const key of ['pushState', 'replaceState']) {
+        const original = history[key];
+        history[key] = function(state, title, url) {
+          if (url != null && !allowed(url)) return;
+          return original.apply(this, arguments);
+        };
+      }
+      document.addEventListener('click', event => {
+        const link = event.target.closest?.('a[href]');
+        if (!link || allowed(link.href) || ['mailto:', 'tel:'].includes(link.protocol)) return;
+        if (link.origin === location.origin && /^[/]v1[/]auth[/](google|apple|facebook)[/]start$/.test(link.pathname)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }, true);
+      // Keep the compact view even if a workspace enables more website areas.
+      const fetchPage = window.fetch;
+      window.fetch = async function(input, options) {
+        const response = await fetchPage.call(this, input, options);
+        const url = new URL(input.url || input, location.href);
+        if (url.origin !== location.origin || url.pathname !== '/v1/me/company-access' || !response.ok)
+          return response;
+        const entry = await response.clone().json();
+        if (entry.expanded_areas !== true) return response;
+        entry.expanded_areas = false;
+        return new Response(JSON.stringify(entry), {status:response.status, headers:{'Content-Type':'application/json'}});
+      };
+    })();
+    """
+
     // No general message channel. The state is constant, so there are no change events.
     static let healthScript = """
     (() => {

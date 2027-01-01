@@ -34,7 +34,7 @@ enum SignInRules {
               url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { return false }
-        var route = parts.percentEncodedPath
+        var route = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
         if route.count > 1 && route.hasSuffix("/") { route.removeLast() }
         guard pages.contains(route), route != "/auth/complete" else { return false }
         let items = parts.queryItems ?? []

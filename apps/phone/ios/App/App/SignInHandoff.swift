@@ -16,7 +16,7 @@ final class MainViewController: CAPBridgeViewController {
             configuration.applicationNameForUserAgent, version: version
         )
         configuration.userContentController.addUserScript(WKUserScript(
-            source: CompanyPhone.healthScript, injectionTime: .atDocumentStart, forMainFrameOnly: true
+            source: CompanyPhone.healthScript + "\n" + CompanyPhone.navigation, injectionTime: .atDocumentStart, forMainFrameOnly: true
         ))
         configuration.userContentController.addUserScript(WKUserScript(
             source: CompanyPhone.settings, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
@@ -130,6 +130,46 @@ final class QuietCancelledLoads: NSObject, WKNavigationDelegate {
         self.phone = phone
         self.inner = inner
         super.init()
+    }
+
+    private var protectedLoads = false
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url, action.targetFrame?.isMainFrame != false else {
+            decisionHandler(.cancel)
+            return
+        }
+        if url.scheme == "capacitor" && url.host == "localhost" && url.path == "/offline.html" {
+            decisionHandler(.allow)
+            return
+        }
+        if action.navigationType == .linkActivated, url.scheme == "mailto" || url.scheme == "tel" {
+            decisionHandler(.cancel)
+            UIApplication.shared.open(url)
+            return
+        }
+        guard SignInRules.allowsNavigation(url) else { decisionHandler(.cancel); return }
+        if action.targetFrame == nil {
+            decisionHandler(.cancel)
+            webView.load(action.request)
+            return
+        }
+        let proceed = {
+            self.inner.webView?(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
+        }
+        if protectedLoads { _ = proceed(); return }
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "company-phone",
+            encodedContentRuleList: CompanyPhone.contentRules) { rules, _ in
+            guard let rules else {
+                decisionHandler(.cancel)
+                webView.loadHTMLString("<p>Couldn’t open the app. Close it and try again.</p>", baseURL: nil)
+                return
+            }
+            webView.configuration.userContentController.add(rules)
+            self.protectedLoads = true
+            _ = proceed()
+        }
     }
 
     #if targetEnvironment(simulator)
