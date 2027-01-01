@@ -34,6 +34,10 @@ public class ScreenMatrixTest {
     private void start() throws Exception {
         assertTrue(dir.isDirectory() || dir.mkdirs());
         phone.launch();
+        if (app.getPackageName().endsWith(".demo")) {
+            phone.waitFor("window.offlineDemo");
+            return;
+        }
         String script = phone.fixture("company.js").replace("MEMBER", "member") + "\n" + phone.fixture("pictures.js");
         runner.runOnMainSync(() -> WebViewCompat.addDocumentStartJavaScript(phone.web, script,
             Collections.singleton("https://app.salesxray.in")));
@@ -63,7 +67,7 @@ public class ScreenMatrixTest {
     }
 
     private void feature(String name) throws Exception {
-        tap("document.querySelector('[data-sx-feature=" + name + "]')");
+        tap("Array.from(document.querySelectorAll('[data-sx-feature=" + name + "]')).find(b=>b.getClientRects().length)");
     }
 
     private void back() {
@@ -120,10 +124,10 @@ public class ScreenMatrixTest {
         phone.js("document.getElementById('own-password').value=crypto.randomUUID()");
         feature("company_sign_in");
         step("03-calls", "document.querySelectorAll('article time').length===2 && document.body.innerText.includes('Saved to leads')");
-        phone.page("/leads/");
+        feature("shell_lightbox_leads");
         step("04-leads", "location.pathname.startsWith('/leads') && document.body.innerText.includes('Amber Kite')");
-        phone.page(LEAD);
-        step("05-lead", CALL + "?.getClientRects().length && window.SXPhone");
+        tap("Array.from(document.querySelectorAll('[aria-label=\"Open Amber Kite\"]')).find(b=>b.getClientRects().length)");
+        step("05-lead", CALL + "?.getClientRects().length && window.SXPhone && document.querySelector('[data-sx-feature=lead_log_call]')");
         roundTrip("06-dial", "07-return");
         feature("wrap_up_didnt_call");
         step("08-cancel", PROMPT + "===0 && writes.length===0 && " + CALL);
@@ -136,5 +140,19 @@ public class ScreenMatrixTest {
             + " && writes[1].body.connected && writes[1].body.stage==='follow_up' && Date.parse(writes[1].body.follow_up_at)>Date.now()");
         feature("wrap_up_back");
         step("13-follow-up", PROMPT + "===0 && " + CALL + " && /follow.up/i.test(document.body.innerText)");
+
+        feature("lead_log_call");
+        step("14-manual", "document.querySelector('[data-sx-feature=wrap_up_no_answer]')");
+        feature("wrap_up_no_answer");
+        step("15-recorded", "writes.length===3 && writes[2].path.endsWith('/dispose') && writes[2].body.connected===false"
+            + " && document.querySelector('[data-sx-feature=wrap_up_back]')");
+        feature("wrap_up_back");
+        phone.waitFor(PROMPT + "===0 && " + CALL);
+        back();
+        step("16-back", "document.querySelector('[aria-label=\"Open Amber Kite\"]') && !document.querySelector('[data-sx-feature=lead_log_call]')");
+        feature("shell_lightbox_account_and_log_out");
+        step("17-account", "document.querySelector('[data-sx-feature=shell_settings_menu_sign_out]')");
+        feature("shell_settings_menu_sign_out");
+        step("18-signed-out", "!sessionStorage.getItem('picture-session') && " + LOGIN);
     }
 }

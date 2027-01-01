@@ -39,5 +39,16 @@ status=0
 timeout 420 adb shell am instrument -w -e class "$package.ScreenMatrixTest#journey" \
   "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$result" || status=$?
 adb pull "/sdcard/Android/data/$package/files/real-screens/." real-screens/
-test "$status" = 0
-grep -q '^OK (1 test)' "$result"
+test "$status" = 0 || status=1
+grep -q '^OK (1 test)' "$result" || status=1
+
+if [ -s device/demo.apk ]; then
+  adb install device/demo.apk
+  adb install device/test.apk
+  timeout 420 adb shell am instrument -w "$package.demo.test/$package.ScreenRunner" | tee real-screens/device.txt || status=$?
+  mkdir real-screens/demo
+  adb pull "/sdcard/Android/data/$package.demo/files/real-screens/." real-screens/demo/
+  test "$status" = 0
+  grep -q '^OK (1 test)' real-screens/device.txt
+fi
+exit "$status"

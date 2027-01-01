@@ -42,6 +42,10 @@
       sessionStorage.setItem("picture-session", "active");
       return json({ authenticated: true });
     }
+    if (path === "/v1/auth/logout") {
+      sessionStorage.removeItem("picture-session");
+      return new Response(null, { status: 204 });
+    }
     if (!sessionStorage.getItem("picture-session")) return json({}, 401);
     if (path === "/v1/me/workspaces" || path === "/v1/me/sales-xray-workspaces") {
       const data = await (await fallback(input, options)).json();
@@ -66,7 +70,9 @@
       lead.revision++;
       if (path.endsWith("/dispose")) {
         Object.assign(lead, { stage: body.stage, stage_label: "Follow-up", next_action_at: body.follow_up_at,
-          why: "Call back", why_kind: "later", last_result: "connected", last_result_label: "Connected" });
+          why: "Call back", why_kind: "later", last_result: body.connected ? "connected" : "unanswered",
+          last_result_label: body.connected ? "Connected" : "Not connected",
+          connected_calls: (lead.connected_calls || 0) + Number(body.connected) });
         detail.events.unshift({ kind: "result", at: at(0), actor_name: "Seller", stage: lead.stage,
           stage_label: lead.stage_label, connected: body.connected, next_action_at: body.follow_up_at });
       } else {

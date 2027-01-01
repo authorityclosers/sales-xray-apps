@@ -80,6 +80,37 @@ jobs:
           cp app/build/outputs/bundle/playRelease/app-play-release.aab ../proof/
           bash ../../../scripts/check-play-bundle.sh ../proof/app-play-release.aab ../proof --no-call-log
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify ../proof/universal.apk
+      - name: Prepare offline device pair
+        if: matrix.id == 'a15-small'
+        working-directory: apps/phone/android
+        env:
+          SX_VERSION_CODE: "100219"
+          SX_VERSION_NAME: "1.0.219"
+        run: |
+          python3 ../../../scripts/dialer-demo.py prepare
+          ./gradlew --no-daemon -PsxDialer -PsxDemo :app:assemblePlayDemo :app:assemblePlayDemoAndroidTest
+          mkdir ../device
+          cp app/build/outputs/apk/play/demo/app-play-demo.apk ../device/demo.apk
+          cp app/build/outputs/apk/androidTest/play/demo/app-play-demo-androidTest.apk ../device/test.apk
+          python3 ../../../scripts/dialer-demo.py verify > ../device/checks.txt
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          for apk in ../device/*.apk; do
+            "${tools}apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256' >> ../device/checks.txt
+            "${tools}aapt" dump badging "$apk" | grep -E '^package:|^uses-permission:' >> ../device/checks.txt
+          done
+          test "$(grep 'certificate SHA-256' ../device/checks.txt | sort -u | wc -l)" = 1
+          "${tools}aapt" dump badging ../device/demo.apk > "$RUNNER_TEMP/demo.txt"
+          grep -F "package: name='com.authorityclosers.salesxray.demo'" "$RUNNER_TEMP/demo.txt"
+          ! grep -E 'INTERNET|READ_CALL_LOG|WRITE_CALL_LOG|RECORD_AUDIO' "$RUNNER_TEMP/demo.txt" || exit 1
+          (cd ../device && sha256sum *.apk > SHA256SUMS)
+      - name: Keep device inputs
+        if: matrix.id == 'a15-small'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: device-inputs
+          path: apps/phone/device/
+          if-no-files-found: error
+          retention-days: 7
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
