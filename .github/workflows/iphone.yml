@@ -25,6 +25,54 @@ env:
   VERSION: 1.0.${{ github.run_number }}
 
 jobs:
+  company:
+    if: ${{ !inputs.testflight }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/phone
+    steps:
+      - name: Check out the phone and prior versions
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out company pages
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: authorityclosers/authority-closers-platform
+          ref: feat/company-app
+          path: platform
+          persist-credentials: false
+      - name: Node 24
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Check company features and build the unchanged pages
+        working-directory: platform
+        run: |
+          git rev-parse HEAD
+          python3 ../apps/phone/ios/company-check/web-check.py .
+          corepack enable
+          corepack prepare pnpm@11.19.0 --activate
+          pnpm install --frozen-lockfile --filter "@ac/sales-xray-web..."
+          AC_SALES_XRAY_STATIC_PREVIEW=1 NEXT_TELEMETRY_DISABLED=1 pnpm --filter @ac/sales-xray-web build
+      - name: Check the installed pages and both updates
+        run: |
+          python3 -m venv "$RUNNER_TEMP/image-check"
+          source "$RUNNER_TEMP/image-check/bin/activate"
+          python3 -m pip install --disable-pip-version-check pillow
+          bash ios/company-check/run.sh
+      - name: Keep original simulator images
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: real-screens
+          path: apps/phone/real-screens/*.png
+          retention-days: 7
+          if-no-files-found: error
+
   simulator:
     if: ${{ !inputs.testflight }}
     runs-on: xcode-27

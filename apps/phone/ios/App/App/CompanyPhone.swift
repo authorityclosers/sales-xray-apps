@@ -70,7 +70,13 @@ enum CompanyPhone {
         input.style.cssText = 'flex:none;width:28px;height:28px;accent-color:var(--sx-accent-ink)';
         input.disabled = true;
         label.append(input, document.createTextNode('\(explanation)'));
-        title.after(label);
+        const card = document.querySelector('main aside[aria-label="Logging a call"] p');
+        if (card) {
+          card.style.display = 'block';
+          card.replaceChildren(label, document.createTextNode('You can also open a lead and choose Log a call.'));
+        } else {
+          title.after(label);
+        }
         const show = value => { input.checked = value === true; input.disabled = value == null; };
         input.onchange = async event => {
           if (!event.isTrusted) return;
