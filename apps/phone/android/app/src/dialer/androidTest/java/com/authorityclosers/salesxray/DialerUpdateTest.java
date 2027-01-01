@@ -242,4 +242,119 @@ public class DialerUpdateTest {
         assertEquals("0", js("writes.length"));
         assertEquals("[]", prefs("sx_lead_dials").getString("rows", ""));
     }
+
+    private String fixture(String name) throws Exception {
+        try (InputStream file = test.getContext().getAssets().open(name)) {
+            return new Scanner(file, "UTF-8").useDelimiter("\\A").next();
+        }
+    }
+
+    private void page(String route) {
+        test.runOnMainSync(() -> web.loadUrl(SITE + route));
+    }
+
+    private void click(String feature) throws Exception {
+        String node = "document.querySelector('[data-sx-feature=" + feature + "]')";
+        waitFor(node + "?.getClientRects().length && !" + node + ".disabled");
+        js(node + ".click()");
+    }
+
+    private void picture(String name, String ready) throws Exception {
+        android.util.Log.i("DialerPictures", "Waiting for " + name);
+        if (ready != null) {
+            waitFor(ready);
+            js("window.frameReady=false;document.fonts.ready.then(()=>requestAnimationFrame(()=>"
+                + "requestAnimationFrame(()=>window.frameReady=true)))");
+            waitFor("window.frameReady");
+            SystemClock.sleep(1500);
+            waitFor(ready);
+            assertTrue(MainActivity.inFront);
+        } else {
+            String dialer = app.getSystemService(android.telecom.TelecomManager.class).getDefaultDialerPackage();
+            assertNotNull(dialer);
+            boolean focused = false;
+            for (int i = 0; i < 60; i++) {
+                android.view.accessibility.AccessibilityNodeInfo root = test.getUiAutomation().getRootInActiveWindow();
+                if (root != null && dialer.equals(root.getPackageName())) {
+                    focused = true;
+                    break;
+                }
+                SystemClock.sleep(200);
+            }
+            assertTrue("System dialer focused", focused);
+            SystemClock.sleep(1800);
+        }
+        android.graphics.Bitmap frame = test.getUiAutomation().takeScreenshot();
+        assertNotNull(name, frame);
+        File dir = new File(app.getExternalFilesDir(null), "real-screens");
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        File png = new File(dir, name + ".png");
+        try (java.io.FileOutputStream stream = new java.io.FileOutputStream(png)) {
+            assertTrue(frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream));
+        } finally {
+            frame.recycle();
+        }
+        android.util.Log.i("DialerPictures", name + " bytes=" + png.length());
+        assertTrue(name, png.length() >= 30 * 1024);
+        android.graphics.Bitmap saved = android.graphics.BitmapFactory.decodeFile(png.getPath());
+        try {
+            assertEquals(1080, saved.getWidth());
+            assertEquals(2400, saved.getHeight());
+            int first = saved.getPixel(0, 0);
+            int[] row = new int[1080];
+            for (int y = 0; y < 2400; y++) {
+                saved.getPixels(row, 0, row.length, 0, y, row.length, 1);
+                for (int pixel : row) if (pixel != first) return;
+            }
+            fail("Single colour: " + name);
+        } finally {
+            saved.recycle();
+        }
+    }
+
+    @Test public void pictures() throws Exception {
+        assertEquals(34, android.os.Build.VERSION.SDK_INT);
+        assertEquals("en", java.util.Locale.getDefault().getLanguage());
+        launch();
+        String script = fixture("company.js").replace("MEMBER", "member") + "\n" + fixture("pictures.js");
+        test.runOnMainSync(() -> WebViewCompat.addDocumentStartJavaScript(web, script, Collections.singleton(SITE)));
+        page("/dashboard/");
+        picture("01-sign-in", "window.writes && document.getElementById('company-login')"
+            + " && !matchMedia('(prefers-color-scheme: dark)').matches");
+        js("document.getElementById('company-login').value='seller';"
+            + "document.getElementById('company-password').value=crypto.randomUUID()");
+        click("company_sign_in");
+        picture("02-company-login", "document.getElementById('own-password') && document.body.innerText.includes('Choose your own password')");
+        js("document.getElementById('own-password').value=crypto.randomUUID()");
+        click("company_sign_in");
+        picture("03-calls", "document.querySelectorAll('article time').length===2 && document.body.innerText.includes('Saved to leads')");
+        page("/leads/");
+        picture("04-leads", "location.pathname.startsWith('/leads') && document.body.innerText.includes('Amber Kite')");
+        page("/leads/?lead=" + LEAD);
+        String call = "document.querySelector('[aria-label=\"Call Amber Kite\"]')";
+        picture("05-lead", call + "?.getClientRects().length && window.SXPhone");
+        IntentFilter filter = new IntentFilter(Intent.ACTION_DIAL);
+        filter.addDataScheme("tel");
+        Instrumentation.ActivityMonitor monitor = test.addMonitor(filter, null, false);
+        js(call + ".click()");
+        for (int i = 0; i < 100 && MainActivity.inFront; i++) SystemClock.sleep(100);
+        assertFalse(MainActivity.inFront);
+        assertEquals(1, monitor.getHits());
+        test.removeMonitor(monitor);
+        picture("06-dialer", null);
+        resume();
+        question();
+        picture("07-outcome", QUESTION + "===1 && document.body.innerText.includes('How did it go?')");
+        click("wrap_up_talked");
+        click("wrap_up_next_call-back");
+        picture("08-next-step", "document.querySelector('[data-sx-feature=wrap_up_next_call-back][aria-pressed=true]')");
+        js("Array.from(document.querySelectorAll('[data-after-call] button')).find(b=>b.innerText.trim()==='Save').click()");
+        waitFor("writes.length===2 && writes[0].path.endsWith('/calls/phone') && writes[1].path.endsWith('/dispose')"
+            + " && writes[1].body.connected && writes[1].body.stage==='follow_up' && Date.parse(writes[1].body.follow_up_at)>Date.now()");
+        click("wrap_up_back");
+        picture("09-saved-lead", QUESTION + "===0 && " + call + "?.getClientRects().length"
+            + " && !document.querySelector('[data-sx-feature=wrap_up_back]') && /follow.up/i.test(document.body.innerText)");
+        page("/settings/");
+        picture("10-settings", "location.pathname.startsWith('/settings') && document.body.innerText.includes('log the call by hand')");
+    }
 }

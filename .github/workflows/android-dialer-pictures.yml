@@ -1,0 +1,85 @@
+name: Android dialer pictures
+on:
+  push:
+    branches: [feat/company-dialer-pictures]
+permissions:
+  contents: read
+env:
+  HOME_REF: 42a554615d8fbbff465b08425f275526c310b3b9
+  DOOR_REF: 9209b39b87d7c4d8b723950c117aaeaf3e090613
+jobs:
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: apps/phone
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: authorityclosers/authority-closers-platform
+          ref: ${{ env.HOME_REF }}
+          path: platform
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Prepare phone
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx cap sync android
+      - name: Combine the pinned company pages
+        working-directory: platform
+        run: |
+          git fetch --no-tags --depth=1 origin "$DOOR_REF"
+          git fetch --no-tags --depth=1 origin e992ee7c546dc7b12a426740e2ce5111c1afe8ce
+          app=apps/sales-xray-web/app
+          door="$DOOR_REF"
+          git diff --exit-code HEAD "$door" -- "$app/company-app.ts" "$app/in-app.ts"
+          git diff --binary FETCH_HEAD "$door" -- apps/sales-xray-web ":!$app/company-app*" ":!$app/in-app.ts" ":!$app/apps/play-move-card.tsx" ":!$app/leads/native-phone.ts" | git apply --3way --index
+          git restore --source="$door" -- "$app/apps/play-move-card.tsx"
+          # Home already carries the same phoneHistory adapter plus its own guard.
+          diff <(git show "$door:$app/leads/native-phone.ts" | sed -n '/^export async function phoneHistory(/,/^}/p') <(sed -n '/^export async function phoneHistory(/,/^}/p' "$app/leads/native-phone.ts")
+      - name: Company web shell
+        run: |
+          node ../../scripts/dialer-web.mjs "$GITHUB_WORKSPACE/platform"
+          bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
+      - name: Build the app and instrumentation
+        working-directory: apps/phone/android
+        env:
+          SX_VERSION_CODE: "100219"
+          SX_VERSION_NAME: "1.0.219"
+        run: |
+          ./gradlew --no-daemon -PsxDialer :app:assemblePlayDebugAndroidTest bundlePlayRelease
+      - name: Verify bundle and derive installable test APK
+        working-directory: apps/phone/android
+        env:
+          BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
+        run: |
+          curl --retry 3 -fsSL -o "$BUNDLETOOL" https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo "2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  $BUNDLETOOL" | sha256sum -c -
+          mkdir -p ../proof
+          cp app/build/outputs/bundle/playRelease/app-play-release.aab ../proof/
+          bash ../../../scripts/check-play-bundle.sh ../proof/app-play-release.aab ../proof --no-call-log
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify ../proof/universal.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Capture Android 14 screens
+        run: |
+          (cd android && ./gradlew --stop)
+          bash ../../scripts/dialer-pictures.sh
+      - name: Keep original screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: real-screens
+          path: apps/phone/real-screens/*.png
+          if-no-files-found: error
+          retention-days: 7
