@@ -26,6 +26,14 @@ enum SignInRules {
         guard url.scheme == "https", url.host == "app.salesxray.in",
               url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
               !url.path.contains(".."), !url.path.contains("\\") else { return false }
+        if url.path == "/organisation/invites" {
+            guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  parts.percentEncodedPath == "/organisation/invites",
+                  let items = parts.queryItems, items.count == 1,
+                  items[0].name == "invite_id", let value = items[0].value,
+                  value.count == 36, UUID(uuidString: value) != nil else { return false }
+            return true
+        }
         return url.path == "/leads" || url.path.hasPrefix("/leads/") ||
             url.path == "/analysis" || url.path.hasPrefix("/analysis/") ||
             url.path == "/dashboard" || url.path == "/dashboard/"

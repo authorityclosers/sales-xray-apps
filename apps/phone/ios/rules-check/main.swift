@@ -62,6 +62,15 @@ for value in ["https://app.salesxray.in.evil.example/leads", "https://app-stagin
     check(!SignInRules.isAppLink(URL(string: value)!), "untrusted or unscoped link is refused")
 }
 
+let invite = "https://app.salesxray.in/organisation/invites"
+let link = invite + "?invite_id=" + flow
+check(SignInRules.isAppLink(URL(string: link)!), "a company invitation opens its own page")
+for url in [invite, invite + "?invite_id=invalid", link + "&next=elsewhere", link + "&invite_id=" + flow,
+            link + "#extra", link.replacingOccurrences(of: "https:", with: "http:"),
+            link.replacingOccurrences(of: "/invites", with: "/invites/other")] {
+    check(!SignInRules.isAppLink(URL(string: url)!), "only a single invitation ID is accepted")
+}
+
 let token = "SalesXrayApp/1.2.3 SalesXrayCompany/1"
 check(CompanyPhone.applicationName(nil, version: "1.2.3") == token, "company version from the build")
 check(CompanyPhone.applicationName("Mobile/1 SalesXrayApp/0.3 SalesXrayCompany/0", version: "1.2.3")
