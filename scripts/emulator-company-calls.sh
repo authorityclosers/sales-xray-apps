@@ -41,6 +41,7 @@ adb install -r "$outputs/play/debug/app-play-debug.apk"
 adb install -r "$outputs/androidTest/play/debug/app-play-debug-androidTest.apk"
 sleep 8
 journey previousConsent
+journey companyTelemetryAfterUpdate
 adb install -r "$outputs/play/debug/app-play-debug.apk"
 sleep 8
 journey renewedConsent

@@ -459,6 +459,18 @@ public class CompanyJourneyTest {
         return posted;
     }
 
+    @Test public void companyTelemetryAfterUpdate() throws Exception {
+        android.content.SharedPreferences p = c.getSharedPreferences("sx_telemetry", Context.MODE_PRIVATE);
+        assertTrue(DeviceTelemetry.on(c));
+        JSONObject fields = new JSONObject().put("media_calls_24h", 1).put("newest_age_s", 20);
+        JSONObject event = new JSONObject().put("name", "sx.capture_scan").put("fields", fields);
+        assertTrue(p.edit().putString("capture_scan", event.toString()).commit());
+        assertFalse(DeviceTelemetry.drain(c).toString().contains("sx.capture_scan"));
+        assertFalse(p.contains("capture_scan"));
+        DeviceTelemetry.captureScan(c, fields);
+        assertFalse(p.contains("capture_scan"));
+    }
+
     @Test public void previousConsent() throws Exception {
         assertEquals("0.3.2", BuildConfig.VERSION_NAME);
         assertTrue(CallLogSync.hasHistoryAccess(c));
