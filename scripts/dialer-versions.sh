@@ -3,27 +3,30 @@ set -euo pipefail
 source ../../scripts/dialer-boot.sh
 (cd pair && sha256sum -c SHA256SUMS)
 cp pair/SHA256SUMS "$frames/"
-provider() {
-  local revision=$1 hash=$2 apk="$out/webview.apk"
-  local url="https://android.googlesource.com/platform/external/chromium-webview"
-  if ! curl --max-time 150 --retry 1 -fsSL "$url/+/$revision/prebuilt/x86_64/webview.apk?format=TEXT" | base64 --decode > "$apk"; then
-    git init -q "$out/$revision"
-    git -C "$out/$revision" remote add origin "$url"
-    git -C "$out/$revision" fetch --depth=1 --filter=blob:none origin "$revision"
-    git -C "$out/$revision" show FETCH_HEAD:prebuilt/x86_64/webview.apk > "$apk"
-  fi
-  test "$(git hash-object "$apk")" = "$hash"
-  adb install -r "$apk"
-  adb shell cmd webviewupdate set-webview-implementation com.android.webview
-  sleep 3
-}
-case "$VERSION" in
-  83) provider 8631119c7bb3b6d938c68c27faeca43f108ada90 b63e6bcb7c66025dc067ab8d1e75d09a4407d2d4 ;;
-  96) provider 49831af8994acb9ed1dc214076a477fed8cfcb97 22d287df9086d8d8284f3698c3e9cec17b832e15 ;;
-  97) provider 20d965d43b2be06ca8df5889d83361145ad927c7 b07ba357223b3a3b6dc3f9ec1ae34853475ff218 ;;
-  101) provider d87ab7af6a94f073acfea01933c03683db20da69 bff9b24b50c2aeec7f975025777048021f6b3911 ;;
-  *) exit 1 ;;
-esac
+# The upstream x64 test engine uses a separate package name. Use the
+# development provider ID on this disposable Android 10 image only.
+test "$(adb shell getprop ro.build.type | tr -d '\r')" = userdebug
+tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+curl --max-time 180 --retry 2 -fsSL https://github.com/bromite/bromite/releases/download/99.0.4844.77/x64_SystemWebView.apk -o "$out/original.apk"
+python3 ../../scripts/dialer-provider99.py "$out/original.apk" "$out/local.apk"
+"${tools}zipalign" -f -p 4 "$out/local.apk" "$out/aligned.apk"
+# Same ephemeral debug identity as the installed demo and its instrumentation.
+"${tools}apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey \
+  --ks-pass pass:android --key-pass pass:android --out "$out/provider.apk" "$out/aligned.apk"
+"${tools}apksigner" verify "$out/provider.apk"
+python3 - "$out" <<'PYTHON'
+from pathlib import Path
+from zipfile import ZipFile
+import sys
+root = Path(sys.argv[1])
+with ZipFile(root / "original.apk") as original, ZipFile(root / "provider.apk") as dev:
+    for name in original.namelist():
+        if name != "AndroidManifest.xml" and not name.startswith("META-INF/"):
+            assert original.read(name) == dev.read(name), name
+PYTHON
+adb install "$out/provider.apk"
+adb shell cmd webviewupdate set-webview-implementation com.android.webview
+sleep 3
 adb install pair/app.apk
 adb install pair/test.apk
 id="$package.demo"

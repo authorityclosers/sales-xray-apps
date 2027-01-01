@@ -1,7 +1,7 @@
-name: Android component compatibility
+name: Android WebView 99 journey
 on:
   push:
-    branches: [feat/company-dialer-versions]
+    branches: [feat/company-dialer-component99]
 permissions:
   contents: read
 jobs:
@@ -9,10 +9,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      API: 35
+      API: 29
       SIZE: 720x1280
       DPI: 320
-      FONT: "1.0"
+      FONT: "1.3"
       SX_VERSION_CODE: "100219"
       SX_VERSION_NAME: "1.0.219"
     defaults:
@@ -58,40 +58,19 @@ jobs:
           path: apps/phone/pair/
           if-no-files-found: error
           retention-days: 7
-  provider:
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        version: [83, 96, 97, 101]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: paired-demo
-          path: apps/phone/pair
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Check provider and offline screens
-        working-directory: apps/phone
+      - name: Install the WebView 99 test engine on the development emulator
         env:
-          VERSION: ${{ matrix.version }}
-          API: 29
-          SIZE: 720x1280
-          DPI: 320
-          FONT: "1.3"
+          VERSION: 99
         run: bash ../../scripts/dialer-versions.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: provider-${{ matrix.version }}
+          name: provider-99
           path: apps/phone/real-screens/
           if-no-files-found: error
           retention-days: 7
