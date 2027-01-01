@@ -25,6 +25,7 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 
+adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
 adb shell svc data disable
 # A 360 dp wide phone without host Vulkan rendering during repeated WebView restarts.
@@ -35,6 +36,10 @@ adb logcat -b crash -c
 requested() { adb shell dumpsys package "$package" | sed -n '/requested permissions:/,/install permissions:/p'; }
 exercise() {
   local suite=${2:-DialerUpdateTest}
+  # A signed-out response correctly clears the last workspace. These fixtures
+  # require a disconnected phone until they supply their own company replies.
+  adb shell dumpsys connectivity | grep 'Active default network' > "$out/$version-$1-network.txt"
+  grep -q 'Active default network: none' "$out/$version-$1-network.txt"
   if ! adb shell am instrument -w -e fixture "$version" -e class "$package.$suite#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" |
       tee "$out/$version-$1.txt" || ! grep -q '^OK (1 test)' "$out/$version-$1.txt"; then
     adb get-state || true
@@ -52,6 +57,7 @@ upgrade() {
   if [ "$version" = 218 ]; then adb shell pm grant "$package" android.permission.RECORD_AUDIO; fi
   adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
   exercise seed
+  exercise verifySeed
   adb install -r "$dir"/sales-xray-android-play-*-test.apk
   requested > "$out/after-$version.txt"
   if grep -Eq 'android.permission.(READ_CALL_LOG|WRITE_CALL_LOG|PROCESS_OUTGOING_CALLS|READ_PHONE_STATE|READ_MEDIA_AUDIO|RECORD_AUDIO|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_SMS|WRITE_SMS|SEND_SMS|RECEIVE_SMS|RECEIVE_MMS|RECEIVE_WAP_PUSH|READ_CELL_BROADCASTS)' "$out/after-$version.txt"; then

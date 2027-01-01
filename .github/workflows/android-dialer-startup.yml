@@ -41,10 +41,10 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npx cap sync android
-          run=53214294707
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = ef6977aa3b8aaf75b80cb61642704e50f157501e
+          run=53215362489
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = e8b8f58379571ace4d2bd7c35fdbc55efe65a543
           for attempt in {1..30}; do
-            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[]|select(.name=="sales-xray-android-28-test")|[.id,.digest]|@tsv')
+            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[]|select(.name=="sales-xray-android-29-test")|[.id,.digest]|@tsv')
             if [[ -n "$artifact" ]]; then break; fi
             sleep 15
           done
