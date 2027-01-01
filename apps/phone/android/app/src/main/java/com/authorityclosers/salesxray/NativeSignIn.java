@@ -11,15 +11,8 @@ import androidx.credentials.CustomCredential;
 import androidx.credentials.GetCredentialRequest;
 import androidx.credentials.GetCredentialResponse;
 import androidx.credentials.exceptions.GetCredentialException;
-import com.facebook.CallbackManager;
-import com.facebook.FacebookCallback;
-import com.facebook.FacebookException;
-import com.facebook.FacebookSdk;
-import com.facebook.login.LoginManager;
-import com.facebook.login.LoginResult;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
-import java.util.Arrays;
 import java.util.List;
 import org.json.JSONObject;
 
@@ -45,7 +38,6 @@ final class NativeSignIn {
     }
 
     private static final String TAG = "SalesXraySignIn";
-    private static final List<String> FACEBOOK_PERMISSIONS = Arrays.asList("public_profile", "email");
 
     private final AppCompatActivity activity;
 
@@ -55,7 +47,7 @@ final class NativeSignIn {
 
     /** What this build signs in with by itself; the page reads it from the bridge status. */
     static List<String> providers() {
-        return Arrays.asList("google", "facebook");
+        return SocialLogin.providers();
     }
 
     void start(JSONObject args, Done done) {
@@ -75,7 +67,7 @@ final class NativeSignIn {
                 done.failed("unavailable");
                 return;
             }
-            facebook(appId, clientToken, done);
+            SocialLogin.facebook(activity, appId, clientToken, done);
         } else {
             done.failed("unavailable");
         }
@@ -116,57 +108,5 @@ final class NativeSignIn {
                 }
             }
         );
-    }
-
-    private void facebook(String appId, String clientToken, Done done) {
-        try {
-            FacebookSdk.setApplicationId(appId);
-            FacebookSdk.setClientToken(clientToken);
-            FacebookSdk.setAutoLogAppEventsEnabled(false);
-            FacebookSdk.setAdvertiserIDCollectionEnabled(false);
-            if (!FacebookSdk.isInitialized()) {
-                // The app ID differs per environment, so the SDK starts here, not from the manifest.
-                FacebookSdk.sdkInitialize(activity.getApplicationContext());
-            }
-        } catch (RuntimeException error) {
-            Log.w(TAG, "Facebook sign-in: the SDK did not start");
-            done.failed("unavailable");
-            return;
-        }
-        LoginManager login = LoginManager.getInstance();
-        CallbackManager callbacks = CallbackManager.Factory.create();
-        login.registerCallback(
-            callbacks,
-            new FacebookCallback<LoginResult>() {
-                @Override
-                public void onSuccess(LoginResult result) {
-                    login.unregisterCallback(callbacks);
-                    String token = result.getAccessToken().getToken();
-                    // Sales X-Ray keeps no Facebook token on the phone.
-                    login.logOut();
-                    done.token(token);
-                }
-
-                @Override
-                public void onCancel() {
-                    login.unregisterCallback(callbacks);
-                    done.failed("cancelled");
-                }
-
-                @Override
-                public void onError(FacebookException error) {
-                    login.unregisterCallback(callbacks);
-                    Log.w(TAG, "Facebook sign-in: " + error.getClass().getSimpleName());
-                    done.failed("failed");
-                }
-            }
-        );
-        try {
-            login.logIn(activity, callbacks, FACEBOOK_PERMISSIONS);
-        } catch (RuntimeException error) {
-            login.unregisterCallback(callbacks);
-            Log.w(TAG, "Facebook sign-in: could not open");
-            done.failed("unavailable");
-        }
     }
 }

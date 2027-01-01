@@ -114,6 +114,14 @@ final class CallRecordingPick {
 
     /** One look at the files: this call's recording, or why there is none. */
     static Result pick(List<JSONObject> items, Call call, String used, Lengths lengths, TimeZone zone) {
+        Result exact = pick(items, call, used, lengths, zone, false);
+        if (!OTHER.equals(exact.reason)) return exact;
+        // No file fits exactly: one that names this lead and is a few seconds off is its recording.
+        Result near = pick(items, call, used, lengths, zone, true);
+        return near.recording != null || AMBIGUOUS.equals(near.reason) ? near : exact;
+    }
+
+    private static Result pick(List<JSONObject> items, Call call, String used, Lengths lengths, TimeZone zone, boolean near) {
         String digits = call.number.replaceAll("\\D", "");
         String key = digits.length() > 10 ? digits.substring(digits.length() - 10) : digits;
         String tail = digits.length() > 6 ? digits.substring(digits.length() - 6) : digits;
@@ -134,7 +142,7 @@ final class CallRecordingPick {
             }
             String file = item.optString("name");
             RecordingMatch.Name read = RecordingMatch.read(file, zone);
-            if (read.startMinute && !read.matchesStartMinute(call.startedMs, call.number)) {
+            if (read.startMinute && !read.matchesStartMinute(call.startedMs, call.number, near ? RecordingMatch.SLACK_MS : 0)) {
                 other = true;
                 continue;
             }
@@ -152,7 +160,7 @@ final class CallRecordingPick {
                 continue;
             }
             long ms = lengths == null ? item.optLong("durationMs") : lengths.ms(item);
-            if (!lengthFits(ms, call)) {
+            if (!(near ? RecordingMatch.lengthNear(ms, call.talkSeconds * 1000L) : lengthFits(ms, call))) {
                 other = true;
                 continue;
             }
@@ -161,6 +169,10 @@ final class CallRecordingPick {
             boolean byName = ours ||
                 (tail.length() >= 6 && lower.replaceAll("\\D", "").contains(tail)) ||
                 (first.length() > 1 && lower.contains(first));
+            if (near && !byName) {
+                other = true;
+                continue;
+            }
             (byName ? named : plain).add(item);
         }
         List<JSONObject> pool = new ArrayList<>(named);
@@ -215,7 +227,7 @@ final class CallRecordingPick {
         return Math.abs(ms - startedMs) <= 2L * 24 * 60 * 60 * 1000;
     }
 
-    /** Both lengths must be known and fit within 15%; unknown needs manual attach. */
+    /** Both lengths must be known and fit within 15%; unknown needs manual attach (pick says when a few seconds may differ). */
     static boolean lengthFits(long ms, Call call) {
         return RecordingMatch.lengthFits(ms, call.talkSeconds * 1000L);
     }

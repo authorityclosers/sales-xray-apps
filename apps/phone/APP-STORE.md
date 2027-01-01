@@ -15,9 +15,9 @@ enrolment and review times are from Apple's own pages (checked 28 Oct 2026); lin
   - **With the account's App Store Connect key** (below), Xcode signs it with the team's cloud-managed certificates
     and exports an `.ipa`. Tick **testflight** on `main` to upload it to App Store Connect.
 - **`ios/App/App/PrivacyInfo.xcprivacy`:** no tracking and no tracking domains. Collected data, all linked to the
-  seller's account and none used for tracking: name, email, audio (recordings the seller uploads), other user
-  content (leads, notes), customer support, product interaction, performance data. The app itself reads only its
-  own UserDefaults (reason CA92.1). Capacitor's framework carries its own manifest.
+  seller's account and none used for tracking: the twelve types under App Privacy below, with the same purposes
+  (`scripts/ios-privacy.test.mjs` compares the two). The app itself reads only its own UserDefaults (reason
+  CA92.1). Capacitor's framework carries its own manifest.
 - **`Info.plist`:** `ITSAppUsesNonExemptEncryption = false` (HTTPS only, so no export-compliance questions on each
   upload); `arm64`; iPhone only (no iPad screenshots needed; iPads run it in iPhone mode).
 
@@ -153,16 +153,21 @@ Tracking: **No.** Data linked to the user, for App Functionality unless noted:
 
 | Apple category | Data type | Notes |
 | --- | --- | --- |
-| Contact Info | Name, Email Address | The seller's account |
+| Contact Info | Name | The seller's account |
+| Contact Info | Email Address | The seller's account and leads. App Functionality and Third-Party Advertising: a business can choose to tell its own ad accounts how its leads went (privacy policy) |
+| Contact Info | Phone Number | The seller's own number and leads' numbers. App Functionality and Third-Party Advertising, as Email Address |
+| Identifiers | User ID | The seller's account |
 | User Content | Audio Data | Recordings the seller uploads for analysis |
+| User Content | Photos or Videos | Pictures the seller sends in a chat, a bug report or as a profile picture |
+| User Content | Emails or Text Messages | Messages between the seller and leads in Chats |
 | User Content | Customer Support | Bug reports and support messages |
-| User Content | Other User Content | Leads, notes, call outcomes the seller enters |
+| User Content | Other User Content | Leads, notes, call outcomes the seller enters. App Functionality and Third-Party Advertising, as Email Address |
 | Usage Data | Product Interaction | App Functionality and Analytics, under the seller's consent |
 | Diagnostics | Performance Data | Analytics (page speed) |
+| Diagnostics | Other Diagnostic Data | Analytics (errors on a page) |
 
-Keep this, `PrivacyInfo.xcprivacy` and the privacy policy in step. The CTO confirms the list against what the web
-app collects today before the first submission; add anything new (for example phone numbers, if the seller's own
-number is collected).
+Keep this, `PrivacyInfo.xcprivacy`, App Store Connect's answers and the privacy policy in step, and add anything new
+the web app collects in all four.
 
 ## Age rating (App Store Connect questionnaire): draft
 

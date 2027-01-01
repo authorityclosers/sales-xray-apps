@@ -98,6 +98,13 @@ final class ShareIn {
                 Shared one = copy(app, uri, type);
                 if (one != null) files.add(one);
             }
+            if (!BuildConfig.DIRECT) {
+                activity.runOnUiThread(() -> {
+                    if (!files.isEmpty()) offerAttach(activity, files, openNewAnalysis, "Choose a lead for the shared file.");
+                    else Toast.makeText(activity, "Could not open the shared file.", Toast.LENGTH_LONG).show();
+                });
+                return;
+            }
             List<ShareRules.Call> calls = calls(app);
             long now = System.currentTimeMillis();
             for (Shared one : files) one.call = ShareRules.match(one.durationMs, calls, now);
@@ -194,7 +201,7 @@ final class ShareIn {
     private static void offerAttach(AppCompatActivity a, List<Shared> files, Runnable openNewAnalysis, String why) {
         new AlertDialog.Builder(a)
             .setTitle("Attach to a lead")
-            .setMessage(why + " Attach it to a lead in New analysis instead.")
+            .setMessage(BuildConfig.DIRECT ? why + " Attach it to a lead in New analysis instead." : why)
             .setPositiveButton("Attach to a lead", (shown, which) -> {
                 List<Uri> uris = new ArrayList<>();
                 for (Shared one : files) {
@@ -317,7 +324,7 @@ final class ShareIn {
         List<ShareRules.Call> list = new ArrayList<>();
         if (!CallLogSync.isOn(c)) return list;
         if (ContextCompat.checkSelfPermission(c, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) return list;
-        long since = System.currentTimeMillis() - CaptureRules.KEEP_MS;
+        long since = System.currentTimeMillis() - ShareRules.WINDOW_MS;
         try (Cursor cursor = c.getContentResolver().query(CallLog.Calls.CONTENT_URI,
             new String[] { CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.DATE, CallLog.Calls.DURATION },
             CallLog.Calls.DATE + " >= ? AND " + CallLog.Calls.DURATION + " > 0", new String[] { String.valueOf(since) },
@@ -331,7 +338,7 @@ final class ShareIn {
         return list;
     }
 
-    /** Copies older than any recording waits (3 days) go; a job past that is expired anyway. */
+    /** Copies older than any recording waits (CaptureRules.KEEP_DAYS) go; a job past that is expired anyway. */
     static void cleanup(Context c) {
         File[] old = dir(c).listFiles();
         if (old == null) return;

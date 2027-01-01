@@ -24,7 +24,7 @@ Each of these opens Sales XRay's Leads page with **Add lead filled in**. The per
 - `lead-link.js`: reads a contact out of text and builds the link. Tested in `test/`.
 - `popup.html`, `popup.js`, `popup.css`: the toolbar popup.
 - `whatsapp.js`: the WhatsApp Web button, registered only after the person allows that site.
-- `icons/`: copied from the Android app's launcher icons.
+- `icons/`: 16, 32, 48 and 128 px, drawn from the app's icon by `apps/phone/scripts/make-icons.mjs`.
 
 ## Build and install
 

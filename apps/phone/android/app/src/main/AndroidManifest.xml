@@ -18,12 +18,23 @@
         android:roundIcon="${appRoundIcon}"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
+        <receiver android:name=".CallLogRestore" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".CaptureUndoReceiver" android:exported="false" />
         <receiver android:name=".CaptureAgainReceiver" android:exported="false" />
         <!-- The look right after a call ends: a JobScheduler content trigger of the app's own, which WorkManager's
              start after a swipe-away does not cancel (CaptureTriggerJob.java). -->
         <service
             android:name=".CaptureTriggerJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- "How did the call go?" for a call placed from a lead when the app was closed during it (AfterCallJob.java). -->
+        <service
+            android:name=".AfterCallJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
@@ -69,28 +80,6 @@
 
         </activity>
 
-        <!-- Facebook sign-in inside the app (NativeSignIn.java). The SDK starts with the app ID
-             Sales XRay's server sends for its environment; it logs no app events and collects no
-             advertising ID. Without the Facebook app installed, Facebook's sheet returns here
-             (fb + app ID: production and the dev test app). -->
-        <meta-data
-            android:name="com.facebook.sdk.AutoLogAppEventsEnabled"
-            android:value="false" />
-        <meta-data
-            android:name="com.facebook.sdk.AdvertiserIDCollectionEnabled"
-            android:value="false" />
-        <activity
-            android:name="com.facebook.CustomTabActivity"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="fb1448624290545887" />
-                <data android:scheme="fb1514054053884522" />
-            </intent-filter>
-        </activity>
-
         <!-- Lead alerts from Sales Xray (Firebase Cloud Messaging; LeadAlerts.java). -->
         <service
             android:name=".LeadAlertService"
@@ -98,28 +87,6 @@
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
-        </service>
-
-        <!-- In-app recording of a conversation (AppRecorder.java): microphone only, never during a phone call. -->
-        <service
-            android:name=".AppRecorder"
-            android:exported="false"
-            android:foregroundServiceType="microphone" />
-
-        <!-- Optional call recorder (CEO 19 Oct): off until the seller switches it on in the app and
-             in Accessibility settings. Direct-install builds only: the play flavour removes it. -->
-        <service
-            android:name=".CallRecorderService"
-            android:exported="true"
-            android:label="Sales XRay call recorder"
-            android:foregroundServiceType="microphone"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/call_recorder_service" />
         </service>
 
         <provider
@@ -175,7 +142,7 @@
     <!-- Calling a lead from the app: place the call, see when it ends and read its talk time. -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <!-- Download builds only: Play allows call history just for default phone apps. -->
+    <!-- Logging with consent after company sign-in. -->
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <!-- Phone setup (download builds): ask to keep Sales Xray running in the background, so call logging and alerts arrive. -->
@@ -194,15 +161,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
-    <!-- The installed dialers, to say which one saves recordings where (RecorderProfile). -->
     <queries>
-        <!-- Ask Dipak's microphone (Speech): Android 11+ hides the speech recogniser without this. -->
-        <intent>
-            <action android:name="android.speech.RecognitionService" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.DIAL" />
-        </intent>
         <!-- Connect opens Facebook's and Google's sign-in in a browser, never another app (ConnectFlow.java). -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -212,9 +171,5 @@
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
-        <!-- Truecaller's after-call screen covers "How did it go?": Phone setup says how to stop it (PhoneSetup). -->
-        <package android:name="com.truecaller" />
-        <!-- Facebook sign-in switches to the Facebook app when it is installed (NativeSignIn). -->
-        <package android:name="com.facebook.katana" />
     </queries>
 </manifest>
