@@ -5,14 +5,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: direct-update-checks
+  group: direct-update-checks-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE: 30a3163f10f0b3ff6c2074f510cf178e1555b5bb
+      SOURCE: 782d54a436c125a4efb7a4cfda11b3ea58a90a7f
       PREVIOUS: 1aa1cdb836f4881cdbf8c91831d97fec4449cf10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -51,14 +51,15 @@ jobs:
           node -e 'const f="capacitor.config.json", c=require("./"+f); c.server.url="https://salesxray-dev.authorityclosers.com"; require("fs").writeFileSync(f,JSON.stringify(c))'
           npx cap sync android
           cd android
-          ./gradlew assembleDirectDebug -PsxDev
+          ./gradlew assembleDirectDebug :app:assembleDirectDebugAndroidTest -PsxDev
+          cp app/build/outputs/apk/androidTest/direct/debug/*.apk "$GITHUB_WORKSPACE/direct-dev-tests.apk"
           cp app/build/outputs/apk/direct/debug/*.apk "$GITHUB_WORKSPACE/direct-dev.apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$GITHUB_WORKSPACE/direct-dev.apk" | grep "^package: name='com.authorityclosers.salesxray.dev'"
           sha256sum "$GITHUB_WORKSPACE/direct-dev.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: direct-dev
-          path: direct-dev.apk
+          path: direct-dev*.apk
           if-no-files-found: error
           retention-days: 14
       - name: Build previous Direct and exercise the number fixtures on both versions

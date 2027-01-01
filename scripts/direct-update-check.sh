@@ -22,7 +22,6 @@ exercise() {
 for enabled in false true; do
   adb install "$RUNNER_TEMP/base.apk"
   adb install -r "$RUNNER_TEMP/tests.apk"
-  adb shell pm grant "$pkg" android.permission.READ_CALL_LOG
   if [ "$enabled" = false ]; then
     adb shell am instrument -w -e class "$pkg.DirectScanTest#offWithinRow" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$RUNNER_TEMP/scan.txt"
     grep -q 'batches at switch' "$RUNNER_TEMP/scan.txt" || { cat "$RUNNER_TEMP/scan.txt"; exit 1; }
@@ -35,7 +34,10 @@ for enabled in false true; do
     adb uninstall "$pkg"
   fi
 done
-exercise DirectScanTest scan 4
+exercise DirectScanTest scan 7
 adb install direct-dev.apk
 adb shell pm path "$pkg.dev"
 adb shell pm path "$pkg"
+adb install direct-dev-tests.apk
+adb shell am instrument -w -e class "$pkg.DirectScanTest" "$pkg.dev.test/androidx.test.runner.AndroidJUnitRunner" | tee proof/phone-check.txt
+grep -q '^OK (7 tests)' proof/phone-check.txt
