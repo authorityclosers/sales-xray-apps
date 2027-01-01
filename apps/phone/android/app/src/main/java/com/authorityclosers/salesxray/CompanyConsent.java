@@ -129,7 +129,7 @@ final class CompanyConsent {
         card.setPadding(pad, pad, pad, pad);
         ui.page.addView(card);
         ui.text(card, "Your work SIM", 18, ui.teal, true);
-        ui.text(card, "Sales XRay collects call history from your work SIM (number, time, length, in or out) to save calls with your company's leads, even when the app is closed or not in use. With two SIMs you then choose your work SIM.", 16, ui.ink, false);
+        ui.text(card, "Sales XRay collects call history from your work SIM (number, time, length, in or out) to save calls with your company's leads, even when the app is closed or not in use. With two SIMs you then choose your work SIM. Until you choose, no call is saved or sent.", 16, ui.ink, false);
         ui.text(card, "Who can see them", 18, ui.teal, true).setPadding(0, pad, 0, 0);
         ui.text(card, "These calls are sent to " + company + ". You, owners, administrators, sales managers and viewers can see them.", 16, ui.ink, false);
         ui.text(card, "On this phone", 18, ui.teal, true).setPadding(0, pad, 0, 0);
@@ -157,6 +157,7 @@ final class CompanyConsent {
         CompanyConsent ui = new CompanyConsent(a, company, "Which SIM is for work?");
         ui.text(ui.page, "Until you choose, no call is saved or sent.", 16, ui.ink, false);
         RadioGroup options = new RadioGroup(a);
+        options.setId(android.R.id.list);
         options.setBackground(ui.shape(ui.surface));
         ui.page.addView(options);
         for (int i = 0; i < lines.length(); i++) {
@@ -165,7 +166,7 @@ final class CompanyConsent {
             RadioButton option = new RadioButton(a);
             option.setId(View.generateViewId());
             option.setTag(row.optString("id"));
-            option.setText("Line " + (i + 1) + "  ·  Last used " +
+            option.setText(row.optString("label", "Line " + (i + 1)) + "  ·  Last used " +
                 android.text.format.DateUtils.getRelativeDateTimeString(a, row.optLong("date"), 60000, 86400000, 0));
             option.setTextColor(ui.ink);
             option.setMinHeight(ui.dp(62));
@@ -179,6 +180,7 @@ final class CompanyConsent {
             ui.dialog.dismiss();
             answer.accept((String) checked.getTag());
         });
+        use.setId(android.R.id.button1);
         use.setEnabled(false);
         use.setAlpha(.45f);
         options.setOnCheckedChangeListener((group, id) -> { use.setEnabled(id != -1); use.setAlpha(id == -1 ? .45f : 1); });

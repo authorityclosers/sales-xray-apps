@@ -7,7 +7,7 @@ Use two dedicated test phones, a company test account, consenting test lines and
 1. From the Android run's test artifact choose the company Dev APK. It opens the development site and shares the Dev application ID with the direct Dev build. Use a clean test profile. Never replace an installed production app or clear its storage. Runner debug signatures can differ between runs.
 2. Check that the environment includes company entry, Home, phone-book, phone-log and the call-log health endpoint. Create two leads with distinct test lines. Keep another line outside the lead book. Use a second account to check company isolation.
 3. Before granting access, pick one audio file in the file picker and share another into the app. Cancel each before submitting. Neither should demand audio, storage, microphone, notification or phone-state access. No folder selection or automatic upload should appear.
-4. With one SIM inserted, sign in, read the disclosure and tap **Log work calls**. Expect a single Android question for call history. Decline on one run, verify manual entry still works, then allow from setup. Check the page with large text, dark and light modes, a narrow display and a slow connection.
+4. With one SIM inserted, sign in, tap **Set up call logging**, read the company name and disclosure and tap **Log work calls**. Expect a single Android question for call history. Decline on one run, verify manual entry still works, then allow from setup. Check the page with large text, dark and light modes, a narrow display and a slow connection.
 5. On two active SIMs, make a test call using the work line and select the line marked most recently used. If there are no known lines yet, call first and check again. Leave it undecided once and verify neither line logs. A missing account on a dual-line device must never be guessed.
 6. Repeat once with notifications disabled and once with notifications enabled from Android settings. A persistent interruption should produce one notice, even after repeated checks. Dismiss it, check again and ensure it stays dismissed. After recovery the notice should clear and a later interruption should be reported again.
 
@@ -16,6 +16,13 @@ Use two dedicated test phones, a company test account, consenting test lines and
 1. With a lead call already saved, interrupt the next upload and confirm one waiting call. In **Settings > Call logging**, switch off. The waiting call is discarded, the saved call stays, and the status notification clears. Manual entry remains available. Restore connectivity, sign in again, restart the app and phone, and install an update with the same signature. Check that the switch remains off throughout.
 2. During the off period, call a test lead. Re-enable from Settings, read the disclosure and accept. Check again. Neither the discarded call nor the off-period call should appear. A new eligible call should appear once.
 3. In a separate test profile update an earlier company build that was enabled and still has Android call access. Use a matching test signature. Expect the disclosure before any new logging. Back and **Not now** leave logging off. Reopen setup and accept. Android can reuse its grant. Only calls from the new acceptance time qualify. A second update retains this choice.
+
+## Account and line changes
+
+1. Switch to a second seller. Verify that the previous seller’s waiting count, timestamps, line names and pending dials are absent. Place a call to a lead unique to the first seller. Return as that seller and check again. Only calls made before the switch and after the return qualify.
+2. Sign out explicitly. Make a call before signing back in as the same seller. Check that this interval stays excluded and new calls resume without another disclosure. Repeat after session expiry without explicit sign-out or another seller. Eligible calls during expiry should catch up.
+3. Leave two lines undecided, make a call on the second line while offline, then remove it. Check that a choice is still required. Reinsert it, choose the work line and check the expected receipts.
+4. With a recent online check and an agreed work line, disconnect data and call a test lead. Let the phone stage the call, reboot and reconnect. Check for one saved call. Separately, use a test profile to change the clock backwards between an earlier call and setup. Verify that the earlier call stays excluded. Restore automatic date and time.
 
 ## Counted run
 
@@ -30,7 +37,7 @@ Run every row on **each** model. Use real SIM calls for the device-only rows. Sy
 | Log once | 15 | Expire the test session during upload, return as the same seller | Can simulate the response. Check real sign-in recovery |
 | Log once | 15 | Revoke call history, make calls, then grant it back without toggling logging | Real. Keep rows in Android history |
 | Log once | 10 | Retry after a temporary server error or interrupted acknowledgement | Simulate against the test fixture |
-| Log once | 10 | Switch company, check, then return to the original company | Real. Verify the other company received none |
+| Log once | 10 | Queue calls before switching company, check, then return to the original company | Real. Verify the other company received none |
 | Log once | 10 | Selected work SIM, screen locked, power saver, swipe-away, reboot and in-place app update | Real. Two calls per condition. Use a same-signature test update |
 | Stay local | 40 | Calls with non-leads, including incoming and missed | Can simulate 30. Make 10 real calls |
 | Stay local | 15 | Calls before consent | Can simulate 10. Make 5 real calls |

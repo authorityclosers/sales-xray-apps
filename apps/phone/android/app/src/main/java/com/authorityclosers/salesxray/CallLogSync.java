@@ -210,6 +210,19 @@ final class CallLogSync {
         }
     }
 
+    /** A verified account can also change between scheduled checks, during a page read. */
+    static void verifiedSeller(Context c, String verified) {
+        if (BuildConfig.DIRECT || verified.isEmpty()) return;
+        synchronized (SCOPE_LOCK) {
+            SharedPreferences p = prefs(c);
+            if (!isOn(c) || verified.equals(p.getString("workspace_identity", "")) || p.getBoolean(CHANGED, false)) return;
+            if (checking != null) checking.cancel();
+            p.edit().putLong(EPOCH, p.getLong(EPOCH, 0) + 1).putBoolean(CHANGED, true)
+                .putString(STATE, "other_company").remove(LeadIndex.KEY).remove(LOCAL_ID).commit();
+            CallLogHealth.publish(c);
+        }
+    }
+
     static void sessionChanged(Context context) {
         Context app = context.getApplicationContext();
         if (isOn(app) || prefs(app).getBoolean(RESUME, false)) IO.execute(() -> run(app));
@@ -251,7 +264,7 @@ final class CallLogSync {
 
     static boolean acceptAt(Context c, CompanyConsent.Yes yes, String verified, long insertion) {
         synchronized (SCOPE_LOCK) {
-            if (yes == null || !yes.consume(verified, LeadAlerts.serverUrl(c)) || !hasAccess(c) || insertion < 0) return false;
+            if (prefs(c).getBoolean(LOGOUT_PENDING, false) || yes == null || !yes.consume(verified, LeadAlerts.serverUrl(c)) || !hasAccess(c) || insertion < 0) return false;
             authorize(c, verified);
             return setOnLocked(c, true, "", false, insertion);
         }
@@ -390,7 +403,7 @@ final class CallLogSync {
                 edit.putString(WorkSim.CHOICE, id);
             }
             return edit.putString(WorkSim.MODE, "chosen").putLong(EPOCH, p.getLong(EPOCH, 0) + 1)
-                .putLong(DEEP_AT, p.getLong(CONSENT_FROM, System.currentTimeMillis())).remove(DEEP_ID).commit();
+                .putLong(DEEP_AT, p.getLong(CONSENT_FROM, System.currentTimeMillis())).remove(DEEP_ID).remove(DEEP_FULL).commit();
         }
     }
 

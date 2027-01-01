@@ -76,3 +76,10 @@ test("both flavours await native sign-out even with fetch saved before page inje
   await saved("/v1/context", {method:"POST"});
   assert.deepEqual(messages, ["callLogSignOut", "callLogSignOut", "callLogSession"]);
 });
+
+test("an account menu can request a confirmed close directly", async () => {
+  const { window, messages } = page();
+  await window.SXPhone.callLogSignOut();
+  assert.equal(messages.at(-1).method, "callLogSignOut");
+  assert.deepEqual(messages.at(-1).args, {});
+});

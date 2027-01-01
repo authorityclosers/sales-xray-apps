@@ -231,6 +231,10 @@ public class CompanyJourneyTest {
 
     @Test public void twoPeopleAndSignOut() throws Exception {
         Fixture a = new Fixture();
+        assertTrue(CallLogSync.prefs(c).contains(LeadIndex.KEY));
+        CallLogSync.verifiedSeller(c, "workspace:second");
+        assertFalse(CallLogSync.prefs(c).contains(LeadIndex.KEY));
+        assertEquals("paused_other_company", CallLogHealth.read(c).getString("state"));
         a.person = "second";
         CallLogSync.run(c, 0, a);
         assertEquals("paused_other_company", CallLogHealth.read(c).getString("state"));
@@ -277,6 +281,10 @@ public class CompanyJourneyTest {
         offline.bookCode = 0;
         CallLogSync.run(c, 0, offline);
         assertEquals(0, offline.posts + offline.beats);
+        JSONObject minimal = CallLogHealth.page(c, "", false, "offline");
+        assertEquals("offline", minimal.getString("state"));
+        assertEquals(0, minimal.getInt("pending"));
+        assertTrue(minimal.isNull("lastSyncMs"));
         assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
         assertFalse(CallLogSync.prefs(c).getString("pending_rows_v1:" + SCOPE, "").contains(OTHER));
     }
@@ -376,6 +384,21 @@ public class CompanyJourneyTest {
         assertEquals(2, f.beats);
         assertTrue(f.received.isEmpty());
         String work = CallLogHealth.read(c).getJSONArray("sims").getJSONObject(1).getString("id");
+        AtomicReference<String> picked = new AtomicReference<>();
+        try (ActivityScenario<HistoryPromptActivity> host = ActivityScenario.launch(HistoryPromptActivity.class)) {
+            host.onActivity(a -> {
+                android.app.Dialog page = CompanyConsent.choose(a, "Team", WorkSim.stored(CallLogSync.prefs(c)), picked::set);
+                android.view.View use = page.findViewById(android.R.id.button1);
+                assertFalse(use.isEnabled());
+                android.widget.RadioGroup lines = page.findViewById(android.R.id.list);
+                assertEquals(2, lines.getChildCount());
+                lines.getChildAt(1).performClick();
+                assertTrue(use.isEnabled());
+                use.performClick();
+                assertFalse(page.isShowing());
+            });
+        }
+        assertEquals(work, picked.get());
         assertFalse(CallLogSync.chooseSim(c, work, "workspace:second"));
         assertEquals("ask", CallLogHealth.read(c).getString("sim"));
         assertTrue(CallLogSync.chooseSim(c, work, SCOPE));
@@ -387,6 +410,7 @@ public class CompanyJourneyTest {
     }
 
     @Test public void pausedAndTwoLines() throws Exception {
+        assertTrue("Optional notice grant", PhoneSetup.notificationsAllowed(c));
         Fixture f = new Fixture();
         f.slots = 2;
         CallLogSync.run(c, 0, f);
@@ -396,7 +420,10 @@ public class CompanyJourneyTest {
         assertFalse(CallLogSync.chooseSim(c, "unknown", SCOPE));
         String choice = health.getJSONArray("sims").getJSONObject(1).getString("id");
         assertTrue(CallLogSync.chooseSim(c, choice, SCOPE));
+        for (int n = 0; n < 50 && statusNotice() == 0; n++) SystemClock.sleep(100);
+        assertTrue("Line choice notice", statusNotice() > 0);
         for (int code : new int[]{503, 403, 401}) {
+            SystemClock.sleep(550);
             f.sendCode = code;
             CallLogSync.run(c, 0, f);
             assertTrue(CallLogSync.isOn(c));
@@ -405,6 +432,7 @@ public class CompanyJourneyTest {
         assertEquals("paused_signed_out", CallLogHealth.read(c).getString("state"));
         f.sendCode = 200;
         for (int code : new int[]{401, 403, 0, 502}) {
+            SystemClock.sleep(550);
             f.bookCode = code;
             CallLogSync.run(c, 0, f);
             assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
@@ -576,6 +604,7 @@ public class CompanyJourneyTest {
     }
 
     @Test public void settingsOff() throws Exception {
+        assertTrue("Notice access after reboot", PhoneSetup.notificationsAllowed(c));
         Fixture f = new Fixture();
         f.slots = 2;
         CallLogSync.run(c, 0, f);

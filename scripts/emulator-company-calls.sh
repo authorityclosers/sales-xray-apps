@@ -62,6 +62,8 @@ journey dailyRepairAndRecentChecks
 journey twoReadyLines
 journey removedLineStillNeedsChoice
 journey twoLinesWaitForChoice
+# Set the optional notification grant for the notice test after the independent reboot.
+adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 journey pausedAndTwoLines
 # Reinstall in place with the same signature while a call is waiting.
 adb install -r "$outputs/play/debug/app-play-debug.apk"

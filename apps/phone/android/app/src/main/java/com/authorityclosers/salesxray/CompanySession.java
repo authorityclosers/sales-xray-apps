@@ -24,6 +24,8 @@ final class CompanySession {
         JSONObject book = api.book();
         String scope = CaptureRules.identity(book);
         if (scope.isEmpty()) throw new IOException("organisation_required");
+        if (!cookies.equals(CookieManager.getInstance().getCookie(api.base))) throw new IOException("session_changed");
+        CallLogSync.verifiedSeller(c, scope);
         String name = needName ? CompanyConsent.company(
             api.json("GET", "/v1/me/sales-xray-workspaces", null, null, false), book.getString("tenant_id")) : "";
         CompanySession session = new CompanySession(scope, api.base, name, cookies);

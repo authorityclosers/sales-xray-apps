@@ -667,6 +667,9 @@ final class PhoneBridge {
                     break;
                 case "callLogSession":
                     setupGeneration++;
+                    if (logReply != null) fail(logReply, logId, "cancelled");
+                    logReply = null;
+                    approval = null;
                     if (setupPage != null) setupPage.dismiss();
                     CallLogSync.sessionChanged(activity);
                     reply(reply, id, new JSONObject());
@@ -1148,17 +1151,34 @@ final class PhoneBridge {
     }
 
     private void pageStatus(JavaScriptReplyProxy proxy, String id, boolean health) {
-        if (BuildConfig.DIRECT || !CallLogSync.isOn(activity)) {
+        if (BuildConfig.DIRECT || (!CallLogSync.isOn(activity) && !CallLogSync.loggedOut(activity))) {
             reply(proxy, id, CallLogHealth.page(activity, "", health));
             return;
         }
         final int generation = setupGeneration;
         io.execute(() -> {
             try {
+                // A complete navigation can replace the document that observed sign-in.
+                if (CallLogSync.loggedOut(activity)) {
+                    CallLogSync.run(activity);
+                    if (!CallLogSync.isOn(activity)) {
+                        reply(proxy, id, CallLogHealth.page(activity, "", health));
+                        return;
+                    }
+                }
                 CompanySession session = CompanySession.verify(activity, false);
                 main.post(() -> reply(proxy, id, CallLogHealth.page(activity,
                     currentCompanyPage(generation, session) ? session.scope : "", health)));
-            } catch (Exception unavailable) { reply(proxy, id, CallLogHealth.page(activity, "", health)); }
+            } catch (Exception unavailable) {
+                String reason = "offline";
+                if (unavailable instanceof CaptureApi.Failure) {
+                    int code = ((CaptureApi.Failure) unavailable).code;
+                    reason = code == 401 ? "signed_out" : code == 403 || code == 409 ? "other_company" : "server";
+                } else if ("signed_out".equals(unavailable.getMessage()) || "session_changed".equals(unavailable.getMessage())) {
+                    reason = "signed_out";
+                }
+                reply(proxy, id, CallLogHealth.page(activity, "", health, reason));
+            }
         });
     }
 

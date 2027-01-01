@@ -58,6 +58,10 @@ final class CallLogHealth {
 
     /** Account and usage metadata stay native. An unverified page sees no prior account's history. */
     static JSONObject page(Context c, String verified, boolean health) {
+        return page(c, verified, health, "signed_out");
+    }
+
+    static JSONObject page(Context c, String verified, boolean health, String unavailable) {
         if (BuildConfig.DIRECT) return health ? read(c) : CallLogSync.status(c);
         SharedPreferences p = CallLogSync.prefs(c);
         boolean on = CallLogSync.isOn(c);
@@ -67,7 +71,7 @@ final class CallLogHealth {
             result.put("sims", new org.json.JSONArray());
             if (!health) result.put("sim", "");
             if (!own) {
-                String reason = !on ? "off" : verified.isEmpty() ? "signed_out" : "other_company";
+                String reason = !on ? "off" : verified.isEmpty() ? unavailable : "other_company";
                 if (health) result.put("v", 1).put("state", state(CallLogSync.supported(c), on, true, reason))
                     .put("lastCheckedAt", JSONObject.NULL).put("lastLoggedAt", JSONObject.NULL).put("waiting", 0).put("sim", "single");
                 else result.put("on", on).put("supported", CallLogSync.supported(c)).put("access", CallLogSync.hasAccess(c))
@@ -107,6 +111,7 @@ final class CallLogHealth {
         JSONObject health = read(c);
         String reason = !CallLogSync.isOn(c) ? "off" : !CallLogSync.hasHistoryAccess(c) ? "no_access" : p.getString("state", "");
         String text = message(reason);
+        if (!BuildConfig.DIRECT) health.remove("sims");
         String snapshot = health.toString() + reason;
         if (!snapshot.equals(lastEvent)) {
             lastEvent = snapshot;

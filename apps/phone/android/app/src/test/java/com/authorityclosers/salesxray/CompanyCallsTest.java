@@ -123,4 +123,17 @@ public class CompanyCallsTest {
         assertEquals(1, remaining.length());
         assertEquals("a", remaining.getJSONObject(0).getString("log_id"));
     }
+
+    @Test public void disclosureNamesOnlyTheSelectedCompany() throws Exception {
+        JSONObject row = new JSONObject().put("tenant_id", "team").put("name", "Team")
+            .put("kind", "organisation").put("sales_xray_enabled", true);
+        JSONObject directory = new JSONObject().put("selected_tenant_id", "team").put("workspaces", new JSONArray().put(row));
+        assertEquals("Team", CompanyConsent.company(directory, "team"));
+        assertEquals("", CompanyConsent.company(directory, "second"));
+        directory.put("selected_tenant_id", "second");
+        assertEquals("", CompanyConsent.company(directory, "team"));
+        directory.put("selected_tenant_id", "team");
+        row.put("sales_xray_enabled", false);
+        assertEquals("", CompanyConsent.company(directory, "team"));
+    }
 }

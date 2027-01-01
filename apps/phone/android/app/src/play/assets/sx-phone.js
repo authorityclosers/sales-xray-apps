@@ -33,6 +33,7 @@
   }
 
   window.SXPhone.callLogSetup = function (args) { return call("callLogSetup", args); };
+  window.SXPhone.callLogSignOut = function (args) { return call("callLogSignOut", args || {}); };
   window.SXPhone.callLogHealth = function () { return call("callLogHealth"); };
   window.SXPhone.chooseSim = function (id) { return call("chooseSim", { id: id }); };
   window.SXPhone.checkCallsNow = function () { return call("checkCallsNow"); };
