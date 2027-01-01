@@ -80,7 +80,7 @@ final class LeadDials {
 
     JSONArray pending(String identity) throws JSONException {
         JSONArray out = new JSONArray();
-        if (!scoped(identity) || identity.endsWith(":" + closedPerson())) return out;
+        if (!scoped(identity) || isClosed(identity.substring(identity.indexOf(':') + 1))) return out;
         JSONArray rows;
         try {
             rows = read();
@@ -114,17 +114,25 @@ final class LeadDials {
     // The next preparation must also remove this seller's writes in both web stores.
     void accountClosed(String person) throws JSONException {
         if (!person.matches("[a-zA-Z0-9_-]+")) throw new IllegalArgumentException("person");
+        String pending = closedPerson();
+        if (!isClosed(person)) pending = pending.isEmpty() ? person : pending + "," + person;
+        // Persist the intent before reading anything that could be damaged.
+        if (!prefs.edit().putString("closedPerson", pending).commit()) throw new IllegalStateException("dial_write");
         JSONArray rows = read();
         for (int i = rows.length() - 1; i >= 0; i--) {
             String owner = rows.getJSONObject(i).optString("identity");
             if (scoped(owner) && owner.endsWith(":" + person)) rows.remove(i);
         }
-        if (!prefs.edit().putString("rows", rows.toString()).putString("closedPerson", person).commit())
+        if (!prefs.edit().putString("rows", rows.toString()).commit())
             throw new IllegalStateException("dial_write");
     }
 
     String closedPerson() {
         return prefs.getString("closedPerson", "");
+    }
+
+    boolean isClosed(String person) {
+        return !person.isEmpty() && java.util.Arrays.asList(closedPerson().split(",")).contains(person);
     }
 
     boolean finishClosure() {
