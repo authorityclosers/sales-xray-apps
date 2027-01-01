@@ -6,6 +6,7 @@ import WebKit
 /// The app's view controller: Capacitor's, plus the sign-in hand-off and quiet cancels.
 final class MainViewController: CAPBridgeViewController {
 
+    private let phone = PhoneTools()
     private var quieter: QuietCancelledLoads?
     private var pendingAppLink: URL?
 
@@ -34,7 +35,8 @@ final class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(SignInHandoffPlugin())
         if let url = pendingAppLink { openAppLink(url) }
         if let web = webView, let capacitor = web.navigationDelegate {
-            let wrapper = QuietCancelledLoads(capacitor)
+            phone.install(on: web)
+            let wrapper = QuietCancelledLoads(capacitor, phone: phone)
             quieter = wrapper
             web.navigationDelegate = wrapper
         }
@@ -119,9 +121,17 @@ final class QuietCancelledLoads: NSObject, WKNavigationDelegate {
 
     private let inner: WKNavigationDelegate
 
-    init(_ inner: WKNavigationDelegate) {
+    private let phone: PhoneTools
+
+    init(_ inner: WKNavigationDelegate, phone: PhoneTools) {
+        self.phone = phone
         self.inner = inner
         super.init()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        phone.reset()
+        inner.webView?(webView, didCommit: navigation)
     }
 
     override func responds(to selector: Selector!) -> Bool {

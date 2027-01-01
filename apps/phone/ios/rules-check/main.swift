@@ -1,5 +1,5 @@
 // Checks the iPhone app's plain sign-in rules with swiftc alone (no simulator):
-//   swiftc -o "$TMPDIR/rules-check" ios/App/App/{SignInRules,CompanyPhone}.swift ios/rules-check/main.swift && "$TMPDIR/rules-check"
+//   swiftc -o "$TMPDIR/rules-check" ios/App/App/{SignInRules,CompanyPhone,CallReturn}.swift ios/rules-check/main.swift && "$TMPDIR/rules-check"
 import Foundation
 import JavaScriptCore
 
@@ -87,6 +87,58 @@ check(page.evaluateScript("""
     """)?.toBool() == true, "health cannot be enabled or mutated")
 for origin in ["https://app.salesxray.in.example", "http://app.salesxray.in", "https://app.salesxray.in:8443"] {
     check(bridge(origin).evaluateScript("typeof SXPhone === 'undefined'")?.toBool() == true, "health stays on the app origin")
+}
+
+check(CallReturn.trusted(main: true, scheme: "https", host: "app.salesxray.in", port: 0), "main app frame accepted")
+check(!CallReturn.trusted(main: false, scheme: "https", host: "app.salesxray.in", port: 0), "frames cannot dial")
+check(!CallReturn.trusted(main: true, scheme: "http", host: "app.salesxray.in", port: 0), "no insecure dialing")
+check(!CallReturn.trusted(main: true, scheme: "https", host: "app.salesxray.in.example", port: 0), "exact host required")
+check(!CallReturn.trusted(main: true, scheme: "https", host: "app.salesxray.in", port: 8443), "no other port")
+let digits = String(repeating: "0", count: 10)
+check(CallReturn.destination("+" + digits)?.scheme == "tel" && CallReturn.destination(digits) != nil, "international and local")
+for invalid in ["", "+", "++" + digits, digits + "#", "*" + digits, digits + ",", digits + digits, "tel:" + digits] {
+    check(CallReturn.destination(invalid) == nil, "only plain dial strings")
+}
+
+let first = UUID(), other = UUID()
+func attempt() -> CallReturn { CallReturn(lead: "lead", now: 1) }
+var observed = attempt()
+observed.opened(true)
+observed.changed(first, outgoing: true, ended: false, now: 100)
+observed.changed(other, outgoing: false, ended: true, now: 120)
+observed.returned(active: [first], now: 150)
+check(observed.result == nil, "a different end and returning mid-call do not complete it")
+observed.changed(first, outgoing: true, ended: true, now: 180)
+observed.changed(first, outgoing: true, ended: true, now: 190)
+check(observed.result?["endedMs"] as? Int == 180, "one matching end")
+check(Set(observed.result?.keys.map { $0 } ?? []) == ["leadId", "startedMs", "endedMs", "final", "result"]
+      && observed.result?["result"] as? String == "unknown", "no number, identifier, outcome or talk time inferred")
+observed.expire(at: CallReturn.freshness + 181)
+check(observed.result == nil, "stale return cleared")
+
+var suspended = attempt()
+suspended.changed(first, outgoing: true, ended: false, now: 5)
+suspended.returned(active: [], now: 45_000)
+check(suspended.result == nil, "wait for the system handoff")
+suspended.opened(true)
+check(suspended.result?["leadId"] as? String == "lead", "matched call ended while suspended")
+var refused = attempt()
+refused.changed(first, outgoing: true, ended: false, now: 5)
+refused.opened(false)
+refused.returned(active: [], now: 30)
+check(refused.discarded && refused.result == nil, "refused handoff")
+var cancelled = attempt()
+cancelled.opened(true)
+cancelled.returned(active: [], now: 10)
+cancelled.changed(first, outgoing: true, ended: false, now: 11)
+cancelled.changed(first, outgoing: true, ended: true, now: 50)
+check(cancelled.discarded && cancelled.result == nil, "cancel cannot attach a later call")
+for (outgoing, ended, time) in [(false, false, 2), (true, true, 2), (true, false, CallReturn.matchWindow + 2)] {
+    var unrelated = attempt()
+    unrelated.opened(true)
+    unrelated.changed(first, outgoing: outgoing, ended: ended, now: time)
+    unrelated.returned(active: [], now: time + 10)
+    check(unrelated.discarded && unrelated.result == nil, "ignore incoming, end-only and late calls")
 }
 
 print(failures == 0 ? "all phone rules hold" : "\(failures) failed")

@@ -45,7 +45,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Sign-in and phone rules (no simulator needed)
         run: |
-          swiftc -o "$RUNNER_TEMP/rules-check" ios/App/App/{SignInRules,CompanyPhone}.swift ios/rules-check/main.swift
+          swiftc -o "$RUNNER_TEMP/rules-check" ios/App/App/{SignInRules,CompanyPhone,CallReturn}.swift ios/rules-check/main.swift
           "$RUNNER_TEMP/rules-check"
       - name: Sync the web shell into iOS (live site)
         run: npx cap sync ios
