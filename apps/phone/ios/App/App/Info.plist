@@ -27,9 +27,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo for your profile or attach one to a chat or problem report.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Speak a question, record a voice message in a chat or problem report, or check your microphone during company setup.</string>
+	<string>Dictate questions and practice answers, record voice notes for chats or problem reports, or check your microphone during company setup.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Turn a spoken question into text. You can review and edit the words before you send them.</string>
+	<string>Your speech may be sent to Apple to turn your questions and practice answers into text.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

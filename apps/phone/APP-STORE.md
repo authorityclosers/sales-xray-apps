@@ -14,8 +14,7 @@ enrolment and review times are from Apple's own pages (checked 28 Oct 2026); lin
 - **`ios/App/App/PrivacyInfo.xcprivacy`:** no tracking and no tracking domains. Collected data, all linked to the
   seller's account and none used for tracking: the twelve types under App Privacy below, with the same purposes
   (`scripts/ios-privacy.test.mjs` compares the two). Capacitor and Cordova each carry their own manifest.
-- **`Info.plist`:** `ITSAppUsesNonExemptEncryption = false` (HTTPS only, so no export-compliance questions on each
-  upload); `arm64`; iPhone only (no iPad screenshots needed; iPads run it in iPhone mode).
+- **`Info.plist`:** `ITSAppUsesNonExemptEncryption = false` (system HTTPS and the platform sign-in challenge); `arm64`; iPhone only (no iPad screenshots needed; iPads run it in iPhone mode).
 
 ## Live web updates on the iPhone: same path, App Review's limits
 

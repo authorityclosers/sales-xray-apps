@@ -12,11 +12,11 @@ expected = {
         "Take a photo for your profile or attach one to a chat or problem report."
     ),
     "NSMicrophoneUsageDescription": (
-        "Speak a question, record a voice message in a chat or problem report, "
+        "Dictate questions and practice answers, record voice notes for chats or problem reports, "
         "or check your microphone during company setup."
     ),
     "NSSpeechRecognitionUsageDescription": (
-        "Turn a spoken question into text. You can review and edit the words before you send them."
+        "Your speech may be sent to Apple to turn your questions and practice answers into text."
     ),
 }
 actual = {key: value for key, value in plist.items() if key.endswith("UsageDescription")}
