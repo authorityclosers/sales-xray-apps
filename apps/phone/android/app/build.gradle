@@ -4,6 +4,7 @@ apply plugin: 'com.google.firebase.crashlytics'
 android {
     namespace = "com.authorityclosers.salesxray"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId "com.authorityclosers.salesxray"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -42,6 +43,7 @@ android {
     flavorDimensions = ["store"]
     productFlavors {
         direct {
+            buildConfigField "boolean", "COMPANY", (project.findProperty("sxCompany") ?: "false").toBoolean().toString()
             dimension "store"
         }
         staging {
@@ -51,10 +53,12 @@ android {
             manifestPlaceholders = [appIcon: "@drawable/staging_icon", appRoundIcon: "@drawable/staging_icon", appLabel: "Sales XRay Staging"]
             resValue "string", "sx_self_package", "com.authorityclosers.salesxray.staging"
             resValue "string", "sx_store", "play"
+            buildConfigField "boolean", "COMPANY", "true"
         }
         play {
             dimension "store"
             resValue "string", "sx_store", "play"
+            buildConfigField "boolean", "COMPANY", "true"
         }
     }
     // Staging uses the Play permission/service overlay, never a fork of native code.
