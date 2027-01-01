@@ -97,8 +97,11 @@ public class DialerUpdateTest {
         if (!older) {
             pin.put("identity", SCOPE).put("appCallId", "waiting");
             JSONObject done = new JSONObject(pin.toString()).put("appCallId", "answered").put("handled", true);
+            long old = System.currentTimeMillis() - 40L * 86_400_000;
+            JSONObject missed = new JSONObject(pin.toString()).put("appCallId", "missed")
+                .put("startedMs", old).put("endedMs", old + 60000).put("connected", false).put("durationSeconds", 0);
             assertTrue(prefs("sx_tracked_calls_v1").edit().putString("calls",
-                new JSONArray().put(pin).put(done).toString()).commit());
+                new JSONArray().put(missed).put(pin).put(done).toString()).commit());
         }
         assertTrue(prefs("sx_calls").edit().putString("last", pin.toString()).commit());
         JobScheduler scheduler = app.getSystemService(JobScheduler.class);
@@ -245,6 +248,7 @@ public class DialerUpdateTest {
         assertEquals(LEAD, row.getString("leadId"));
         assertTrue(row.getLong("startedMs") > 0);
         assertFalse(row.getString("appCallId").isEmpty());
+        assertNotEquals("missed", row.getString("appCallId"));
         String cookie = CookieManager.getInstance().getCookie(SITE + "/");
         assertTrue("session persisted", cookie != null && cookie.contains("sx_fixture=present"));
         launch();

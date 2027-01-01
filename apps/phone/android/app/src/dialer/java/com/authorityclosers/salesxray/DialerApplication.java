@@ -90,13 +90,14 @@ public final class DialerApplication extends Application {
 
     private JSONArray starts() {
         JSONArray kept = new JSONArray();
+        long now = System.currentTimeMillis();
         SharedPreferences tracked = prefs("sx_tracked_calls_v1");
         try {
             if (tracked.contains("calls")) {
                 JSONArray rows = new JSONArray(tracked.getString("calls", "[]"));
                 for (int i = 0; i < rows.length(); i++) {
                     JSONObject row = rows.optJSONObject(i);
-                    if (row != null) retain(kept, row, row.optString("identity"), row.optString("appCallId"));
+                    if (row != null) retain(kept, row, row.optString("identity"), row.optString("appCallId"), now);
                 }
             } else {
                 // 1.0.154 kept one lead start without an id. Never assign it to the next person signing in.
@@ -107,7 +108,7 @@ public final class DialerApplication extends Application {
                 if (raw != null && !person.isEmpty() && scope.endsWith(":" + person)) {
                     JSONObject row = new JSONObject(raw);
                     if (!row.has("appCallId") && !row.has("identity"))
-                        retain(kept, row, scope, java.util.UUID.randomUUID().toString());
+                        retain(kept, row, scope, java.util.UUID.randomUUID().toString(), now);
                 }
             }
         } catch (JSONException | ClassCastException unreadable) {
@@ -116,10 +117,16 @@ public final class DialerApplication extends Application {
         return kept;
     }
 
-    private static void retain(JSONArray kept, JSONObject row, String scope, String id) throws JSONException {
+    static void retain(JSONArray kept, JSONObject row, String scope, String id, long now) throws JSONException {
         String lead = row.optString("leadId");
         long at = row.optLong("startedMs");
         if (row.optBoolean("handled") || !LeadDials.scoped(scope) || lead.isEmpty() || id.isEmpty() || at <= 0) return;
+        // Apply the old question's freshness rule before discarding measurements.
+        boolean legacy = !row.has("appCallId");
+        boolean missed = Boolean.FALSE.equals(row.opt("connected"))
+            || ("call_log".equals(row.optString("confirmation")) && row.optLong("durationSeconds", -1) == 0);
+        long since = legacy ? at : row.optLong("endedMs", at);
+        if ((legacy || missed) && now - since > 30 * 60_000L) return;
         kept.put(LeadDials.start(scope, lead, id, at));
     }
 }
