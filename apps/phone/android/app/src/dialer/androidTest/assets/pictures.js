@@ -96,6 +96,15 @@
       cold: { imported: 0, unworked: 0, attempted: 0 } });
     if (path === base + "/leads") return json({ leads, total: leads.length, next_offset: null });
     if (path === first) return json(detail);
+    const confirming = detail.events.find(event => event.kind === "call" &&
+      path === first + "/calls/" + event.event_id + "/confirmation");
+    if (confirming && confirming.confirmation === "not_confirmed") {
+      const body = JSON.parse(options.body);
+      window.writes.push({ path, body });
+      Object.assign(confirming, { confirmation: "manual", connected: body.connected,
+        outcome: body.connected ? "connected" : "not_connected" });
+      return json(detail);
+    }
     if (path === first + "/calls/phone" || path === first + "/dispose") {
       const body = JSON.parse(options.body);
       window.writes.push({ path, body });
@@ -110,8 +119,16 @@
       } else {
         lead.calls++;
         lead.attempts++;
-        detail.events.unshift({ kind: "call", app_call_id: body.command_id, at: body.tracked_started_at,
-          actor_name: "Seller", via: "phone", duration_seconds: null });
+        // The lead action sends a command only. A hand entry also has a start and is confirmed separately.
+        const tracked = !!body.tracked_started_at;
+        const savedAt = Date.now();
+        detail.events.unshift({ kind: "call", event_id: crypto.randomUUID(),
+          at: new Date(tracked ? Math.min(Date.parse(body.tracked_started_at), savedAt) : savedAt).toISOString(),
+          actor_name: "Seller", actor_person_id: "member", simulated: false, duration_seconds: null,
+          via: tracked ? "phone" : null, direction: tracked ? "outgoing" : null,
+          app_call_id: tracked ? body.command_id : null, estimated: tracked ? null : true,
+          confirmation: tracked ? "not_confirmed" : null, outcome: tracked ? "unknown" : null,
+          connected: null, seconds_from: null, can_hide: tracked, private: false, mistake: false });
       }
       return json(detail);
     }

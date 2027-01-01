@@ -200,14 +200,17 @@ public class ScreenMatrixTest {
         feature("wrap_up_back");
         step("13-follow-up", PROMPT + "===0 && " + CALL + " && /follow.up/i.test(document.body.innerText)");
 
+        assertEquals("false", phone.js("/Invalid Date|called · Not connected/i.test(document.body.innerText)"));
         feature("lead_log_call");
         step("14-manual", "document.querySelector('[data-sx-feature=wrap_up_no_answer]')");
         assertEquals("2", phone.js("writes.length"));
         feature("wrap_up_no_answer");
         // A manual entry now records its own call before the disposition.
-        step("15-recorded", "writes.length===4 && writes[2].path.endsWith('/calls/phone')"
+        step("15-recorded", "writes.length===5 && writes[2].path.endsWith('/calls/phone')"
             + " && writes[2].body.command_id && writes[2].body.command_id!==writes[0].body.command_id"
-            + " && !('duration_seconds' in writes[2].body) && writes[3].path.endsWith('/dispose') && writes[3].body.connected===false"
+            + " && !('duration_seconds' in writes[2].body) && Date.parse(writes[2].body.tracked_started_at)"
+            + " && writes[3].path.endsWith('/confirmation') && writes[3].body.connected===false"
+            + " && writes[4].path.endsWith('/dispose') && writes[4].body.connected===false"
             + " && document.querySelector('[data-sx-feature=wrap_up_back]')");
         feature("wrap_up_back");
         phone.waitFor(PROMPT + "===0 && " + CALL);
