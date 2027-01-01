@@ -62,16 +62,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   screens:
-    if: "!contains(github.event.head_commit.message, '[demo]')"
+    if: "!contains(github.event.head_commit.message, '[demo]') && !contains(github.event.head_commit.message, '[profiles]')"
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
         include:
-          - {id: from154, api: 35, size: 720x1280, dpi: 320, night: "yes", font: "1.3", prior: 154}
-          - {id: from218, api: 36, size: 1440x3120, dpi: 480, night: "no", font: "1.0", prior: 218}
+          - &from154 {id: from154, api: 35, size: 720x1280, dpi: 320, night: "yes", font: "1.3", prior: 154}
+          - &from218 {id: from218, api: 36, size: 1440x3120, dpi: 480, night: "no", font: "1.0", prior: 218}
           - {id: a10-small, api: 29, size: 720x1280, dpi: 320, night: "yes", font: "1.3", prior: 0}
-          - {id: a15-small, api: 35, size: 720x1280, dpi: 320, night: "no", font: "1.0", prior: 0}
+          - &a15-small {id: a15-small, api: 35, size: 720x1280, dpi: 320, night: "no", font: "1.0", prior: 0}
           - {id: a10-large, api: 29, size: 1440x3120, dpi: 480, night: "no", font: "1.0", prior: 0}
           - {id: a16-large, api: 36, size: 1440x3120, dpi: 480, night: "no", font: "1.3", prior: 0}
           - {id: a15-large, api: 35, size: 1440x3120, dpi: 480, night: "yes", font: "1.3", prior: 0}
@@ -79,7 +79,7 @@ jobs:
           - {id: a13-small, api: 33, size: 720x1280, dpi: 320, night: "no", font: "1.3", prior: 0}
           - {id: a16-small, api: 36, size: 720x1280, dpi: 320, night: "yes", font: "1.0", prior: 0}
     name: ${{ matrix.id }}
-    env:
+    env: &profileEnv
       API: ${{ matrix.api }}
       SIZE: ${{ matrix.size }}
       DPI: ${{ matrix.dpi }}
@@ -88,10 +88,10 @@ jobs:
       PRIOR: ${{ matrix.prior }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    defaults:
+    defaults: &profileDefaults
       run:
         working-directory: apps/phone
-    steps:
+    steps: &profileSteps
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -258,3 +258,16 @@ jobs:
           path: apps/phone/real-screens/
           if-no-files-found: error
           retention-days: 7
+  profiles:
+    if: contains(github.event.head_commit.message, '[profiles]')
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: [*from154, *from218, *a15-small]
+    name: ${{ matrix.id }}
+    env: *profileEnv
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults: *profileDefaults
+    steps: *profileSteps
