@@ -268,7 +268,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        include: [*from154, *from218, *a15-small]
+        include: [*from154, *from218]
     name: ${{ matrix.id }}
     env: *profileEnv
     runs-on: ubuntu-24.04

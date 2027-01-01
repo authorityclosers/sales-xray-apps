@@ -216,7 +216,8 @@ public class ScreenMatrixTest {
         feature("company_sign_in");
         String isolated = "sessionStorage.getItem('picture-session')==='alternate' && " + PROMPT + "===0"
             + " && !/Amber Kite|Indigo Comet|Coral Orbit|Mint Cloud|Ochre Moon|Silver Meadow|0000000001/.test(document.body.innerText)";
-        step("19-alternate", isolated + " && document.querySelector('[data-sx-feature=shell_lightbox_leads]')");
+        step("19-alternate", isolated + " && location.pathname.startsWith('/dashboard')"
+            + " && document.body.innerText.includes('No calls yet') && document.querySelector('[data-sx-feature=shell_lightbox_leads]')");
         feature("shell_lightbox_leads");
         step("20-separate", isolated + " && document.body.innerText.includes('Blue Sky')");
         back();
