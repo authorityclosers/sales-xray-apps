@@ -47,7 +47,7 @@ import org.junit.runner.RunWith;
 public class DialerUpdateTest {
     private static final String SITE = "https://app.salesxray.in";
     private static final String PREVIOUS = "https://salesxray.authorityclosers.com";
-    private static final String NOTICE = "Some unsent items from the old version could not be kept";
+    private static final String NOTICE = "Some items from the old version can't be sent or opened in this version.";
     private static final String SCOPE = "fixture:member";
     private static final String LEAD = "11111111-1111-4111-8111-111111111111";
     private static final String CALL_ID = "22222222-2222-4222-8222-222222222222";
@@ -697,9 +697,9 @@ public class DialerUpdateTest {
         test.runOnMainSync(session::remove);
         confirmedMember("b");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/dashboard/"));
-        for (int i = 0; i < 80 && LocalChoiceTest.find(test, "1 more recording will not be uploaded") == null; i++)
+        for (int i = 0; i < 80 && LocalChoiceTest.find(test, "1 more recording may not have been uploaded") == null; i++)
             SystemClock.sleep(150);
-        assertNotNull(LocalChoiceTest.find(test, "1 more recording will not be uploaded"));
+        assertNotNull(LocalChoiceTest.find(test, "1 more recording may not have been uploaded"));
         assertNull(LocalChoiceTest.find(test, lockedTitle));
         LocalChoiceTest.press(test, "OK");
         LocalChoiceTest.press(test, "Delete");
