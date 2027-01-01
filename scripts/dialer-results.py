@@ -68,7 +68,7 @@ def report(root):
         if number in (39, 40, 41) and read('stop.txt') != '1':
             issues.append(['stop'])
         row(name, not issues, path.name if path.exists() else '', issues)
-    for part in ['journey', 'offlineBefore', 'offlineAfter', 'turn', 'restore']:
+    for part in ['journey', 'offlineBefore', 'offlineAfter', 'turn', 'settings', 'restore']:
         row(part, passed(part) and (part != 'restore' or read('stop.txt') == '1'))
     row('web', (root / 'web-errors.jsonl').exists() and completed and not read('web-errors.jsonl'))
     row('process', (root / 'crashes.txt').exists() and not read('crashes.txt'))

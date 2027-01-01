@@ -114,7 +114,7 @@ fi
 permissions > "$frames/permissions.txt"
 adb shell dumpsys package "$package" | grep -E 'versionName|versionCode|granted=true' > "$frames/installed.txt"
 sleep 6
-for part in journey offlineBefore offlineAfter turn; do
+for part in journey offlineBefore offlineAfter turn settings; do
   if ! exercise "$part"; then
     status=1
     if [ "$part" = journey ] && grep -q 'shortMsg=Process crashed' "$frames/journey.txt" && ! adb shell test -e "$remote/01-sign-in.png"; then

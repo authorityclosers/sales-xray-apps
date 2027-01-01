@@ -255,11 +255,17 @@ public class ScreenMatrixTest {
             step("34-sheet", PROMPT + "===1");
             back();
             step("35-back-sheet", PROMPT + "===0 && !writes.length && " + CALL);
-            phone.page("/settings/");
-            step("36-settings", "location.pathname.startsWith('/settings') && document.body.innerText.includes('log the call by hand')");
-            back();
-            step("37-back-settings", "location.pathname.startsWith('/leads') && " + CALL);
         } finally { ui.setRotation(UiAutomation.ROTATION_UNFREEZE); }
+    }
+
+    @Test public void settings() throws Exception {
+        member = "returning";
+        start(true);
+        phone.waitFor(CALL + "?.getClientRects().length && window.SXPhone");
+        phone.page("/settings/");
+        step("36-settings", "location.pathname.startsWith('/settings') && document.body.innerText.includes('log the call by hand')");
+        back();
+        step("37-back-settings", "location.pathname.startsWith('/leads') && " + CALL);
     }
 
     @Test public void interrupt() throws Exception {
