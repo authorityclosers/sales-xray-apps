@@ -1,5 +1,9 @@
 // Only served in the empty preparation documents, before either queue reader starts.
 (async () => {
+  function checkTime() {
+    if (typeof expiresAt === "number" && Date.now() >= expiresAt) throw Error("deferred");
+  }
+  checkTime();
   const store = localStorage;
   const key = "sx-writes:v1", closed = key + ":closed";
   const done = "sx.dialer.migrated.v2", isolated = "sx.dialer.mirror-off";
@@ -10,16 +14,22 @@
   const migrated = !reading && !clearing && store.getItem(done) === "1";
   const noticeKey = "sx.dialer.notice";
   let notice = Number(store.getItem(noticeKey)) || 0;
-  if (migrated && !removed && !incoming) return {notice};
+  if (migrated && !removed && !incoming && !store.getItem(isolated)) return {notice, committed: true};
   function flag(bit) {
     notice |= bit;
     store.setItem(noticeKey, String(notice));
   }
   function list(name) {
+    const raw = store.getItem(name);
+    if (raw == null) return [];
     try {
-      const value = JSON.parse(store.getItem(name));
+      const value = JSON.parse(raw);
       if (Array.isArray(value)) return value;
     } catch {}
+    // Never retire an unreadable source. Preserve a damaged local copy before
+    // recovering from the mirror so that new edits do not overwrite it.
+    if (reading || clearing) throw Error("invalid source");
+    store.setItem("sx.dialer.damaged:" + name, raw);
     return [];
   }
   const keep = rows => rows.filter(row => {
@@ -42,7 +52,7 @@
     .includes(error?.name);
   // A missing or incompatible mirror cannot be used by the exported queue either.
   // Refused writes to a working store still fail preparation and leave the source intact.
-  function mirror(change) {
+  function mirror(change, importing = false) {
     return new Promise((resolve, reject) => {
       let open;
       try {
@@ -50,20 +60,30 @@
         open = indexedDB.open("sx-writes", 1);
       } catch (error) { return unavailable(error) ? resolve(false) : reject(error); }
       open.onerror = () => unavailable(open.error) ? resolve(false) : reject(open.error);
-      open.onblocked = reject;
+      let blocked = false;
+      open.onblocked = event => { blocked = true; reject(event); };
       open.onupgradeneeded = () => open.result.createObjectStore("queue");
       open.onsuccess = () => {
         const db = open.result;
+        if (blocked) { db.close(); return; }
         let tx;
         try {
+          checkTime();
           tx = db.transaction("queue", reading ? "readonly" : "readwrite", { durability: "strict" });
           tx.oncomplete = () => { db.close(); resolve(true); };
           tx.onabort = tx.onerror = () => { db.close(); reject(new Error("queue cleanup failed")); };
           const queue = tx.objectStore("queue");
+          // The receipt and destination queue commit atomically. A later replay
+          // may already have sent and removed the row before source retirement.
+          const receipt = importing ? queue.get("imported") : null;
           const read = queue.get("list");
           read.onsuccess = () => {
             try {
-              const next = change(Array.isArray(read.result) ? read.result : []);
+              checkTime();
+              if (read.result !== undefined && !Array.isArray(read.result)) throw Error("invalid mirror");
+              const imported = new Set(receipt?.result);
+              const next = change(read.result ?? [], imported);
+              if (importing) queue.put([...imported], "imported");
               if (reading) return;
               if (next.length || Array.isArray(read.result) && !clearing) queue.put(next, "list");
               else if (read.result !== undefined) queue.delete("list");
@@ -94,6 +114,7 @@
   if (clearing) {
     // Called only after the destination committed its strict transaction.
     if (!await mirror(() => [])) return {deferred: true};
+    checkTime();
     store.removeItem(key);
     store.removeItem(closed);
     return {};
@@ -119,13 +140,21 @@
       store.removeItem(name);
   }
 
-  // An empty old address is the common case. Do not create either database there.
-  if (reading && !store.getItem(key) && !closedIds.size) {
+  // Do not create databases at an empty address.
+  if (!store.getItem(key) && !closedIds.size && !incoming?.rows?.length && !incoming?.closed?.length) {
+    let empty = false;
     try {
-      if (globalThis.indexedDB?.databases && !(await indexedDB.databases())
-          .some(db => db.name === "sx-writes" || db.name === "sx-outbox"))
-        return {rows: [], closed: [], notice, clear: false};
+      empty = globalThis.indexedDB?.databases && !(await indexedDB.databases())
+        .some(db => db.name === "sx-writes" || db.name === "sx-outbox");
     } catch { /* The individual stores may still be available. */ }
+    checkTime();
+    if (empty) {
+      if (reading) return {rows: [], closed: [], notice, clear: false};
+      store.removeItem(isolated);
+      store.setItem(done, "1");
+      if (store.getItem(done) !== "1") throw Error("migration marker missing");
+      return {notice, committed: true};
+    }
   }
   let rows = keep(list(key));
   if (!reading && store.getItem(key)) {
@@ -137,13 +166,16 @@
     if (closedIds.size) store.setItem(closed, JSON.stringify([...closedIds]));
   }
   const transferring = incoming && !incoming.deferred && (incoming.rows.length || incoming.closed.length);
-  const available = await mirror(copy => {
+  const available = await mirror((copy, imported) => {
     const other = keep(copy);
     if (reading) rows = merge(rows, other, closedIds);
     if (!transferring) return other;
-    rows = merge(merge(rows, other, closedIds), keep(incoming.rows), closedIds);
+    const additions = keep(incoming.rows).filter(row => !imported.has(row.id));
+    for (const row of incoming.rows) imported.add(row.id);
+    rows = merge(merge(rows, other, closedIds), additions, closedIds);
     return rows;
-  });
+  }, transferring);
+  checkTime();
   // Leave the old address intact if the destination cannot make a durable copy.
   if (transferring && available) {
     const written = JSON.stringify(rows);
@@ -151,6 +183,7 @@
     if (store.getItem(key) !== written) throw Error("queue not stored");
   }
   if (!reading && !available) store.setItem(isolated, "1");
+  if (!reading && available && store.getItem(isolated)) store.removeItem(isolated);
 
   // Read counts only. Persist the explanation before discarding any attachment.
   if (!migrated) {
@@ -164,18 +197,24 @@
             const db = open.result;
             try {
               if (!db.objectStoreNames.contains("items")) return resolve(0);
-              const request = db.transaction("items").objectStore("items").count();
-              request.onsuccess = () => resolve(request.result);
-              request.onerror = () => reject(request.error);
+              // A successful count still owns a transaction. Closing the connection
+              // takes effect only once that transaction has finished.
+              const tx = db.transaction("items");
+              const request = tx.objectStore("items").count();
+              tx.oncomplete = () => resolve(request.result);
+              tx.onabort = tx.onerror = () => reject(new Error("count failed"));
             } catch (error) { reject(error); }
             finally { db.close(); }
           };
         });
+        checkTime();
         if (count) flag(1);
         await new Promise((resolve, reject) => {
           const deletion = indexedDB.deleteDatabase("sx-outbox");
           deletion.onerror = () => reject(deletion.error);
-          deletion.onblocked = reject;
+          // blocked is advisory. WebView can report it while the last
+          // connection closes, then deliver success for this same request.
+          // The native startup deadline bounds a genuinely held connection.
           deletion.onsuccess = resolve;
         });
       }
@@ -183,6 +222,7 @@
       if (!unavailable(error)) throw error;
     }
   }
+  checkTime();
   if (reading) {
     const scoped = rows.filter(row => {
       if (typeof row?.identity === "string" && /^[^:\s]+:[^:\s]+$/.test(row.identity)
