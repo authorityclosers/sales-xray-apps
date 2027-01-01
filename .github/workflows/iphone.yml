@@ -59,7 +59,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build
           mkdir -p dist
           ditto -c -k --keepParent "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/App.app" "dist/sales-xray-iphone-simulator-$VERSION.zip"
-      - name: Check both portrait sizes
+      - name: Check iPhone portrait sizes
         run: bash ios/simulator-check.sh
       - name: Keep the simulator app
         if: always()
