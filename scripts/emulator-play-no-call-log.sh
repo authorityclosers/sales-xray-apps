@@ -35,7 +35,7 @@ adb logcat -b crash -c
 requested() { adb shell dumpsys package "$package" | sed -n '/requested permissions:/,/install permissions:/p'; }
 exercise() {
   local suite=${2:-DialerUpdateTest}
-  if ! adb shell am instrument -w -e class "$package.$suite#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" |
+  if ! adb shell am instrument -w -e fixture "$version" -e class "$package.$suite#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" |
       tee "$out/$version-$1.txt" || ! grep -q '^OK (1 test)' "$out/$version-$1.txt"; then
     adb get-state || true
     timeout 8 adb exec-out screencap -p > "$out/$version-$1.png" || true
@@ -43,13 +43,14 @@ exercise() {
     exit 1
   fi
 }
-for version in 154 218; do
-  adb install "$dir/$version.apk"
+for version in 154 154-queued 218; do
+  adb install "$dir/${version%-queued}.apk"
   adb install -r "$dir/instrumentation.apk"
   requested > "$out/before-$version.txt"
   grep -q 'android.permission.READ_CALL_LOG' "$out/before-$version.txt"
   adb shell pm grant "$package" android.permission.READ_CALL_LOG
   if [ "$version" = 218 ]; then adb shell pm grant "$package" android.permission.RECORD_AUDIO; fi
+  adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
   exercise seed
   adb install -r "$dir"/sales-xray-android-play-*-test.apk
   requested > "$out/after-$version.txt"
@@ -60,17 +61,31 @@ for version in 154 218; do
     if adb shell dumpsys package "$package" | grep "android.permission.$permission: granted=true"; then exit 1; fi
   done
   exercise verifyUpdate
-  if [ "$version" = 154 ]; then adb uninstall "$package"; fi
+  adb pull "/sdcard/Android/data/$package/files/choice.png" "$out/choice-$version.png"
+  test -s "$out/choice-$version.png"
+  if [ "$version" != 218 ]; then adb uninstall "$package"; fi
 done
 adb shell pm clear "$package"
 version=journey
 exercise failedNativeSave NativeSaveTest
+exercise failedDialSave NativeSaveTest
+adb shell pm clear "$package"
+exercise restartAndOwners LocalChoiceTest
+adb shell pm clear "$package"
+exercise choices
 adb shell pm clear "$package"
 exercise failedCleanup
 adb shell pm clear "$package"
+exercise stalledCleanup
+adb shell pm clear "$package"
 exercise routes
 adb shell pm clear "$package"
+exercise accountClosure
+adb shell pm clear "$package"
+exercise nativeActions
 exercise offlineNavigation
+adb shell pm clear "$package"
+exercise rendererLoss
 adb shell pm clear "$package"
 exercise backFromManualEntry
 adb shell pm clear "$package"

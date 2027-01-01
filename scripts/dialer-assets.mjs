@@ -20,6 +20,9 @@ web.files = [...new Set([...web.files, ...invites])].filter(file => {
 for (const page of pages) {
   if (!web.files.includes(page)) throw Error("Missing dialer screen " + page);
   const html = readFileSync(join(output, page), "utf8");
+  if (!html.includes('data-company-waiting=""') || !html.includes('aria-busy="true"') ||
+      html.includes('<p role="status">Opening Sales XRay…</p>'))
+    throw Error("Missing company startup screen in " + page);
   if (!html.includes("<head>") || html.search(/<script/i) < html.indexOf("<head>") + 6 ||
       /content-security-policy/i.test(html)) throw Error("Unexpected dialer document " + page);
 }

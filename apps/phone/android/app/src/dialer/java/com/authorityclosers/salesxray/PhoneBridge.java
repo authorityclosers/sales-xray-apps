@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebView;
+import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -43,6 +44,24 @@ final class PhoneBridge {
     private String pushId;
     private String script;
     private WebMessagePort requests;
+    private LocalChoice localChoice;
+
+    private void retireChoice() {
+        if (localChoice != null) localChoice.close();
+        localChoice = null;
+    }
+
+    void saveResult(Uri uri) {
+        if (localChoice != null) localChoice.result(uri);
+    }
+
+    private void localPage(String scope) throws JSONException {
+        String person = LeadDials.scoped(scope) ? scope.substring(scope.indexOf(':') + 1) : "";
+        if (localChoice != null && !localChoice.forPerson(person)) retireChoice();
+        if (person.isEmpty() || localChoice != null || calls.pending(scope).length() != 0) return;
+        localChoice = new LocalChoice(activity, person);
+        localChoice.show();
+    }
 
     PhoneBridge(AppCompatActivity activity, WebView webView) {
         this.activity = activity;
@@ -53,9 +72,19 @@ final class PhoneBridge {
     }
 
     void onResume() {
-        calls.returned();
+        try {
+            calls.returned();
+        } catch (RuntimeException unavailable) {
+            // A failed commit can still leave the returned start in memory.
+            saveFailed();
+        }
         // Each page must ask for its own account. Never broadcast another seller's result.
         signal("resume");
+    }
+
+    private void saveFailed() {
+        Toast.makeText(activity.getApplicationContext(),
+            "Couldn’t save changes on this phone. Check available storage.", Toast.LENGTH_LONG).show();
     }
 
     static void signalActive(String event) {
@@ -124,6 +153,7 @@ final class PhoneBridge {
     }
 
     void navigate() {
+        retireChoice();
         replies.navigate();
         disconnect();
         pushReply = null;
@@ -131,7 +161,9 @@ final class PhoneBridge {
     }
 
     void close() {
+        retireChoice();
         replies.close();
+        main.removeCallbacksAndMessages(null);
         disconnect();
         if (current.get() == this) current.clear();
     }
@@ -164,7 +196,7 @@ final class PhoneBridge {
         }
     }
 
-    private void handle(String raw, Consumer<String> reply) {
+    void handle(String raw, Consumer<String> reply) {
         String id = null;
         try {
             JSONObject message = new JSONObject(raw);
@@ -217,8 +249,37 @@ final class PhoneBridge {
                 case "lastCall":
                     reply(reply, id, calls.last(args.optString("identity"), args.optString("leadId")));
                     break;
+                case "localPage":
+                    try {
+                        localPage(args.optString("identity"));
+                        reply(reply, id, new JSONObject());
+                    } catch (RuntimeException unavailable) {
+                        saveFailed();
+                        fail(reply, id, "failed");
+                    }
+                    break;
+                case "accountClosed":
+                    retireChoice();
+                    try {
+                        calls.accountClosed(args.getString("person"));
+                    } catch (RuntimeException unavailable) {
+                        saveFailed();
+                        fail(reply, id, "failed");
+                        // Even a refused commit can leave a pending cleanup in memory.
+                        if (!calls.closedPerson().isEmpty()) activity.recreate();
+                        break;
+                    }
+                    reply(reply, id, new JSONObject());
+                    activity.recreate();
+                    break;
                 case "forgetCall":
-                    calls.forget(args.optString("identity"), args.optString("leadId"), args.optString("appCallId"));
+                    try {
+                        calls.forget(args.optString("identity"), args.optString("leadId"), args.optString("appCallId"));
+                    } catch (RuntimeException unavailable) {
+                        saveFailed();
+                        fail(reply, id, "failed");
+                        break;
+                    }
                     reply(reply, id, new JSONObject());
                     break;
                 case "callLogHealth":

@@ -1,0 +1,82 @@
+package com.authorityclosers.salesxray;
+
+import static org.junit.Assert.*;
+import java.io.*;
+import java.util.*;
+import org.json.JSONObject;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+public class LocalCopiesTest {
+    @Rule public TemporaryFolder folder = new TemporaryFolder();
+    private static final String SOURCE = "file:///files/shared/sample.m4a";
+
+    private JSONObject describe(Map<String, ?> jobs) {
+        return LocalCopies.describe("sample.m4a", SOURCE, 100, jobs);
+    }
+
+    @Test public void exactReceiptOnly() throws Exception {
+        JSONObject job = new JSONObject().put("source", SOURCE).put("identity", "team:seller")
+            .put("stamp", 200).put("number", "private").put("shared", true);
+        for (String state : new String[]{"waiting","uploading","held","cancelled","unknown","","failed"}) {
+            JSONObject row = describe(Collections.singletonMap("job:a", job.put("state", state).toString()));
+            assertEquals(state, 3, row.length());
+            assertEquals("sample.m4a", row.getString("name"));
+            assertEquals("team:seller", row.getString("identity"));
+            assertEquals(200, row.getLong("at"));
+        }
+        for (String state : new String[]{"analysing","report_ready","received"}) {
+            String receipt = job.put("state", state).toString();
+            assertNull(describe(Collections.singletonMap("job:a", receipt)));
+            assertNotNull(describe(Collections.singletonMap("notJob", receipt)));
+            assertNotNull(describe(Collections.singletonMap("job:a", receipt.replace("shared", "other"))));
+            Map<String, String> both = new HashMap<>();
+            both.put("job:a", receipt);
+            both.put("job:b", job.put("state", "waiting").toString());
+            assertNotNull(describe(both));
+        }
+        for (Map<String, ?> jobs : Arrays.<Map<String, ?>>asList(Collections.emptyMap(), Collections.singletonMap("job:a", "{"),
+                Collections.singletonMap("job:b", false))) {
+            JSONObject row = describe(jobs);
+            assertEquals("", row.getString("identity"));
+            assertEquals(100, row.getLong("at"));
+        }
+    }
+
+    @Test public void mustCloseAndReadBackBeforeRemoval() throws Exception {
+        File source = folder.newFile();
+        try (FileOutputStream out = new FileOutputStream(source)) { out.write(new byte[]{1,2,3,4}); }
+        for (String step : new String[]{"half","close","short","unavailable","ok"}) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            LocalCopies.Document target = new LocalCopies.Document() {
+                boolean closed;
+                public OutputStream open() {
+                    if (step.equals("unavailable")) return null;
+                    return new OutputStream() {
+                        public void write(int b) throws IOException {
+                            if (step.equals("half") && bytes.size() == 2) throw new IOException();
+                            bytes.write(b);
+                        }
+                        public void close() throws IOException {
+                            if (step.equals("close")) throw new IOException();
+                            closed = true;
+                        }
+                    };
+                }
+                public InputStream reopen() {
+                    assertTrue(closed);
+                    return new ByteArrayInputStream(step.equals("short") ? new byte[3] : bytes.toByteArray());
+                }
+            };
+            try {
+                LocalCopies.copy(source, target);
+                assertEquals("ok", step);
+                assertArrayEquals(new byte[]{1,2,3,4}, bytes.toByteArray());
+            } catch (IOException error) {
+                assertNotEquals("ok", step);
+            }
+            assertEquals(4, source.length());
+        }
+    }
+}
