@@ -18,6 +18,26 @@ public class DialerRoutesTest {
         assertTrue(DialerRoutes.auth(SITE + "/auth/complete?flow=" + ID, SITE));
     }
 
+    @Test public void onlyTopLevelCompanyHtmlGetsTheInlineChannel() {
+        String url = SITE + "/leads?lead=" + ID;
+        assertTrue(DialerRoutes.inlineChannel(url, SITE, true, "text/html"));
+        assertFalse(DialerRoutes.inlineChannel(url, SITE, false, "text/html"));
+        assertFalse(DialerRoutes.inlineChannel(url, SITE, true, "text/x-component"));
+        for (String path : new String[]{"/", "/auth/complete", "/dashboard/?_rsc=abc",
+                "/leads/index.txt", ".example/dashboard/", ":444/dashboard/", "@example.org/dashboard/"})
+            assertFalse(path, DialerRoutes.inlineChannel(SITE + path, SITE, true, "text/html"));
+    }
+
+    @Test public void channelPrecedesEveryPageScriptAndRespectsPagePolicy() {
+        String prefix = "<!doctype html><html><head>";
+        String rest = "<meta charset=utf-8><script async src='first.js'></script></head><body>✓</body></html>";
+        assertEquals(prefix + "<script>init()</script>" + rest, DialerRoutes.withChannel(prefix + rest, "init()"));
+        assertNull(DialerRoutes.withChannel(prefix + "<meta http-equiv='Content-Security-Policy'>" + rest, "init()"));
+        assertNull(DialerRoutes.withChannel("<SCRIPT></SCRIPT>" + prefix + rest, "init()"));
+        assertNull(DialerRoutes.withChannel(rest, "init()"));
+        assertNull(DialerRoutes.withChannel(prefix + rest, "</ScRiPt>"));
+    }
+
     @Test public void noOtherPageOrActionIsDispatched() {
         for (String path : new String[]{"/chats", "/review", "/settings/apps", "/apps", "/analysis/new",
                 "/analysis/calls?view=reports", "/analysis/calls/" + ID, "/ask-dipak", "/coaching",

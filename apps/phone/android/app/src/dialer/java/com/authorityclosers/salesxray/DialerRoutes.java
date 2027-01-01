@@ -22,6 +22,21 @@ final class DialerRoutes {
         return screen(url.substring(site.length()));
     }
 
+    // Called only for BundledWeb responses. Cleanup and network callbacks are separate.
+    static boolean inlineChannel(String url, String site, boolean mainFrame, String mime) {
+        return mainFrame && "text/html".equals(mime) && link(url, site) != null;
+    }
+
+    static String withChannel(String html, String script) {
+        // The export checks this structure too. Never put code ahead of a page policy.
+        String lower = html.toLowerCase(java.util.Locale.ROOT);
+        int head = html.indexOf("<head>");
+        int first = lower.indexOf("<script");
+        if (head < 0 || first < head + 6 || lower.contains("content-security-policy")
+                || script.toLowerCase(java.util.Locale.ROOT).contains("</script")) return null;
+        return html.substring(0, head + 6) + "<script>" + script + "</script>" + html.substring(head + 6);
+    }
+
     static boolean auth(String url, String site) {
         if (site == null || !url.startsWith(site + "/")) return false;
         try {
