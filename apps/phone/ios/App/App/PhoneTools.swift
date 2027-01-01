@@ -110,6 +110,6 @@ final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserve
             if (location.origin === "https://app.salesxray.in") {
                 window.dispatchEvent(new CustomEvent("sx-iphone", { detail: { call } }));
             }
-            """, arguments: ["call": call], in: nil, contentWorld: .page, completionHandler: nil)
+            """, arguments: ["call": call], in: nil, in: .page, completionHandler: nil)
     }
 }

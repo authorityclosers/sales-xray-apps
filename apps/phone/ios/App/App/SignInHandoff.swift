@@ -143,7 +143,7 @@ final class QuietCancelledLoads: NSObject, WKNavigationDelegate {
                    window.SXPhone.callLogHealth().state === 'unsupported' &&
                    !window.SXPhone.postMessage && status.recorder === false;
             """, arguments: ["expected": CompanyPhone.applicationName(nil, version: version)],
-            in: nil, contentWorld: .page) { result in
+            in: nil, in: .page) { result in
                 guard case .success(let value) = result, value as? Bool == true else { return }
                 let marker = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
                     .appendingPathComponent("company-phone-ok")
