@@ -96,6 +96,16 @@ public class MainActivity extends BridgeActivity {
         google = new GoogleSignIn(this, webView);
         updates = new StoreUpdates(this);
 
+        String cleanup = phone.asset("upgrade.js");
+        if (cleanup == null) {
+            unavailable();
+            return;
+        }
+        String html = "<!doctype html><meta name=viewport content='width=device-width'><body><script>"
+            + "function prepare(){" + cleanup + ".then(()=>SXUpgrade.postMessage('complete')).catch(()=>{"
+            + "document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
+            + "<button onclick=prepare()>Try again</button>'})}prepare()</script>";
+        byte[] preparation = html.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         takeOpen(getIntent());
         getBridge()
             .setWebViewClient(
@@ -103,7 +113,15 @@ public class MainActivity extends BridgeActivity {
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                         String url = request.getUrl().toString();
-                        if (preparing || !url.startsWith(site + "/")) return blocked();
+                        if (preparing) {
+                            // Serve only our in-memory cleanup document on the session origin.
+                            if (!request.isForMainFrame() || !url.equals(site + "/")
+                                    || !"GET".equals(request.getMethod())) return blocked();
+                            return new WebResourceResponse("text/html", "UTF-8", 200, "OK",
+                                java.util.Collections.singletonMap("Cache-Control", "no-store"),
+                                new java.io.ByteArrayInputStream(preparation));
+                        }
+                        if (!url.startsWith(site + "/")) return blocked();
                         if (DialerRoutes.auth(url, site)) return super.shouldInterceptRequest(view, request);
                         if (request.isForMainFrame() && !url.equals(site + "/") && DialerRoutes.link(url, site) == null)
                             return blocked();
@@ -182,11 +200,6 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         );
-        String cleanup = phone.asset("upgrade.js");
-        if (cleanup == null) {
-            unavailable();
-            return;
-        }
         WebViewCompat.addWebMessageListener(webView, "SXUpgrade", java.util.Collections.singleton(site),
             (view, message, origin, main, reply) -> {
                 if (!preparing || !main || !"complete".equals(message.getData())) return;
@@ -199,11 +212,7 @@ public class MainActivity extends BridgeActivity {
                 google.take(getIntent());
                 webView.postDelayed(updates::start, 4000);
             });
-        String html = "<!doctype html><meta name=viewport content='width=device-width'><body><script>"
-            + "function prepare(){" + cleanup + ".then(()=>SXUpgrade.postMessage('complete')).catch(()=>{"
-            + "document.body.innerHTML='<p>Couldn’t finish updating this phone. Check available storage.</p>"
-            + "<button onclick=prepare()>Try again</button>'})}prepare()</script>";
-        webView.loadDataWithBaseURL(site + "/", html, "text/html", "utf-8", null);
+        webView.prepare(site + "/");
         webView.post(() -> SystemBarColors.restore(this));
     }
 

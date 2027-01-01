@@ -16,6 +16,10 @@ public final class DialerWebView extends CapacitorWebView {
         if (ready) super.loadUrl(url);
     }
 
+    void prepare(String origin) {
+        super.loadUrl(origin);
+    }
+
     void openHome(String home) {
         ready = true;
         loadUrl(home);

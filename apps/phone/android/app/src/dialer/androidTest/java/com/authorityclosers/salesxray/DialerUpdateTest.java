@@ -155,6 +155,8 @@ public class DialerUpdateTest {
         activity = (MainActivity) test.startActivitySync(open().putExtra("sx_open", "/leads"));
         test.runOnMainSync(() -> web = activity.getBridge().getWebView());
         waitFor("document.body.innerText.includes('Check available storage')");
+        assertEquals("true", js("location.origin === " + JSONObject.quote(SITE)
+            + " && performance.getEntriesByType('resource').every(r=>r.name.endsWith('/favicon.ico'))"));
         resume();
         SystemClock.sleep(750);
         assertEquals("true", js("location.pathname==='/' && !window.SXPhone && !window.__sxPhone"
