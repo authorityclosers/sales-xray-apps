@@ -56,3 +56,10 @@ test("the Settings choice uses an isolated handler and the same first-use explan
   assert.match(script("settings"), /\\\(explanation\)/);
   assert.doesNotMatch(script("dispatchCall"), /sx-iphone|fetch|localStorage\.setItem|startedMs|endedMs/);
 });
+
+test("a phone without a dialer has a manual fallback before consent or observation", () => {
+  const tools = source("PhoneTools.swift");
+  assert.match(tools, /if !UIApplication.shared.canOpenURL\(target\) \{\s+self.unavailable\(\)\s+return/);
+  assert.match(tools, /You can still choose Log a call/);
+  assert.match(source("SignInHandoff.swift"), /url.path == "\/help".*"\/help\/your-data"/);
+});

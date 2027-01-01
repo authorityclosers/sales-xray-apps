@@ -150,6 +150,11 @@ final class QuietCancelledLoads: NSObject, WKNavigationDelegate {
             return
         }
         guard SignInRules.allowsNavigation(url) else { decisionHandler(.cancel); return }
+        if url.path == "/help", let help = URL(string: "/help/your-data", relativeTo: url) {
+            decisionHandler(.cancel)
+            webView.load(URLRequest(url: help.absoluteURL))
+            return
+        }
         if action.targetFrame == nil {
             decisionHandler(.cancel)
             webView.load(action.request)

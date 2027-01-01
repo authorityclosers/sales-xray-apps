@@ -69,6 +69,10 @@ final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserve
             busy = true
             web.evaluateJavaScript(CompanyPhone.prepareCall) { [weak self] value, _ in
                 guard let self, self.document == current else { return }
+                if !UIApplication.shared.canOpenURL(target) {
+                    self.unavailable()
+                    return
+                }
                 guard let scope = value as? String else {
                     self.dial(target, lead: lead, owner: nil)
                     return
@@ -140,17 +144,19 @@ final class PhoneTools: NSObject, WKScriptMessageHandlerWithReply, CXCallObserve
         UIApplication.shared.open(url, options: [:]) { [weak self] success in
             guard let self, self.document == current else { return }
             self.busy = false
-            if !success {
-                self.reset()
-                let alert = UIAlertController(title: "Phone is unavailable",
-                    message: "You can still choose Log a call on this lead.", preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "OK", style: .default))
-                self.web?.window?.rootViewController?.present(alert, animated: true)
-                return
-            }
+            if !success { self.unavailable(); return }
             self.pending?.opened(success)
             self.deliver()
         }
+    }
+
+    private func unavailable() {
+        reset()
+        let alert = UIAlertController(title: "Phone is unavailable",
+            message: "You can still choose Log a call on this lead.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        prompt = alert
+        web?.window?.rootViewController?.present(alert, animated: true)
     }
 
     private func expire(after milliseconds: Int, for calls: CXCallObserver) {
