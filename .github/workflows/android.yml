@@ -18,6 +18,10 @@ name: Android
 on:
   workflow_dispatch:
     inputs:
+      direct_update:
+        description: Use the reviewed Direct source with signed_only or publish (main only, no bundled web build)
+        type: boolean
+        default: false
       web_ref:
         description: Platform repo ref whose web app goes inside the app (S9); production's commit for a release
         type: string
@@ -48,6 +52,11 @@ on:
 
 permissions:
   contents: read
+
+# Change this immutable source only by review on main. No input selects arbitrary app code.
+env:
+  DIRECT_SOURCE: 782d54a436c125a4efb7a4cfda11b3ea58a90a7f
+  DIRECT_BASE_APK: 42ec4074502ffad82b113c44f94bc35b6b8564f1dc9cde3b14c864756bcda41f
 
 # A publish run is never cancelled, so a release update can't stop half way.
 concurrency:
@@ -112,7 +121,7 @@ jobs:
           retention-days: 14
 
   test-build:
-    if: ${{ !inputs.publish }}
+    if: ${{ !inputs.publish && !inputs.direct_update }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -250,17 +259,21 @@ jobs:
           if-no-files-found: error
 
   refuse-publish-off-main:
-    if: ${{ (inputs.publish || inputs.signed_only) && github.ref != 'refs/heads/main' }}
+    if: >-
+      ${{ ((inputs.publish || inputs.signed_only) && github.ref != 'refs/heads/main') ||
+          (inputs.direct_update && inputs.publish == inputs.signed_only) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Publish runs only on main
         run: |
-          echo "::error::Publish runs only on main. Nothing was built or published."
+          echo "::error::Use main and choose exactly one of signed_only or publish for the pinned Direct source."
           exit 1
 
   signed-build:
-    if: ${{ (inputs.publish || inputs.signed_only) && github.ref == 'refs/heads/main' }}
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+          (inputs.publish || inputs.signed_only) && (!inputs.direct_update || inputs.publish != inputs.signed_only) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: android-release
@@ -271,7 +284,17 @@ jobs:
       - name: Check out
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ inputs.direct_update && env.DIRECT_SOURCE || github.sha }}
           persist-credentials: false
+      - name: Confirm the Direct source and previous distribution
+        if: inputs.direct_update
+        run: |
+          test "$(git rev-parse HEAD)" = "$DIRECT_SOURCE"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o previous.apk "https://github.com/$GITHUB_REPOSITORY/releases/download/sales-xray-android-latest/sales-xray-android.apk"
+          echo "$DIRECT_BASE_APK  previous.apk" | sha256sum -c -
+          echo "SX_VERSION_CODE=$((50000000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - name: Node 24
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -292,6 +315,7 @@ jobs:
           printf '%s' "$STORE_BASE64" | base64 -d > "$RUNNER_TEMP/sales-xray.keystore"
           echo "SX_SIGNING_STORE=$RUNNER_TEMP/sales-xray.keystore" >> "$GITHUB_ENV"
       - name: Check out the web app (platform repo)
+        if: ${{ !inputs.direct_update }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: authorityclosers/authority-closers-platform
@@ -299,6 +323,7 @@ jobs:
           path: platform
           persist-credentials: false
       - name: The web app inside the app (its static export, served from the phone; S9)
+        if: ${{ !inputs.direct_update }}
         run: bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
       - name: Sync the web shell into Android (live site)
         run: npx cap sync android
@@ -308,8 +333,27 @@ jobs:
           SX_BUILD_NUMBER: ${{ github.run_number }}
           SX_SIGNING_PASSWORD: ${{ secrets.SX_ANDROID_SIGNING_PASSWORD }}
           # A QA run also signs the Play build as an APK, to install over the download-link app.
-          SX_ALSO: ${{ inputs.signed_only && !inputs.publish && 'assemblePlayRelease' || '' }}
+          SX_ALSO: ${{ inputs.signed_only && !inputs.publish && !inputs.direct_update && 'assemblePlayRelease' || '' }}
         run: ./gradlew --no-daemon --stacktrace assembleDirectRelease $SX_ALSO
+      - name: Verify Direct certificate, version, permissions and origin
+        if: inputs.direct_update
+        run: |
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          apk=android/app/build/outputs/apk/direct/release/app-direct-release.apk
+          previous="$RUNNER_TEMP/previous.apk"
+          digest=ff1c818f67b0b32be946e2aad39d90e7da51bf2106792e22068e91563032d8cf
+          apksigner verify --print-certs "$apk" > "$RUNNER_TEMP/signers"
+          test "$(grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/signers")" = "Signer #1 certificate SHA-256 digest: $digest"
+          aapt dump badging "$apk" > "$RUNNER_TEMP/manifest"
+          grep -F "package: name='com.authorityclosers.salesxray' versionCode='$SX_VERSION_CODE' versionName='0.3.$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/manifest"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/manifest"; then exit 1; fi
+          test "$SX_VERSION_CODE" -gt 50000000
+          for file in "$previous" "$apk"; do
+            aapt dump permissions "$file" | sort > "$file.permissions"
+            unzip -p "$file" assets/capacitor.config.json > "$file.config"
+          done
+          diff "$previous.permissions" "$apk.permissions"
+          diff "$previous.config" "$apk.config"
       - name: Keep Sales Xray
         run: |
           mkdir -p dist
@@ -321,7 +365,7 @@ jobs:
       # and Facebook's in-app sign-in (NativeSignIn) know its signature. Test builds use a new
       # throwaway key on every run, which no sign-in console can be told about.
       - name: Build Sales X-Ray Dev with the durable key (QA run only)
-        if: ${{ inputs.signed_only && !inputs.publish }}
+        if: ${{ inputs.signed_only && !inputs.publish && !inputs.direct_update }}
         env:
           SX_BUILD_NUMBER: ${{ github.run_number }}
           SX_SIGNING_PASSWORD: ${{ secrets.SX_ANDROID_SIGNING_PASSWORD }}
@@ -362,22 +406,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: sales-xray-android-latest
+          SOURCE: ${{ inputs.direct_update && env.DIRECT_SOURCE || github.sha }}
+          PINNED: ${{ inputs.direct_update }}
           VERSION: 0.3.${{ github.run_number }}
         run: |
           cp "sales-xray-android-$VERSION.apk" sales-xray-android.apk
           sha256sum sales-xray-android.apk > SHA256SUMS.txt
           title="Sales XRay for Android $VERSION"
-          notes="Built from $GITHUB_SHA and signed with Authority Closers' key. Install help: https://app.salesxray.in/apps"
+          notes="Built from $SOURCE and signed with Authority Closers' key. Install help: https://app.salesxray.in/apps"
           # A normal release marked latest (owner, 18 Oct): /releases/latest/download/sales-xray-android.apk
           # and the /apps page read it, so a publish must never turn it back into a pre-release.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            # Replace the files in place so the download links never break, then move the tag to this build.
+            if [ "$PINNED" = true ]; then
+              # Only advance the reviewed distribution, including on a delayed approval.
+              test "$GITHUB_RUN_ATTEMPT" = 1
+              test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "1aa1cdb836f4881cdbf8c91831d97fec4449cf10"
+              test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.name=="sales-xray-android.apk") | .digest')" = "sha256:$DIRECT_BASE_APK"
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$SOURCE" -F force=false > /dev/null
+            fi
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber sales-xray-android.apk SHA256SUMS.txt
-            # GitHub refuses the workflow's token a tag move onto a commit that changes workflow
-            # files (19 Oct, run 39223196327): the notes name the build either way, so go on.
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true > /dev/null     || echo "::warning::The tag stays where it was (this build changes workflow files); the release notes name $GITHUB_SHA."
+            if [ "$PINNED" != true ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$SOURCE" -F force=true > /dev/null || echo "::warning::Tag unchanged. Release notes identify $SOURCE."
+            fi
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest --title "$title" --notes "$notes"
           else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            test "$PINNED" != true
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --latest \
               --title "$title" --notes "$notes" sales-xray-android.apk SHA256SUMS.txt
           fi
