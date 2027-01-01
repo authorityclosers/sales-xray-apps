@@ -8,6 +8,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
 import android.database.sqlite.SQLiteDatabase;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import java.io.File;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -35,6 +38,20 @@ public final class DialerApplication extends Application {
 
     private SharedPreferences prefs(String name) {
         return getSharedPreferences(name, MODE_PRIVATE);
+    }
+
+    private static void removeTree(File file) {
+        try {
+            // Unlink symbolic links without walking into their targets.
+            if (OsConstants.S_ISDIR(Os.lstat(file.getPath()).st_mode)) {
+                File[] children = file.listFiles();
+                if (children == null) throw new IllegalStateException("files_cleanup");
+                for (File child : children) removeTree(child);
+            }
+            Os.remove(file.getPath());
+        } catch (ErrnoException error) {
+            if (error.errno != OsConstants.ENOENT) throw new IllegalStateException("files_cleanup", error);
+        }
     }
 
     private void migrate() {
@@ -71,6 +88,10 @@ public final class DialerApplication extends Application {
                 // Already revoked by the provider.
             }
         }
+        File files = getFilesDir();
+        if (files == null) throw new IllegalStateException("files_cleanup");
+        removeTree(new File(files, "shared"));
+        removeTree(new File(files, "live-web"));
         // If interrupted after this commit, don't overwrite the saved starts on retry.
         if (!target.contains("rows")) {
             SharedPreferences.Editor migration = target.edit();

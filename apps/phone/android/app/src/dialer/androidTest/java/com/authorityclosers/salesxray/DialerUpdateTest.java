@@ -18,6 +18,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.webkit.WebViewCompat;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.Collections;
 import java.util.Scanner;
@@ -64,6 +65,24 @@ public class DialerUpdateTest {
 
     private boolean queuedLegacy() {
         return "154-queued".equals(InstrumentationRegistry.getArguments().getString("fixture"));
+    }
+
+    private void seedFiles() throws Exception {
+        for (String path : new String[]{"shared/fixture.m4a", "live-web/bundles/fixture/index.html", "keep.txt"}) {
+            File file = new File(app.getFilesDir(), path);
+            File parent = file.getParentFile();
+            assertTrue(parent.isDirectory() || parent.mkdirs());
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(new byte[]{1, 2, 3});
+            }
+            assertEquals(3, file.length());
+        }
+    }
+
+    private void verifyFiles() {
+        assertFalse("Shared copy", new File(app.getFilesDir(), "shared").exists());
+        assertFalse("Downloaded pages", new File(app.getFilesDir(), "live-web").exists());
+        assertEquals(3, new File(app.getFilesDir(), "keep.txt").length());
     }
 
     @Test public void seed() throws Exception {
@@ -122,6 +141,7 @@ public class DialerUpdateTest {
             .setMinimumLatency(3600000).build()));
         assertNotNull(scheduler.getPendingJob(716));
         SystemClock.sleep(1600);
+        seedFiles();
     }
 
     private Intent open() {
@@ -297,6 +317,7 @@ public class DialerUpdateTest {
         assertEquals("1.0.219", version());
         // Application has started, but no Activity or WebView of the candidate has opened yet.
         assertTrue(prefs("sx_lead_dials").getBoolean("clean", false));
+        verifyFiles();
         for (String name : new String[]{"sx_call_log","sx_calls","sx_tracked_calls_v1","sx_recording_queue",
                 "sx_auto_capture","sx_recording_folders","sx_recordings","sx_outcomes","sx_permission_asks","sx_capture_health"})
             assertTrue(name, prefs(name).getAll().isEmpty());
