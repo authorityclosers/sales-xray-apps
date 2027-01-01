@@ -24,12 +24,6 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSCameraUsageDescription</key>
-	<string>Take a photo for your profile or attach one to a chat or problem report.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Dictate questions and practice answers, record voice notes for chats or problem reports, or check your microphone during company setup.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Your speech may be sent to Apple to turn your questions and practice answers into text.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

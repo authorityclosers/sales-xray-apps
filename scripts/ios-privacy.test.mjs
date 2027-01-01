@@ -13,17 +13,11 @@ const KEYS = {
   Name: "Name",
   "Email Address": "EmailAddress",
   "Phone Number": "PhoneNumber",
-  "Payment Info": "PaymentInfo",
   "Other Financial Info": "OtherFinancialInfo",
   "User ID": "UserID",
-  "Audio Data": "AudioData",
   "Photos or Videos": "PhotosorVideos",
-  "Emails or Text Messages": "EmailsOrTextMessages",
   "Customer Support": "CustomerSupport",
   "Other User Content": "OtherUserContent",
-  "Product Interaction": "ProductInteraction",
-  "Performance Data": "PerformanceData",
-  "Other Diagnostic Data": "OtherDiagnosticData",
 };
 
 const collected = Object.fromEntries(
@@ -48,9 +42,9 @@ const table = read("APP-STORE.md")
 
 test("both list the same data types", () => {
   assert.deepEqual(Object.keys(collected).sort(), table.map(([, , type]) => KEYS[type]).sort());
-  assert.equal(Object.keys(collected).length, 14);
+  assert.equal(Object.keys(collected).length, 8);
   assert.deepEqual(Object.keys(collected).sort(), Object.values(KEYS).sort());
-  assert.equal((manifest.match(/<key>NSPrivacyCollectedDataType<\/key>/g) ?? []).length, 14);
+  assert.equal((manifest.match(/<key>NSPrivacyCollectedDataType<\/key>/g) ?? []).length, 8);
 });
 
 test("both give the same purposes", () => {
@@ -71,10 +65,14 @@ test("everything is linked to the account and nothing is used to track", () => {
   assert.match(manifest, /<key>NSPrivacyTracking<\/key>\s*<false\/>/);
 });
 
-test("payment methods and balances support the CRM", () => {
-  for (const key of ["PaymentInfo", "OtherFinancialInfo"]) {
+test("deal values and account pictures remain, media capture and payment methods are absent", () => {
+  for (const key of ["OtherFinancialInfo", "PhotosorVideos", "CustomerSupport"]) {
     assert.deepEqual(collected[key].purposes, ["AppFunctionality"]);
   }
+  for (const key of ["PaymentInfo", "AudioData", "EmailsOrTextMessages", "ProductInteraction",
+    "PerformanceData", "OtherDiagnosticData"]) assert.equal(collected[key], undefined);
+  assert.doesNotMatch(manifest, /PurposeAnalytics/);
+  assert.doesNotMatch(read("ios/App/App/Info.plist"), /UsageDescription|UIBackgroundModes/);
 });
 
 test("the app has no tracking domains or required-reason API entries", () => {

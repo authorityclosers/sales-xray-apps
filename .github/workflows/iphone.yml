@@ -166,6 +166,7 @@ jobs:
           app="$RUNNER_TEMP/SalesXRay.xcarchive/Products/Applications/App.app"
           test -f "$app/PrivacyInfo.xcprivacy"
           python3 ios/rules-check/permissions.py "$app/Info.plist"
+          python3 ios/rules-check/check-kits.py "$app"
           if [ "${{ inputs.testflight }}" = false ] && codesign -d "$app" 2>/dev/null; then
             echo "::error::Expected an unsigned archive"
             exit 1
