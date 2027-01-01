@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Message;
 import android.os.SystemClock;
 import android.view.ViewGroup;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -35,6 +36,7 @@ public class MainActivity extends BridgeActivity {
     private StoreUpdates updates;
     private String pendingOpen;
     private boolean pageReady;
+    private boolean pageFailed;
     private boolean painted;
     private boolean firstPage = true;
     private volatile boolean preparing = true;
@@ -79,6 +81,23 @@ public class MainActivity extends BridgeActivity {
     @Override protected void load() {
         if (((DialerApplication) getApplication()).ready() && config != null && webAvailable()
                 && findViewById(com.getcapacitor.android.R.id.webview) instanceof DialerWebView) super.load();
+    }
+
+    // Replace the failed document synchronously. A second WebView navigation can
+    // leave the system error and the requested address visible between frames.
+    private void pageUnavailable(WebView view) {
+        if (pageFailed || isDestroyed()) return;
+        pageFailed = true;
+        pageReady = false;
+        view.setVisibility(android.view.View.GONE);
+        phone.navigate();
+        setContentView(R.layout.dialer_webview_update);
+        findViewById(R.id.webview_store).setVisibility(android.view.View.GONE);
+        android.widget.TextView hint = findViewById(R.id.webview_message);
+        hint.setText("Couldn’t open this page. Check your internet connection and try again.");
+        // Start at the embedded home page without replaying a sign-in POST.
+        findViewById(R.id.webview_retry).setOnClickListener(button -> recreate());
+        painted = true;
     }
 
     private void unavailable() {
@@ -129,7 +148,7 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void handleOnBackPressed() {
                 WebView page = getBridge().getWebView();
-                if (page.canGoBack()) page.goBack();
+                if (!pageFailed && page.canGoBack()) page.goBack();
                 else moveTaskToBack(true);
             }
         });
@@ -200,7 +219,16 @@ public class MainActivity extends BridgeActivity {
                         reportFullyDrawn();
                     }
 
+                    @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                        if (request.isForMainFrame()) pageUnavailable(view);
+                    }
+
+                    @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                        if (request.isForMainFrame()) pageUnavailable(view);
+                    }
+
                     @Override public void onPageFinished(WebView view, String url) {
+                        if (pageFailed) return;
                         super.onPageFinished(view, url);
                         if (preparing) return;
                         if ((site + "/").equals(url)) {
@@ -249,7 +277,7 @@ public class MainActivity extends BridgeActivity {
         );
         WebViewCompat.addWebMessageListener(webView, "SXUpgrade", java.util.Collections.singleton(site),
             (view, message, origin, main, reply) -> {
-                if (!preparing || !main || !"complete".equals(message.getData())) return;
+                if (pageFailed || !preparing || !main || !"complete".equals(message.getData())) return;
                 WebViewCompat.removeWebMessageListener(webView, "SXUpgrade");
                 preparing = false;
                 phone.attach();
@@ -282,7 +310,7 @@ public class MainActivity extends BridgeActivity {
         if (phone == null) return;
         phone.signal("launch");
         takeOpen(intent);
-        if (preparing) {
+        if (preparing || pageFailed) {
             setIntent(intent);
             return;
         }
