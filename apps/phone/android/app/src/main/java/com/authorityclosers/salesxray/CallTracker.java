@@ -135,7 +135,7 @@ final class CallTracker {
         // The page logs this call; its call-history row only times that dial.
         CallLogSync.rememberInApp(activity, number, System.currentTimeMillis());
         CallLogSync.afterDial(activity, call.optLong("startedMs"));
-        TrackedCalls.arm(activity);
+        if (BuildConfig.DIRECT) TrackedCalls.arm(activity);
         boolean direct = granted(activity, Manifest.permission.CALL_PHONE);
         Uri uri = Uri.fromParts("tel", CaptureRules.dialable(number), null);
         try {
@@ -144,7 +144,7 @@ final class CallTracker {
             direct = false;
             activity.startActivity(new Intent(Intent.ACTION_DIAL, uri));
         }
-        AutoCapture.soon(activity);
+        if (BuildConfig.DIRECT) AutoCapture.soon(activity);
         watch();
         JSONObject started = new JSONObject();
         put(started, "started", true);
@@ -160,7 +160,7 @@ final class CallTracker {
             if (leadId.equals(pin.optString("leadId"))) return pin;
         }
         JSONObject call = load();
-        if (call != null && !call.optString("identity").isEmpty()) return null;
+        if (!BuildConfig.DIRECT || (call != null && !call.optString("identity").isEmpty())) return null;
         if (call == null || !leadId.equals(call.optString("leadId"))) return null;
         if (System.currentTimeMillis() - call.optLong("startedMs") > KEEP_MS) {
             clear();
@@ -214,7 +214,7 @@ final class CallTracker {
         finishing = true;
         unwatch();
         put(call, "endedMs", System.currentTimeMillis());
-        AutoCapture.afterCall(activity, call.optLong("startedMs"));
+        if (BuildConfig.DIRECT) AutoCapture.afterCall(activity, call.optLong("startedMs"));
         save(call);
         io.execute(() -> settle(call));
     }
@@ -222,6 +222,7 @@ final class CallTracker {
     private void settle(JSONObject call) {
         copyHistory(call, tracked(call));
         boolean canRead = waitsForHistory(call) && canReadHistory(call);
+        if (!BuildConfig.DIRECT) copyHistory(call, tracked(call));
         if (canRead) awaitHistory(call, SystemClock.elapsedRealtime() + LOG_WAIT_MS);
         if (!call.has("confirmation")) historyUnavailable(call);
         if (!keep(call)) return;
@@ -236,7 +237,7 @@ final class CallTracker {
             if (!keep(call)) return;
             if (!waitsForHistory(call)) listener.onCall(copy(call));
         }
-        JSONObject recording = findRecording(call, Math.max(0, deadline - SystemClock.elapsedRealtime()));
+        JSONObject recording = !BuildConfig.DIRECT ? null : findRecording(call, Math.max(0, deadline - SystemClock.elapsedRealtime()));
         if (recording != null) {
             // A silent recording is flagged before anything is sent (#53).
             JSONObject check = AudioLevels.check(activity, recording.optString("source"));
@@ -246,11 +247,11 @@ final class CallTracker {
         }
         put(call, "recording", recording == null ? JSONObject.NULL : recording);
         // No recording: why, and the one tap that fixes it (demo P1, 25 Oct 2026: 2 of 46 calls had one).
-        JSONObject missing = recording == null ? RecordingReason.check(activity, call) : null;
+        JSONObject missing = BuildConfig.DIRECT && recording == null ? RecordingReason.check(activity, call) : null;
         put(call, "recordingMissing", missing == null ? JSONObject.NULL : missing);
         put(call, "final", true);
         if (!keep(call)) return;
-        if ("call_log".equals(call.optString("confirmation"))) TrackedCalls.afterCall(activity, call.optString("appCallId"));
+        if (BuildConfig.DIRECT && "call_log".equals(call.optString("confirmation"))) TrackedCalls.afterCall(activity, call.optString("appCallId"));
         synchronized (this) {
             finishing = false;
         }
@@ -271,6 +272,10 @@ final class CallTracker {
     }
 
     private boolean canReadHistory(JSONObject call) {
+        if (!BuildConfig.DIRECT) {
+            if (CallLogSync.isOn(activity)) CallLogSync.run(activity);
+            return false;
+        }
         if (!granted(activity, Manifest.permission.READ_CALL_LOG)) return false;
         try {
             JSONObject book = new CaptureApi(activity).book();
@@ -425,7 +430,7 @@ final class CallTracker {
             if (covered(started)) bringBack();
         }, COVER_RETRY_MS);
         main.postDelayed(() -> {
-            if (covered(started)) AfterCallNotice.show(activity, name);
+            if (BuildConfig.DIRECT && covered(started)) AfterCallNotice.show(activity, name);
         }, COVER_NOTICE_MS);
     }
 
@@ -546,9 +551,7 @@ final class CallTracker {
     }
 
     private synchronized void save(JSONObject call) {
-        TrackedCalls.save(activity, call);
-        if (!prefs().edit().putString(LAST, call.toString()).commit())
-            throw new IllegalStateException("active_call_not_saved");
+        TrackedCalls.saveActive(activity, call);
     }
 
     private synchronized void clear() {

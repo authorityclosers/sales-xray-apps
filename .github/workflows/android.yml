@@ -103,6 +103,15 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Seeded upload, standing consent and retry proof
         run: bash scripts/emulator-auto-capture.sh ${{ github.run_number }}
+      - name: Direct call window and account checks
+        run: |
+          export PATH="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platform-tools:$PATH"
+          timeout 30 adb wait-for-device
+          package=com.authorityclosers.salesxray.dev
+          adb shell pm clear "$package"
+          adb shell pm grant "$package" android.permission.READ_CALL_LOG
+          adb shell am instrument -w -e class com.authorityclosers.salesxray.DirectCallWindowTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee auto-capture-call-window.txt
+          grep -q '^OK (1 test)' auto-capture-call-window.txt
       - name: Keep emulator proof
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -175,7 +184,9 @@ jobs:
         working-directory: apps/phone/android
         env:
           SX_BUILD_NUMBER: ${{ github.run_number }}
-        run: ./gradlew --no-daemon --stacktrace assembleDirectDebug -PsxDev
+        run: |
+          ./gradlew --no-daemon --stacktrace assembleDirectDebug assemblePlayDebug -PsxDev
+          cp app/build/outputs/apk/play/debug/app-play-debug.apk "../dist/sales-xray-company-dev-0.3.${{ github.run_number }}-test.apk"
       - name: The Play flavour retains corporate CRM call history only; restricted recorder permissions stay absent
         working-directory: apps/phone/android
         run: |
@@ -200,10 +211,11 @@ jobs:
           for banned in android.permission.FOREGROUND_SERVICE_MICROPHONE com.authorityclosers.salesxray.AppRecorder; do
             if grep -q "android:name=\"$banned\"" "$play"; then echo "Play flavour still declares $banned"; exit 1; fi
           done
-          # The microphone is back in Play for Ask Dipak's speech only (owner, 15 Dec 2026; Speech), and the
-          # speech recogniser must be visible to the app (Android 11+ package visibility).
-          grep -q 'android:name="android.permission.RECORD_AUDIO"' "$play" || { echo "Play flavour lacks RECORD_AUDIO for Ask Dipak's mic"; exit 1; }
-          grep -q 'android:name="android.speech.RecognitionService"' "$play" || { echo "Play flavour can't see the speech recogniser"; exit 1; }
+          python3 ../../../scripts/check-company-manifest.py "$play"
+          python3 ../../../scripts/check-phone-resources.py app/build/outputs/apk/{direct/debug/app-direct-debug,play/debug/app-play-debug}.apk
+          for needed in android.speech.RecognitionService android.permission.READ_PHONE_STATE android.permission.READ_MEDIA_AUDIO android.permission.READ_EXTERNAL_STORAGE; do
+            grep -q "android:name=\"$needed\"" "$direct" || { echo "Direct flavour lacks $needed"; exit 1; }
+          done
           if grep -q 'foregroundServiceType="microphone"' "$play"; then echo "Play flavour still has a microphone foreground service"; exit 1; fi
           if grep -q 'android:name="android.permission.FOREGROUND_SERVICE"' "$play"; then echo "Play flavour still declares FOREGROUND_SERVICE"; exit 1; fi
           # No Privacy Sandbox ad permissions in either build (Play Console: "No advertising ID").
@@ -229,6 +241,9 @@ jobs:
         working-directory: apps/phone/android
         run: |
           ./gradlew --no-daemon --stacktrace bundlePlayRelease
+          manifest=$(find app/build/intermediates -path '*merged_manifest*playRelease*' -name AndroidManifest.xml | head -1)
+          python3 ../../../scripts/check-company-manifest.py "$manifest"
+          python3 ../../../scripts/check-phone-resources.py app/build/outputs/bundle/playRelease/app-play-release.aab
           echo "bundle: $(stat -c %s app/build/outputs/bundle/playRelease/app-play-release.aab) bytes (the upload takes up to 10 MB)"
       - name: Build the on-phone tests for Sales Xray Dev
         working-directory: apps/phone/android

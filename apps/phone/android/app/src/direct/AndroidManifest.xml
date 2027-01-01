@@ -1,0 +1,61 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- In-app recording of a conversation (AppRecorder.java): microphone only, never during a phone call. -->
+        <service
+            android:name=".AppRecorder"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Optional call recorder: off until the seller switches it on in the app and
+             in Accessibility settings. -->
+        <service
+            android:name=".CallRecorderService"
+            android:exported="true"
+            android:label="Sales XRay call recorder"
+            android:foregroundServiceType="microphone"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/call_recorder_service" />
+        </service>
+
+        <!-- Facebook sign-in inside the app (NativeSignIn.java). The SDK starts with the app ID
+             Sales XRay's server sends for its environment; it logs no app events and collects no
+             advertising ID. Without the Facebook app installed, Facebook's sheet returns here
+             (fb + app ID: production and the dev test app). -->
+        <meta-data
+            android:name="com.facebook.sdk.AutoLogAppEventsEnabled"
+            android:value="false" />
+        <meta-data
+            android:name="com.facebook.sdk.AdvertiserIDCollectionEnabled"
+            android:value="false" />
+        <activity
+            android:name="com.facebook.CustomTabActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fb1448624290545887" />
+                <data android:scheme="fb1514054053884522" />
+            </intent-filter>
+        </activity>
+
+    </application>
+    <queries>
+        <!-- Ask Dipak's microphone (Speech): Android 11+ hides the speech recogniser without this. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
+        <!-- Truecaller's after-call screen covers "How did it go?": Phone setup says how to stop it (PhoneSetup). -->
+        <package android:name="com.truecaller" />
+        <!-- Facebook sign-in switches to the Facebook app when it is installed (NativeSignIn). -->
+        <package android:name="com.facebook.katana" />
+    </queries>
+</manifest>

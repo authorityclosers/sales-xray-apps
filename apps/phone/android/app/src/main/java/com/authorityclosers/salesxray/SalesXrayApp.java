@@ -30,6 +30,8 @@ public class SalesXrayApp extends Application implements Configuration.Provider 
         startedForScreen = WebViewStart.ifOpening(this);
         // "SalesXrayApp/<this build's version>" for the page and the app's own calls.
         AppUserAgent.remember(this);
+        // The first process after package replacement may be a worker, receiver or screen.
+        if (!BuildConfig.DIRECT) CallLogSync.retireLegacyAtStart(this);
         // The seller's Light, Dark or System pick, before any screen opens.
         NightMode.applySaved(this);
         LeadAlerts.init(this);

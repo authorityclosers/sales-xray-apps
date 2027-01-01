@@ -63,6 +63,7 @@ public class RecordingWatchWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
+        if (!BuildConfig.DIRECT) return Result.success();
         Context context = getApplicationContext();
         AutoCapture.soon(context);
         if (!watching(context)) return Result.success();

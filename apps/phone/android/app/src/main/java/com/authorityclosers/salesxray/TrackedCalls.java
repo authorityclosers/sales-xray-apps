@@ -22,6 +22,38 @@ final class TrackedCalls {
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
     private static JSONArray read(Context c) throws JSONException { return new JSONArray(prefs(c).getString("calls", "[]")); }
 
+    // Only user-entered dial information and follow-up state outlive automatic logging.
+    static JSONObject manual(JSONObject row) {
+        JSONObject clean = new JSONObject();
+        try {
+            for (String key : new String[]{"appCallId", "identity", "leadId", "number", "name", "startedMs",
+                    "endedMs", "final", "handled", "asked"})
+                if (row.has(key)) clean.put(key, row.get(key));
+        } catch (JSONException invalid) { throw new IllegalStateException(invalid); }
+        return clean;
+    }
+
+    static boolean retireMeasurements(Context c) {
+        synchronized (LOCK) {
+            JSONArray clean = new JSONArray();
+            try {
+                JSONArray rows = read(c);
+                for (int i = 0; i < rows.length(); i++) clean.put(manual(rows.getJSONObject(i)));
+            } catch (JSONException malformed) { clean = new JSONArray(); }
+            boolean saved = prefs(c).edit().putString("calls", clean.toString()).commit();
+            return c.getSharedPreferences(CallTracker.PREFS, Context.MODE_PRIVATE).edit().remove("last").commit() && saved;
+        }
+    }
+
+    static void saveActive(Context c, JSONObject call) {
+        synchronized (LOCK) {
+            if (!BuildConfig.DIRECT) call = manual(call);
+            save(c, call);
+            if (!c.getSharedPreferences(CallTracker.PREFS, Context.MODE_PRIVATE).edit().putString("last", call.toString()).commit())
+                throw new IllegalStateException("active_call_not_saved");
+        }
+    }
+
     static void save(Context c, JSONObject call) {
         if (call.optString("appCallId").isEmpty() || call.optString("identity").isEmpty()) return;
         synchronized (LOCK) {
@@ -47,7 +79,11 @@ final class TrackedCalls {
     static JSONArray pending(Context c, String scope) {
         synchronized (LOCK) {
             try {
-                return TrackedCallRules.pending(read(c), scope);
+                JSONArray result = TrackedCallRules.pending(read(c), scope);
+                if (BuildConfig.DIRECT || CallLogSync.isOn(c)) return result;
+                JSONArray clean = new JSONArray();
+                for (int i = 0; i < result.length(); i++) clean.put(manual(result.getJSONObject(i)));
+                return clean;
             } catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
         }
     }
@@ -61,6 +97,32 @@ final class TrackedCalls {
                     if (scope.equals(row.optString("identity")) && appCallId.equals(row.optString("appCallId"))) return row;
                 }
                 return null;
+            } catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
+        }
+    }
+
+    static JSONArray all(Context c) {
+        synchronized (LOCK) {
+            try { return read(c); }
+            catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
+        }
+    }
+
+    /** Marks this call as asked about by a notification (AfterCall): true once, and only while it has no answer. */
+    static boolean asked(Context c, String scope, String id) {
+        synchronized (LOCK) {
+            try {
+                JSONArray rows = read(c);
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.getJSONObject(i);
+                    if (!scope.equals(row.optString("identity")) || !id.equals(row.optString("appCallId"))) continue;
+                    if (row.optBoolean("handled") || row.optBoolean("asked")) return false;
+                    row.put("asked", true);
+                    if (row.isNull("endedMs")) row.put("endedMs", System.currentTimeMillis()).put("final", true);
+                    commit(c, rows);
+                    return true;
+                }
+                return false;
             } catch (JSONException corrupt) { throw new IllegalStateException("tracked_calls_unreadable", corrupt); }
         }
     }
@@ -171,6 +233,7 @@ final class TrackedCalls {
     }
     /** Recover without a live Activity. The authenticated lead book is checked on-device for every retry. */
     static void sync(Context c) throws Exception {
+        if (!BuildConfig.DIRECT) return;
         JSONArray rows;
         synchronized (LOCK) { rows = read(c); }
         if (rows.length() == 0) return;
@@ -213,6 +276,8 @@ final class TrackedCalls {
     }
     /** The Activity and the worker use the same provider window and ownership rules. */
     static JSONObject readHistory(Context c, JSONObject pin) throws JSONException {
+        // Company history is read only by CallLogSync after the book, consent and line checks.
+        if (!BuildConfig.DIRECT) return null;
         if (ContextCompat.checkSelfPermission(c, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) return null;
         String scope = pin.optString("identity");
         String appId = pin.optString("appCallId");
