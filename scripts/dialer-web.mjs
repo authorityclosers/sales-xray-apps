@@ -204,3 +204,72 @@ edit("account-delete.tsx", 'disabled={!matches || sending}', 'disabled={!matches
 edit("account-delete.tsx", "      if (response.ok) {", "      if (response.ok && (await response.clone().json()).closed === true) {");
 edit("account-delete.tsx", "        await forgetPerson();", `        await Promise.allSettled([forgetPerson(), writesMirrored()]);
         if (await accountClosed(person).then(() => true, () => false)) return;`);
+
+// This export uses the contact page for help. Neither shell loads the report
+// sheet (including shake, attachments and queued sends).
+const work = "shell/company-work.tsx";
+const shell = "shell/lightbox-shell.tsx";
+edit(work, 'import { openBugReport, useReportWaiting } from "../bug-report/open";', "");
+edit(work, `const BugReportHost = late(() =>
+  import("../bug-report/bug-report-sheet").then((m) => m.BugReportHost),
+);`, "");
+edit(work, `        <div className={css.item}>
+          <button
+            type="button"
+            className={css.row}
+            data-sx-feature="company_report_problem"
+            onClick={() => openBugReport()}
+          >
+            <strong className={css.info}>Report a problem</strong>
+            <ChevronRight aria-hidden />
+          </button>
+        </div>`, "");
+edit(work, `  // Loaded with the first report, and kept for the rest of the visit.
+  const reportAsked = useReportWaiting();
+  const [reporter, setReporter] = useState(false);
+  if (reportAsked && !reporter) setReporter(true);`, "");
+edit(work, "      {reporter && <BugReportHost />}", "");
+edit(shell, 'import { useReportWaiting } from "../bug-report/open";', "");
+edit(shell, `const BugReportHost = late(() =>
+  import("../bug-report/bug-report-sheet").then(
+    (module) => module.BugReportHost,
+  ),
+);
+const FeedbackHost = late(() =>
+  import("../feedback/feedback-prompt").then((module) => module.FeedbackHost),
+);`, "");
+edit(shell, `  // Report a problem before the reporter loaded: load it now.
+  const reportWaiting = useReportWaiting();`, "");
+edit(shell, "      {guest || !(quiet || reportWaiting) ? null : <BugReportHost />}", "");
+edit(shell, "          <FeedbackHost />", "");
+edit("notice-center.tsx", "  useEffect(() => installReportShortcut(), []);", "");
+
+// The shared test runs unchanged before adaptation. Check the phone's Settings
+// separately, including the old event, a reconnect and a keyboard shortcut.
+const settingsTest = "shell/company-work.test.tsx";
+const reportTest = readFileSync(join(app, settingsTest), "utf8")
+  .match(/it\("sends a problem report from Settings",[^]*?\n\}\);/)?.[0];
+if (!reportTest?.includes("expect(sent).toHaveLength(1)")) throw Error("Check Settings test");
+edit(settingsTest, reportTest, `it("offers help without opening a report", async () => {
+  const media = vi.fn();
+  const devices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true,
+    value: { getUserMedia: media, getDisplayMedia: media } });
+  try {
+    await show("settings");
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("sales-xray:report-problem"));
+      window.dispatchEvent(new KeyboardEvent("keydown", { ctrlKey: true, key: "b" }));
+      window.dispatchEvent(new Event("online"));
+      await vi.dynamicImportSettled();
+    });
+    expect(host.textContent).toContain("Help and contact");
+    expect(host.textContent).not.toMatch(/Report a problem|screenshot|voice note/i);
+    expect(document.querySelector("dialog[open], input[type=file], [data-sx-feature=company_report_problem]")).toBeNull();
+    expect(media).not.toHaveBeenCalled();
+  } finally {
+    if (devices) Object.defineProperty(navigator, "mediaDevices", devices);
+    else Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+  expect(get.mock.calls.some(([url]) => String(url).includes("/bug-reports"))).toBe(false);
+});`);

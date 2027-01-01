@@ -193,6 +193,9 @@ public class DialerUpdateTest {
     @Test public void offlineNavigation() throws Exception {
         launch();
         waitFor("document.body.innerText.includes('Check your internet connection')");
+        js("Promise.all(['GET','POST'].map(method=>fetch('/v1/bug-reports',{method}).then(r=>r.status)))"
+            + ".then(status=>window.reportStatus=status.join())");
+        waitFor("window.reportStatus==='403,403'");
         // Failed API calls and blocked links must leave the embedded page usable.
         js("location.assign('/growth/')");
         SystemClock.sleep(500);
@@ -485,8 +488,8 @@ public class DialerUpdateTest {
         waitFor("document.body.innerText.includes('Usage analytics and crash reporting are off')");
         assertEquals("true", js("Array.from(document.links).some(a=>a.pathname==='/organisation/invites'||a.pathname==='/organisation/invites/')"
             + " && document.body.innerText.includes('Delete account') && !document.querySelector('input[type=file]')"));
-        assertEquals("false", js("/Private|Your team|Apps & devices|App updates|Coaching|Reports/.test(document.body.innerText)"
-            + " || checks.some(p=>/telemetry|diagnostics|capture-|uploads/.test(p))"));
+        assertEquals("false", js("/Report a problem|Private|Your team|Apps & devices|App updates|Coaching|Reports/.test(document.body.innerText)"
+            + " || checks.some(p=>/bug-reports|telemetry|diagnostics|capture-|uploads/.test(p))"));
         for (String path : new String[]{"/growth/", "/settings/team", "/apps", "/review", "/chats", "/settings/plan", "/leads#report=" + LEAD,
                 "/analysis/new", "/ask-dipak", "/analysis/calls?view=reports"}) {
             test.runOnMainSync(() -> activity.startActivity(open().putExtra("sx_open", path)));

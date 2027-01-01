@@ -234,7 +234,7 @@ public class MainActivity extends BridgeActivity {
                                 java.util.Collections.singletonMap("Cache-Control", "no-store"),
                                 new java.io.ByteArrayInputStream(preparation));
                         }
-                        if (!url.startsWith(site + "/")) return blocked();
+                        if (!url.startsWith(site + "/") || reportRequest(request)) return blocked();
                         if (DialerRoutes.auth(url, site)) return super.shouldInterceptRequest(view, request);
                         if (request.isForMainFrame() && !url.equals(site + "/") && DialerRoutes.link(url, site) == null)
                             return blocked();
@@ -458,6 +458,11 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private static boolean reportRequest(WebResourceRequest request) {
+        String path = request.getUrl().getPath();
+        return path != null && path.startsWith("/v1/bug-reports");
+    }
+
     private static WebResourceResponse blocked() {
         return new WebResourceResponse("text/plain", "UTF-8", 403, "Unavailable", null, null);
     }
@@ -500,6 +505,10 @@ public class MainActivity extends BridgeActivity {
         window.setAlpha(0f);
         window.setWebViewClient(
             new WebViewClient() {
+                @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    return reportRequest(request) ? blocked() : super.shouldInterceptRequest(view, request);
+                }
+
                 @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                     return rendererGone(view);
                 }
