@@ -138,7 +138,19 @@ for (const component of ["TelemetryAuto", "ClarityGate", "TapReach", "UploadIndi
 edit("telemetry.ts", 'browser && process.env.NODE_ENV !== "test",', "false,");
 edit("standalone-studio.tsx", "<StuckWatch />", "");
 // The dialer always uses the limited company shell, even if a server enables extra areas.
-edit("app-session.tsx", "if (companyOnServer && !company)", "if (!company)");
+edit("app-session.tsx", 'import { CompanyRedirect } from "./company-access";',
+  'import { CompanyRedirect } from "./company-access";\nimport { CompanyWaiting } from "./shell/company-waiting";');
+edit("app-session.tsx", `if (companyOnServer && !company)
+    return <p role="status">Opening Sales XRay…</p>;`,
+  'if (!company) return <CompanyWaiting label="Opening Sales XRay" />;');
+// Only the empty outline may paint before the session is ready. Keep logout snapshots hidden.
+edit("styles.css", "html[data-sx-wait-logout] body {",
+  `html[data-sx-company]:not([data-sx-company-ready]):not([data-sx-wait-logout])
+  body:not(:has(#app-update-title)) [data-company-waiting] {
+  visibility: visible;
+}
+
+html[data-sx-wait-logout] body {`);
 edit("company-access.tsx", "expanded: data.expanded_areas === true,", "expanded: false,");
 edit("company-access.tsx", "if (!expanded) return companyScreen(path) !== null;",
   "if (!expanded || isCompanyApp()) return companyScreen(path) !== null;");
