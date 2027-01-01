@@ -69,6 +69,7 @@ adb shell pm clear "$package"
 version=journey
 exercise failedNativeSave NativeSaveTest
 exercise failedDialSave NativeSaveTest
+exercise failedStart NativeSaveTest
 adb shell pm clear "$package"
 exercise restartAndOwners LocalChoiceTest
 adb shell pm clear "$package"
@@ -77,6 +78,10 @@ adb shell pm clear "$package"
 exercise failedCleanup
 adb shell pm clear "$package"
 exercise stalledCleanup
+adb shell pm clear "$package"
+exercise lateCleanup
+adb shell pm clear "$package"
+exercise incompatibleMirror
 adb shell pm clear "$package"
 exercise routes
 adb shell pm clear "$package"

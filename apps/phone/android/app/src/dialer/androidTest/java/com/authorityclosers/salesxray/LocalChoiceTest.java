@@ -52,15 +52,24 @@ public class LocalChoiceTest {
             copies = new LocalCopies(app);
             copies.prepare(app);
             assertEquals(snapshot, files.getString("items", null));
-            assertEquals(2, copies.visible("a", 1).size());
-            assertEquals(2, copies.visible("ab", 1).size());
-            assertEquals(1, copies.visible("other", 1).size());
+            assertEquals(1, copies.visible("a", 1).size());
+            assertEquals(1, copies.visible("ab", 1).size());
+            assertEquals(0, copies.visible("other", 1).size());
             assertTrue(copies.visible("", 1).isEmpty());
+        }
+        for (String first : new String[]{"a", "ab"}) {
+            assertTrue(files.edit().remove("lockedSeen").commit());
+            for (String seller : new String[]{first, first.equals("a") ? "ab" : "a"}) {
+                assertEquals(seller.equals(first) ? 1 : 0, copies.lockedTimes().size());
+                if (seller.equals(first)) assertEquals(unknown.lastModified(), copies.lockedTimes().get(0).longValue());
+                copies.acknowledge("lockedSeen");
+                assertEquals(seller.equals("a") ? a : b, copies.source(copies.visible(seller, 1).get(0)));
+            }
         }
         copies.later("a", 1);
         assertTrue(new LocalCopies(app).visible("a", 86400000).isEmpty());
-        assertEquals(2, copies.visible("ab", 10).size());
-        assertEquals(2, copies.visible("a", 86400001).size());
+        assertEquals(1, copies.visible("ab", 10).size());
+        assertEquals(1, copies.visible("a", 86400001).size());
         copies.eraseOwner("a");
         copies.eraseOwner("a");
         assertFalse(a.exists());

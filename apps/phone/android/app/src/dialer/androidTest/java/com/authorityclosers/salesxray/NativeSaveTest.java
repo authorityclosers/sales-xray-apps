@@ -70,6 +70,27 @@ public class NativeSaveTest {
         assertTrue(prefs("sx_calls").contains("last"));
     }
 
+    @Test public void failedStart() throws Exception {
+        JSONObject existing = LeadDials.start("fixture:member", "lead", "previous", 123);
+        rows.set(new JSONArray().put(existing).toString());
+        SharedPreferences target = failingPreferences();
+        LeadDials calls = new LeadDials(new ContextWrapper(app) {
+            @Override public SharedPreferences getSharedPreferences(String name, int mode) { return target; }
+        });
+        try {
+            calls.open(null, existing.put("number", "0000000000"));
+            fail("The failed save must stop before opening the dialer");
+        } catch (IllegalStateException expected) {
+            assertEquals("dial_write", expected.getMessage());
+        }
+        try { calls.returned(); } catch (IllegalStateException expected) {
+            assertEquals("dial_write", expected.getMessage());
+        }
+        JSONArray pending = calls.pending("fixture:member");
+        assertEquals(1, pending.length());
+        assertEquals("previous", pending.getJSONObject(0).getString("appCallId"));
+    }
+
     @Test public void failedDialSave() throws Exception {
         // A failed commit can still update the in-process copy. The page must be
         // woken on return, but removing the question must not report success.
