@@ -205,6 +205,9 @@ final class LiveWebRules {
         long confirmedAtMs;
         /** Failed starts in a row. */
         int failures;
+        /** Whole-page failures after a start that worked, counted from {@link #brokeAtMs} (LiveWebRules.broke). */
+        int breaks;
+        long brokeAtMs;
 
         Held(String sha256, String version, String sha, long sequence, long commitAtMs, long builtAtMs, long confirmedAtMs, int failures) {
             this.sha256 = sha256;
@@ -235,12 +238,14 @@ final class LiveWebRules {
                 .put("commitAtMs", commitAtMs)
                 .put("builtAtMs", builtAtMs)
                 .put("confirmedAtMs", confirmedAtMs)
-                .put("failures", failures);
+                .put("failures", failures)
+                .put("breaks", breaks)
+                .put("brokeAtMs", brokeAtMs);
         }
 
         static Held fromJson(JSONObject json) {
             if (json == null || !HEX64.matcher(json.optString("sha256")).matches()) return null;
-            return new Held(
+            Held held = new Held(
                 json.optString("sha256"),
                 json.optString("version"),
                 json.optString("sha"),
@@ -250,6 +255,9 @@ final class LiveWebRules {
                 json.optLong("confirmedAtMs"),
                 json.optInt("failures")
             );
+            held.breaks = json.optInt("breaks");
+            held.brokeAtMs = json.optLong("brokeAtMs");
+            return held;
         }
     }
 
@@ -401,6 +409,15 @@ final class LiveWebRules {
         return launch;
     }
 
+    /**
+     * May the app change to the downloaded bundle now, in place (the page's "Update now", or coming back after
+     * minutes away)? Only when a next start would take it, and never while this start's own bundle still has to
+     * show that it is up: that wait is what sends a broken one back.
+     */
+    static boolean mayRestart(State state, BuiltIn builtIn, Set<String> present) {
+        return state.boot == null && usable(state, state.pending, builtIn, present) != null;
+    }
+
     private static Held usable(State state, Held held, BuiltIn builtIn, Set<String> present) {
         if (held == null) return null;
         if (state.isBad(held.sha256) || !present.contains(held.id())) return null;
@@ -448,6 +465,33 @@ final class LiveWebRules {
             return new Launch(state.active, false);
         }
         return new Launch(null, false);
+    }
+
+    /** This many whole-page failures within BREAK_WINDOW_MS send a bundle back, though it said it was up. */
+    static final int MAX_BREAKS = 2;
+    static final long BREAK_WINDOW_MS = 10 * 60 * 1000L;
+
+    /**
+     * The page of the bundle in use failed as a whole after it said it was up: its own error screen came, or its
+     * process crashed. One failure can be anything, and the error screen has Try again; the second within ten minutes
+     * goes back to the bundle before it, else to the app's own copy, and this bundle is never used again. Returns
+     * what to use now, or null to stay.
+     */
+    static Launch broke(State state, String sha256, long now) {
+        Held active = state.active;
+        if (sha256 == null || active == null || !active.sha256.equals(sha256)) return null;
+        if (active.brokeAtMs <= 0 || now < active.brokeAtMs || now - active.brokeAtMs > BREAK_WINDOW_MS) {
+            active.brokeAtMs = now;
+            active.breaks = 0;
+        }
+        if (++active.breaks < MAX_BREAKS) return null;
+        state.markBad(sha256);
+        state.active = state.previous;
+        state.previous = null;
+        if (state.active == null) return new Launch(null, false);
+        state.boot = state.active.sha256;
+        state.bootInterrupted = false;
+        return new Launch(state.active, false);
     }
 
     private static void fail(State state, String sha256) {

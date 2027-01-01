@@ -21,7 +21,8 @@ commit_ms=$(( $(git log -1 --format=%ct) * 1000 ))
 corepack enable
 corepack prepare pnpm@11.19.0 --activate
 pnpm install --frozen-lockfile --filter "@ac/sales-xray-web..."
-AC_SALES_XRAY_STATIC_PREVIEW=1 NEXT_TELEMETRY_DISABLED=1 pnpm --filter @ac/sales-xray-web build
+# The pages say which release they are (NEXT_PUBLIC_AC_RELEASE_ID), as the website's do.
+AC_RELEASE_ID="$sha" AC_SALES_XRAY_STATIC_PREVIEW=1 NEXT_TELEMETRY_DISABLED=1 pnpm --filter @ac/sales-xray-web build
 cd - >/dev/null
 
 rm -rf "$out"
@@ -30,7 +31,14 @@ cp -R "$platform/apps/sales-xray-web/out/." "$out/"
 # Review pages are for screenshots only; pages that need the server to read their address are never
 # served from the app (BundledWebRules.NETWORK_ONLY), so they aren't carried either.
 rm -rf "$out/review-fixture" "$out/auth" "$out/organisation/invites" "$out/provider-review"
+# The web server's own health line: carried, the app's copy would answer for the website (sx-web-bundle drops it too).
+rm -f "$out/health"
 find "$out" -name '*.map' -delete
+# Downloads for a customer's own website (/developers) and the Python tools and caches beside them: the app asks the
+# server for them, as for any other file it doesn't have (sx-web-bundle leaves the same ones out).
+find "$out" -type d -name __pycache__ -prune -exec rm -rf {} +
+find "$out" -type f \( -name '*.py' -o -name '*.pyc' \) -delete
+rm -f "$out"/developers/*.tgz "$out"/developers/*.zip
 # The brand icon packs (public/brands/<letter>.json, about 1.7 MB) load on demand from the server, so the Play
 # bundle stays under the 10 MB the upload takes (orchestrator, 23 Oct 2026). Their index and colour logos stay in.
 find "$out/brands" -maxdepth 1 -name '?.json' -delete 2>/dev/null || true

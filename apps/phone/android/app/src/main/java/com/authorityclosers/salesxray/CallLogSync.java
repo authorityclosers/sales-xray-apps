@@ -345,6 +345,12 @@ final class CallLogSync {
         IO.execute(() -> run(app));
     }
 
+    /** The page shows a sign-in screen: a look says whether this phone still has its session; without one nothing is read. */
+    static void signInShown(Context context) {
+        Context app = context.getApplicationContext();
+        if (isOn(app)) IO.execute(() -> run(app));
+    }
+
     /** Looks now (blocking) and says how it went. */
     static JSONObject run(Context context) {
         return run(context, 0);
@@ -394,10 +400,8 @@ final class CallLogSync {
         if (cookies == null || cookies.isEmpty()) return state(context, "signed_out");
 
         Response book = request("GET", base + "/v1/lead-desk/phone-book", base, cookies, null);
-        if (book.code != 200 || book.body == null) {
-            if (book.code == 401 || book.code == 403) setOn(context, false, "");
-            return state(context, failure(book.code));
-        }
+        // Signed out or refused: nothing is read or sent, and logging goes on once the same person is signed in here.
+        if (book.code != 200 || book.body == null) return state(context, CallLogRules.failure(book.code));
         Map<String, String> numbers = new HashMap<>();
         String person;
         int[] workDays = new int[0];
@@ -616,7 +620,7 @@ final class CallLogSync {
             } catch (JSONException error) { return state(context, "error"); }
             if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
             Response sent = request("POST", base + "/v1/lead-desk/phone-log", base, cookies, body.toString(), scope);
-            if (sent.code != 200 || sent.body == null) return state(context, failure(sent.code));
+            if (sent.code != 200 || sent.body == null) return state(context, CallLogRules.failure(sent.code));
             try {
                 if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
                 JSONObject answer = new JSONObject(sent.body);
@@ -663,12 +667,6 @@ final class CallLogSync {
         }
         if (!checkpoint(context, scope, done)) return state(context, "error");
         return logged;
-    }
-
-    private static String failure(int code) {
-        if (code == 401) return "signed_out";
-        if (code <= 0) return "offline";
-        return "error";
     }
 
     private static int state(Context context, String state) {

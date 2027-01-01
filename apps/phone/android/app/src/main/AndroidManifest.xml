@@ -26,6 +26,11 @@
             android:name=".CaptureTriggerJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- "How did the call go?" for a call placed from a lead when the app was closed during it (AfterCallJob.java). -->
+        <service
+            android:name=".AfterCallJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
@@ -187,6 +192,8 @@
 
     <!-- In-app recording (AppRecorder): the microphone, in a foreground service with a Stop button. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The permission alone would hide the app in Play from devices without a microphone. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Capacitor's WebView client grants the page's microphone (voice notes in Report a problem)
          only when RECORD_AUDIO and MODIFY_AUDIO_SETTINGS are both granted. A normal permission:
          Android grants it at install, with no prompt. -->

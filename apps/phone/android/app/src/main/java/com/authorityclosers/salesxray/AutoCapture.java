@@ -16,6 +16,9 @@ final class AutoCapture {
     static final String DISCLOSURE = "Sales XRay reads call history only while you are signed in to an organisation workspace, to log the number, time, duration and direction of calls with that workspace's leads. Only calls from now on are logged. Lead numbers are matched on this phone; personal calls are never uploaded. You can turn work-call logging off at any time.";
     // 7400 is ReviewAlerts' alert: the most urgent capture notice and a review alert replaced each other.
     private static final int ATTENTION_ID = 7500;
+    private static final int RESTORED_ID = 7590;
+    /** Connected lead calls one look takes, newest first: two weeks of a busy seller. */
+    private static final int MAX_CALLS = 2000;
     // Refused recordings fold into one stack under this summary (simulation lab, 2 Nov 2026).
     private static final int REFUSED_SUMMARY_ID = 7600;
     private static final String REFUSED_GROUP = "sx_capture_refused";
@@ -41,11 +44,13 @@ final class AutoCapture {
         }
         boolean on = p.getBoolean("on", false);
         String health = CaptureRules.health(on, p.getString("stopped", null), p.getString("paused", null), held,
-            p.getLong("netBlockedAt", 0), System.currentTimeMillis());
+            missing(c), p.getLong("netBlockedAt", 0), System.currentTimeMillis());
         Integer calls = held.get(health);
         int failed = 0;
         for (Map.Entry<String, Integer> entry : held.entrySet())
             if (!CaptureRules.recoverable(entry.getKey())) failed += entry.getValue();
+        // Recordings the server did not take are listed with their reason (states), and counted with the others.
+        failed += refusals(c, p.getString("identity", "")).size();
         JSONArray folders = new JSONArray();
         for (String path : RecordingFolder.paths(c)) folders.put(path);
         return new JSONObject().put("supported", true).put("on", on)
@@ -55,9 +60,20 @@ final class AutoCapture {
             .put("lastScanAt", p.getLong("lastScanAt", 0) > 0 ? p.getLong("lastScanAt", 0) : JSONObject.NULL)
             .put("failed", failed).put("folders", folders)
             .put("callLogMatch", CallLogSync.hasHistoryAccess(c))
+            // What the switch needs besides itself: "Uploading by itself" is said only when all of it is there.
+            .put("callLogSupported", CallLogSync.supported(c)).put("recordings", canReadRecordings(c)).put("notices", noticesAllowed(c))
             .put("wifiOnly", p.getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT)).put("health", health)
             .put("healthCalls", calls == null ? pending : calls).put("pending", pending).put("held", new JSONObject(held))
-            .put("offSinceMs", !on && p.getLong("offAt", 0) > 0 ? p.getLong("offAt", 0) : JSONObject.NULL);
+            .put("offSinceMs", !on && p.getLong("offAt", 0) > 0 ? p.getLong("offAt", 0) : JSONObject.NULL)
+            .put("unrecorded", CaptureHealth.unrecorded(c, p.getString("identity", "")));
+    }
+    /** The phone's call recordings can be read: audio access, All files access, or a folder the seller picked. */
+    static boolean canReadRecordings(Context c) {
+        return RecordingScanner.hasAudioAccess(c) || RecordingScanner.hasAllFilesAccess() || !RecordingFolder.trees(c).isEmpty();
+    }
+    /** What automatic uploads need on this phone and don't have now (CaptureRules.missing). */
+    static List<String> missing(Context c) {
+        return CaptureRules.missing(noticesAllowed(c), CallLogSync.hasHistoryAccess(c), canReadRecordings(c));
     }
     static void configure(Context c, JSONObject book, boolean on, boolean wifi) throws Exception { configure(c, book, on, wifi, false); }
     /** includeOffPeriod: the seller chose to upload the lead calls saved while uploads were off (offPeriodCalls). */
@@ -73,10 +89,12 @@ final class AutoCapture {
         SharedPreferences.Editor edit = p.edit();
         if (on && (!wasOn || !same)) {
             // Another seller or workspace starts from now; the same one chose about the calls saved while off.
-            edit.putLong("since", same ? CaptureRules.resumeSince(p.getLong("offAt", 0), now, includeOffPeriod) : now);
+            long since = same ? CaptureRules.resumeSince(p.getLong("offAt", 0), now, includeOffPeriod) : now;
+            // Nothing was uploaded while off: every call from here on is known.
+            edit.putLong("since", since).putLong("knownFrom", since);
         }
         if (!on && wasOn) edit.putLong("offAt", now).putString("stopped", CaptureRules.OFF);
-        if (on) edit.remove("offAt").remove("stopped").remove("paused");
+        if (on) edit.remove("offAt").remove("offByAppAt").remove("stopped").remove("paused");
         boolean changedNetwork = wifi != p.getBoolean("wifiOnly", CaptureRules.WIFI_ONLY_DEFAULT);
         edit.putBoolean("on", on).putString("identity", identity).putBoolean("wifiOnly", wifi).commit();
         WorkManager work = WorkManager.getInstance(c);
@@ -85,27 +103,89 @@ final class AutoCapture {
         if (!on) { work.cancelAllWorkByTag("sx-auto-capture"); CaptureTriggerJob.disarm(c); PhoneBridge.signalActive("recordings"); return; }
         clearAttention(c, CaptureRules.CONSENT); clearAttention(c, CaptureRules.NOTICES); clearAttention(c, CaptureRules.SIGNED_OUT);
         if (changedNetwork) work.cancelAllWorkByTag("sx-auto-capture").getResult().get();
+        watch(c);
+        // Held and waiting calls go back in the queue on this first look.
+        now(c);
+        OutcomeBackfill.now(c);
+    }
+    private static void watch(Context c) {
         // Jobs check the current network setting again before bytes leave the device.
-        work.enqueueUniquePeriodicWork("sx-auto-capture-watch", ExistingPeriodicWorkPolicy.UPDATE,
+        WorkManager.getInstance(c).enqueueUniquePeriodicWork("sx-auto-capture-watch", ExistingPeriodicWorkPolicy.UPDATE,
             new PeriodicWorkRequest.Builder(CaptureWatchWorker.class, 15, TimeUnit.MINUTES)
                 .addTag("sx-auto-capture").setConstraints(new Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED).build()).build());
         // The look right after each call ends (CaptureTrigger); the watch above stays the fallback.
         CaptureTrigger.arm(c);
-        // Held and waiting calls go back in the queue on this first look.
-        now(c);
-        OutcomeBackfill.now(c);
     }
-    /** Only consent loss, blocked notices or a sign-out on this phone turn uploads off, and the seller is told. */
+    /** Uploads are off here because this phone turned them off, never because the seller did (CaptureRules.comesBack). */
+    static boolean comesBack(Context c) {
+        SharedPreferences p = prefs(c);
+        return CaptureRules.comesBack(p.getString("stopped", null), p.getLong("offAt", 0), p.getLong("offByAppAt", 0),
+            p.getLong("told:" + CaptureRules.SIGNED_OUT, 0), p.getLong("told:" + CaptureRules.NOTICES, 0));
+    }
+    /**
+     * Uploads this phone turned off by itself (signed out here, or its upload notices blocked, as earlier versions did)
+     * come back on once the same seller is signed in to the same workspace and still says yes to automatic analysis.
+     * They start from now, and the seller is told, with where calls made meanwhile can be found. The seller's own Off
+     * stays off. True when uploads are on.
+     */
+    static boolean restore(Context c) throws Exception {
+        SharedPreferences p = prefs(c);
+        if (p.getBoolean("on", false)) return true;
+        if (!comesBack(c)) return false;
+        CaptureApi api = new CaptureApi(c);
+        JSONObject book = api.book();
+        if (!CaptureRules.restores(p.getString("stopped", null), p.getString("identity", ""), CaptureRules.identity(book))) return false;
+        if (CaptureRules.CONSENT.equals(CaptureRules.consentGap(api.consent(), api.policy().optString("policy_sha256")))) return false;
+        synchronized (AutoCapture.class) {
+            // The seller may have used the switch while the server answered.
+            if (p.getBoolean("on", false)) return true;
+            if (!comesBack(c)) return false;
+            long now = System.currentTimeMillis();
+            p.edit().putBoolean("on", true).putLong("since", now).putLong("knownFrom", now)
+                .remove("stopped").remove("offAt").remove("offByAppAt").remove("paused").commit();
+        }
+        CaptureHealth.bind(c, book);
+        CaptureHealth.arm(c);
+        clearAttention(c, CaptureRules.NOTICES); clearAttention(c, CaptureRules.SIGNED_OUT);
+        watch(c);
+        log(null, "uploads back on");
+        tell(c, RESTORED_ID, CaptureRules.RESTORED);
+        PhoneBridge.signalActive("recordings");
+        return true;
+    }
+    /** Uploads this phone turned off by itself look for their seller again: when the app opens, and every quarter of an hour. */
+    static void restoreSoon(Context c) {
+        if (prefs(c).getBoolean("on", false) || !comesBack(c)) return;
+        WorkManager.getInstance(c).enqueueUniqueWork("sx-auto-capture-restore", ExistingWorkPolicy.KEEP,
+            new OneTimeWorkRequest.Builder(CaptureWatchWorker.class).addTag("sx-auto-capture")
+                .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build());
+    }
+    /**
+     * The page shows a sign-in screen: the server says whether this phone is still signed in. Signed out, calls wait
+     * (nothing uploads without a session) and go by themselves when the same seller signs in again.
+     */
+    static void signInShown(Context c) {
+        if (!prefs(c).getBoolean("on", false)) return;
+        WorkManager.getInstance(c).enqueueUniqueWork("sx-auto-capture-signed-out", ExistingWorkPolicy.REPLACE,
+            new OneTimeWorkRequest.Builder(CaptureWatchWorker.class).addTag("sx-auto-capture")
+                .setInitialDelay(5, TimeUnit.SECONDS)
+                .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build());
+    }
+    /** Turns uploads off: the seller said no to automatic analysis, or someone else signed in on this phone. */
     static void stop(Context c, String reason) {
         SharedPreferences p = prefs(c);
         boolean was = p.getBoolean("on", false);
-        SharedPreferences.Editor edit = p.edit().putBoolean("on", false).putString("stopped", reason);
-        if (was) edit.putLong("offAt", System.currentTimeMillis());
+        SharedPreferences.Editor edit = p.edit().putBoolean("on", false);
+        long now = System.currentTimeMillis();
+        // Off already: the first reason stays, so the seller's own Off is never written over.
+        if (was) edit.putString("stopped", reason).putLong("offAt", now).putLong("offByAppAt", now);
+        else if (!p.contains("stopped")) edit.putString("stopped", reason);
         edit.commit();
         WorkManager.getInstance(c).cancelAllWorkByTag("sx-auto-capture");
         CaptureTriggerJob.disarm(c);
-        if (was) attention(c, reason, pending(c));
+        // Someone else's phone now: the seller's own notice is no news to them.
+        if (was && !CaptureRules.SIGNED_OUT.equals(reason)) attention(c, reason, pending(c));
         PhoneBridge.signalActive("recordings");
     }
     static boolean enabled(Context c, JSONObject book) {
@@ -114,6 +194,7 @@ final class AutoCapture {
     }
     static void soon(Context c) {
         if (!CaptureHealth.identity(c).isEmpty()) CaptureHealth.arm(c);
+        restoreSoon(c);
         if (!prefs(c).getBoolean("on", false)) return;
         // Opening the app sends what is already waiting at once (Mac, 25 Nov 2026: "opening the app must flush the queue").
         flush(c);
@@ -169,6 +250,12 @@ final class AutoCapture {
         }
         return docs;
     }
+    /** The day this phone still knows every call's upload and Undo from: set once, on the first look of this version. */
+    private static long knownFrom(Context c, long now) {
+        SharedPreferences p = prefs(c);
+        if (!p.contains("knownFrom")) p.edit().putLong("knownFrom", now - CaptureRules.KEPT_BEFORE_MS).commit();
+        return p.getLong("knownFrom", now);
+    }
     static boolean audio(RecordingFolder.Document doc) {
         return doc.size > 0 && doc.size <= CaptureRules.MAX_BYTES && Arrays.asList("m4a", "mp3", "mpeg", "wav", "ogg", "flac", "aac", "amr", "awb", "3gp", "opus").contains(RecordingScanner.extension(doc.name));
     }
@@ -178,7 +265,12 @@ final class AutoCapture {
         CaptureApi api = new CaptureApi(c);
         JSONObject book = api.book();
         // What each scan saw goes out as sx.capture_scan (CaptureScanReport), stopped early or not.
-        if (!noticesAllowed(c)) { stop(c, CaptureRules.NOTICES); CaptureScanReport.send(c, "notices", book, null); return; }
+        // Blocked notices: Undo can't be offered, so nothing uploads. Calls wait and go once notices are allowed again.
+        if (!noticesAllowed(c)) { pause(c, CaptureRules.NOTICES); CaptureScanReport.send(c, "notices", book, null); return; }
+        // Someone else signed in on this phone: these uploads are off here until their own seller is back.
+        if (!enabled(c, book) && CaptureRules.anotherPerson(prefs(c).getString("identity", ""), book)) {
+            stop(c, CaptureRules.SIGNED_OUT); CaptureScanReport.send(c, "workspace", book, null); return;
+        }
         // Another workspace (or Personal) pauses uploads; they never go to the wrong one, and resume back here.
         if (!enabled(c, book)) { pause(c, CaptureRules.WORKSPACE); CaptureScanReport.send(c, "workspace", book, null); return; }
         JSONObject policy = api.policy();
@@ -192,7 +284,12 @@ final class AutoCapture {
         }
         prefs(c).edit().putLong("lastScanAt", System.currentTimeMillis()).apply();
         CaptureScanReport.Seen seen = new CaptureScanReport.Seen();
-        resume(c);
+        // Without call history or a readable folder no new recording is found: the seller is told, and what is
+        // already queued still goes.
+        List<String> missing = missing(c);
+        String lacks = missing.isEmpty() ? null : missing.get(0);
+        if (lacks == null || !lacks.equals(prefs(c).getString("paused", null))) resume(c);
+        if (lacks != null && (CallLogSync.supported(c) || !CaptureRules.CALLS.equals(lacks))) pause(c, lacks);
         long now = System.currentTimeMillis();
         int expired = 0;
         for (JSONObject old : jobs(c)) {
@@ -203,11 +300,11 @@ final class AutoCapture {
                 prefs(c).edit().remove("job:" + old.optString("id")).commit();
             }
         }
-        forgetOldRefusals(c, now);
+        expired += forgetOldRefusals(c, now);
         ShareIn.cleanup(c);
         if (expired > 0) attention(c, CaptureRules.EXPIRED, expired);
         boolean calling = CaptureTrigger.inCall(c);
-        long window = Math.max(prefs(c).getLong("since", now), now - CaptureRules.KEEP_MS);
+        long window = CaptureRules.lookFrom(prefs(c).getLong("since", now), knownFrom(c, now), now);
         // Every automatic file, even one named after a number, needs the call history's talk time.
         List<RecordingFolder.Document> candidates = new ArrayList<>();
         for (RecordingFolder.Document doc : recordings(c, window)) {
@@ -231,10 +328,15 @@ final class AutoCapture {
         String identity = CaptureRules.identity(book);
         List<JSONObject> jobs = jobs(c);
         List<CaptureCallRules.Call> calls = new ArrayList<>();
-        List<CaptureCallRules.Call> allCalls = leadCalls(c, book, window, now);
+        // Calls with everyone else stay on the phone: they only show that a recording could be another call's.
+        List<CaptureCallRules.Call> others = new ArrayList<>();
+        List<CaptureCallRules.Call> allCalls = leadCalls(c, book, window, now, others);
         for (CaptureCallRules.Call call : allCalls) {
             String id = CaptureRules.id(identity, call.number, call.startedMs);
-            if (prefs(c).contains("job:" + id) || prefs(c).contains("refused:" + id)) continue;
+            if (prefs(c).contains("job:" + id)) continue;
+            // A refusal is asked about again when its answer can have changed (the lead got its owner).
+            String refusal = prefs(c).getString("refused:" + id, null);
+            if (refusal != null && !CaptureRules.askAgain(refusal, now)) continue;
             if (CaptureCallRules.covered(jobs, call.number, call.startedMs)) continue;
             calls.add(call);
         }
@@ -251,16 +353,11 @@ final class AutoCapture {
             if (job.has("name") && job.optLong("size") > 0)
                 usedFiles.add(RecordingScanner.fileKey(job.optString("name"), job.optLong("size")));
         }
-        long first = Long.MAX_VALUE, last = 0;
-        for (CaptureCallRules.Call call : calls) {
-            first = Math.min(first, call.startedMs);
-            last = Math.max(last, call.startedMs + call.seconds * 1000L);
-        }
         List<JSONObject> items = new ArrayList<>();
         Map<String, RecordingFolder.Document> docs = new HashMap<>();
         for (RecordingFolder.Document doc : recordings) {
-            // Only files saved around one of these calls are opened for their length.
-            if (doc.modifiedMs < first - RecordingMatch.SAVED_BEFORE_MS || doc.modifiedMs > last + RecordingMatch.SAVED_AFTER_MS) continue;
+            // Only files saved around one of these calls are opened for their length: two weeks of files stay closed.
+            if (!CaptureCallRules.savedNear(doc.modifiedMs, calls)) continue;
             String source = doc.source;
             if (used.contains(source) || usedFiles.contains(RecordingScanner.fileKey(doc.name, doc.size))) continue;
             long length = doc.durationMs > 0 ? doc.durationMs : RecordingScanner.durationMs(c, source);
@@ -268,10 +365,10 @@ final class AutoCapture {
                 .put("durationMs", length).put("source", source));
             docs.put(source, doc);
         }
-        Map<CaptureCallRules.Call, JSONObject> matched = CaptureCallRules.match(calls, items, used, TimeZone.getDefault());
+        Map<CaptureCallRules.Call, JSONObject> matched = CaptureCallRules.match(calls, others, items, used, TimeZone.getDefault());
         Set<CaptureCallRules.Call> ambiguous = new HashSet<>();
         for (CaptureCallRules.Call call : calls)
-            if (CaptureCallRules.ambiguous(call, calls, items, used, TimeZone.getDefault())) ambiguous.add(call);
+            if (CaptureCallRules.ambiguous(call, calls, others, items, used, TimeZone.getDefault())) ambiguous.add(call);
         if (!matched.isEmpty()) CaptureHealth.verifiedDialer(c, identity);
         // Observe before network registration: a found-but-declined file still proves recording works.
         CaptureHealth.observe(c, identity, allCalls, matched, ambiguous, now);
@@ -326,8 +423,9 @@ final class AutoCapture {
                 .put("queuedAt", System.currentTimeMillis()).put("state", "waiting").put("due", System.currentTimeMillis() + CaptureRules.UNDO_MS);
             synchronized (AutoCapture.class) {
                 if (prefs(c).contains("job:" + id)) continue;
-                if (!prefs(c).edit().putString("job:" + id, job.toString()).commit()) continue;
+                if (!prefs(c).edit().putString("job:" + id, job.toString()).remove("refused:" + id).remove("anyway:" + id).commit()) continue;
             }
+            clearRefused(c, id);
             notice(c, id, "Call with " + job.optString("leadName", "lead") + " waiting for upload", "Uploads in 60 seconds. Undo keeps this recording on your phone.", true);
             enqueue(c, id, CaptureRules.UNDO_MS);
             log(id, "made by call history, " + doc.source.substring(0, Math.max(0, doc.source.indexOf(':'))));
@@ -346,20 +444,26 @@ final class AutoCapture {
 
     /** Connected calls with this seller's leads since {@code from}, from the phone's call history; never another number. */
     static List<CaptureCallRules.Call> leadCalls(Context c, JSONObject book, long from, long now) {
+        return leadCalls(c, book, from, now, null);
+    }
+
+    /** {@link #leadCalls}; the other connected calls go into {@code others}, to compare recordings with on this phone only. */
+    private static List<CaptureCallRules.Call> leadCalls(Context c, JSONObject book, long from, long now, List<CaptureCallRules.Call> others) {
         List<CaptureCallRules.Call> calls = new ArrayList<>();
-        JSONArray numbers = book.optJSONArray("numbers");
         if (!CallLogSync.hasHistoryAccess(c)) return calls;
+        Map<String, JSONArray> numbers = CaptureRules.byLastDigits(book.optJSONArray("numbers"));
         String[] columns = { CallLog.Calls.NUMBER, CallLog.Calls.DATE, CallLog.Calls.DURATION,
             CallLog.Calls._ID, CallLog.Calls.TYPE };
         try (android.database.Cursor cursor = c.getContentResolver().query(CallLog.Calls.CONTENT_URI, columns,
                 CallLog.Calls.DATE + " >= ?", new String[] { String.valueOf(from) }, CallLog.Calls.DATE + " DESC")) {
-            while (cursor != null && cursor.moveToNext() && calls.size() < 300) {
+            while (cursor != null && cursor.moveToNext() && calls.size() < MAX_CALLS) {
                 long started = cursor.getLong(1), seconds = cursor.getLong(2);
                 int rawType = cursor.getInt(4);
                 if (!CaptureCallRules.answered(rawType, seconds)
                     || !CaptureCallRules.candidate(started, seconds, from, now, CaptureRules.SETTLE_MS)) continue;
-                String number = CaptureRules.leadNumber(cursor.getString(0), numbers);
+                String number = CaptureRules.leadNumber(cursor.getString(0), numbers.get(CallLogRules.key(cursor.getString(0))));
                 if (number != null) calls.add(new CaptureCallRules.Call(number, started, seconds, cursor.getString(3), rawType));
+                else if (others != null && others.size() < 2 * MAX_CALLS) others.add(new CaptureCallRules.Call(cursor.getString(0), started, seconds));
             }
         } catch (RuntimeException unreadable) {
             // No call history access or no provider: leave the recording for manual attach.
@@ -393,7 +497,7 @@ final class AutoCapture {
         String id = CaptureRules.id(CaptureRules.identity(book), number, call.startedMs);
         if (prefs(c).contains("job:" + id)) return SHARED_ADDED;
         String before = prefs(c).getString("refused:" + id, null);
-        if (before != null) return before.substring(0, before.indexOf(':') < 0 ? before.length() : before.indexOf(':'));
+        if (before != null && !CaptureRules.askAgain(before, System.currentTimeMillis())) return CaptureRules.refusedReason(before);
         JSONObject made;
         try {
             made = api.json("POST", "/v1/lead-desk/recording-call", new JSONObject()
@@ -410,7 +514,8 @@ final class AutoCapture {
             .put("size", file.length()).put("seconds", seconds).put("leadId", made.getString("lead_id"))
             .put("eventId", made.getString("event_id")).put("leadName", made.optString("lead_name", "lead"))
             .put("queuedAt", System.currentTimeMillis()).put("state", "waiting").put("due", System.currentTimeMillis() + CaptureRules.UNDO_MS);
-        prefs(c).edit().putString("job:" + id, job.toString()).commit();
+        prefs(c).edit().putString("job:" + id, job.toString()).remove("refused:" + id).remove("anyway:" + id).commit();
+        clearRefused(c, id);
         notice(c, id, "Call with " + job.optString("leadName", "lead") + " waiting for upload", "Uploads in 60 seconds. Undo keeps this recording on your phone.", true);
         enqueue(c, id, CaptureRules.UNDO_MS);
         PhoneBridge.signalActive("recordings");
@@ -472,9 +577,11 @@ final class AutoCapture {
     static void pause(Context c, String reason) {
         if (CaptureRules.REVIEW.equals(reason)) reason = CaptureRules.ACCESS;
         prefs(c).edit().putString("paused", reason).commit();
-        int calls = pending(c) + held(c, null);
-        // Choosing Personal on purpose is no news, unless calls are waiting for the organisation.
-        if (!CaptureRules.WORKSPACE.equals(reason) || calls > 0) attention(c, reason, calls);
+        long now = System.currentTimeMillis();
+        int calls = 0;
+        for (JSONObject job : jobs(c)) if (CaptureRules.stillWaits(job, now)) calls++;
+        // Choosing Personal on purpose, or a "not now" from the server, is no news unless calls are waiting for it.
+        if (calls > 0 || !Arrays.asList(CaptureRules.WORKSPACE, CaptureRules.ACCESS).contains(reason)) attention(c, reason, calls);
         PhoneBridge.signalActive("recordings");
     }
     private static void resume(Context c) {
@@ -565,7 +672,25 @@ final class AutoCapture {
             if (!identity.equals(match.optString("identity")) || System.currentTimeMillis() - match.optLong("stamp") > CaptureRules.KEEP_MS) continue;
             if (!prefs(c).contains("job:" + match.optString("id"))) states.put(match);
         }
+        for (JSONObject refusal : refusals(c, identity)) states.put(localState(refusal));
         return states;
+    }
+    /** Recordings the server did not take, as held calls with the reason (CaptureRules.refused); never one marked private. */
+    static List<JSONObject> refusals(Context c, String identity) {
+        List<JSONObject> refusals = new ArrayList<>();
+        SharedPreferences p = prefs(c);
+        for (Map.Entry<String, ?> entry : p.getAll().entrySet()) {
+            if (!entry.getKey().startsWith("anyway:")) continue;
+            String id = entry.getKey().substring("anyway:".length());
+            String reason = CaptureRules.refusedReason(p.getString("refused:" + id, null));
+            if (!CaptureRules.byHand(reason) || p.contains("job:" + id)) continue;
+            try {
+                JSONObject kept = new JSONObject(String.valueOf(entry.getValue()));
+                if (identity.isEmpty() || !identity.equals(kept.optString("identity"))) continue;
+                refusals.add(kept.put("id", id).put("state", "held").put("hold", reason));
+            } catch (JSONException unreadable) { /* Skipped. */ }
+        }
+        return refusals;
     }
     /** Queue metadata for the after-call controls, including offline. Never reads or sends audio. */
     static JSONArray localStates(Context c, String identity) throws JSONException {
@@ -580,6 +705,7 @@ final class AutoCapture {
             if (identity.equals(match.optString("identity")) && System.currentTimeMillis() - match.optLong("stamp") <= CaptureRules.KEEP_MS &&
                 !prefs(c).contains("job:" + match.optString("id"))) states.put(localState(match));
         }
+        for (JSONObject refusal : refusals(c, identity)) states.put(localState(refusal));
         return states;
     }
 
@@ -685,6 +811,8 @@ final class AutoCapture {
     /** Retry on the upload-status screen: one held call goes back in the queue now; the upload checks everything again. */
     static boolean retry(Context c, String id) throws JSONException {
         JSONObject job = job(c, id);
+        // A recording the server did not take: the seller's tap puts it on its lead.
+        if (!job.has("id") && prefs(c).contains("anyway:" + id)) return uploadAnyway(c, id, CaptureUploadWorker.class);
         if (!job.has("id") || !"held".equals(job.optString("state")) || CaptureRules.EXPIRED.equals(reason(job))) return false;
         job.remove("hold"); job.remove("heldAt");
         job.put("due", System.currentTimeMillis());
@@ -736,23 +864,28 @@ final class AutoCapture {
         PhoneBridge.signalActive("recordings");
     }
     /**
-     * A recording the server won't make a call from: remembered by file and reason so no later scan posts it again,
-     * and told once, quietly, when the reason is one the seller should know (outside work hours, before the lead).
-     * False when a later scan may succeed (another workspace).
+     * A recording the server won't make a call from: kept with its reason, listed on the upload-status screen, told once,
+     * quietly, and asked about again when the answer can change (CaptureRules.askAgain). False when any later scan may
+     * succeed (another workspace).
      */
     static boolean refused(Context c, String id, String number, CaptureApi.Failure rejected) {
         return refused(c, null, id, number, rejected, null);
     }
     /**
-     * As above, and for a call refused for work hours, the recording it came from ({@code found}: the job the scan
-     * would have made) is kept with its lead, so "Upload anyway" can upload it (uploadAnyway). The notice names the
-     * lead (Mac, 26 Nov 2026 01:45: it showed the number), asked of the server only when the seller is told.
+     * As above, and the recording it came from ({@code found}: the job the scan would have made) is kept with its lead,
+     * so one tap can upload it (uploadAnyway); one the seller marked private is not kept. The notice names the lead
+     * (Mac, 26 Nov 2026 01:45: it showed the number), asked of the server only when the seller is told.
      */
     static boolean refused(Context c, CaptureApi api, String id, String number, CaptureApi.Failure rejected, JSONObject found) {
         String reason = CaptureRules.refused(rejected.code, rejected.detail);
         if (reason == null) return false;
         SharedPreferences p = prefs(c);
-        if (p.contains("refused:" + id)) return true;
+        String before = p.getString("refused:" + id, null);
+        if (before != null && reason.equals(CaptureRules.refusedReason(before)) && (found == null || p.contains("anyway:" + id))) {
+            // The same answer as last time: nothing new to tell, and the next time to ask counts from now.
+            p.edit().putString("refused:" + id, reason + ":" + System.currentTimeMillis()).commit();
+            return true;
+        }
         String who = number;
         if (api != null && CaptureRules.refusedNotice(reason, number) != null) {
             try {
@@ -764,11 +897,13 @@ final class AutoCapture {
             } catch (Exception unknown) { /* The number, as before. */ }
         }
         SharedPreferences.Editor edit = p.edit().putString("refused:" + id, reason + ":" + System.currentTimeMillis());
-        boolean keep = found != null && CaptureRules.REFUSED_HOURS.equals(reason);
+        boolean keep = found != null && CaptureRules.byHand(reason);
         if (keep) edit.putString("anyway:" + id, found.toString());
+        else edit.remove("anyway:" + id);
         edit.commit();
+        PhoneBridge.signalActive("recordings");
         // "Upload anyway" was tapped on this call's notice from an older build, which kept no recording: upload it now.
-        if (keep && p.contains("asked:" + id)) {
+        if (keep && CaptureRules.REFUSED_HOURS.equals(reason) && p.contains("asked:" + id)) {
             p.edit().remove("asked:" + id).commit();
             log(id, "refused " + reason + ", upload anyway asked before");
             uploadAnyway(c, id, CaptureUploadWorker.class);
@@ -780,10 +915,10 @@ final class AutoCapture {
         return true;
     }
     /**
-     * "Upload anyway" (CaptureAgainReceiver): the recording a work-hours refusal kept becomes a job at once, with no Undo
-     * minute (the seller just asked), under the same upload terms and checks as any other. Its upload asks for the call
-     * again and, if the server still says outside work hours (v1.99.0 refuses any call outside them), puts the
-     * recording on its lead as the web's "Assign to a lead" does (CaptureUploadWorker). Mac, 26 Nov 2026 02:04,
+     * "Upload anyway" (CaptureAgainReceiver) or Upload on the upload-status screen: the recording a refusal kept becomes
+     * a job at once, with no Undo minute (the seller just asked), under the same upload terms and checks as any other.
+     * Its upload asks for the call again and, if the server still makes no call from it, puts the recording on its lead
+     * as the web's "Assign to a lead" does (CaptureUploadWorker). Mac, 26 Nov 2026 02:04,
      * Redmi 13 on 1.0.158: the tap only forgot the refusal and looked again, the server refused again, and nothing was
      * uploaded. False when nothing was kept for this call (a refusal from an older build): the caller looks again.
      */
@@ -796,6 +931,7 @@ final class AutoCapture {
             job = new JSONObject(kept).put("id", id).put("anyway", true).put("state", "waiting").put("due", System.currentTimeMillis());
             if (!job.has("leadName")) job.put("leadName", "lead");
         } catch (JSONException unreadable) { p.edit().remove("anyway:" + id).commit(); return false; }
+        clearRefused(c, id);
         if (!p.contains("job:" + id)) {
             p.edit().putString("job:" + id, job.toString()).remove("anyway:" + id).remove("refused:" + id).commit();
             notice(c, id, "Uploading call with " + job.optString("leadName", "lead"), "It goes for analysis when the upload ends.", false);
@@ -805,22 +941,33 @@ final class AutoCapture {
         PhoneBridge.signalActive("recordings");
         return true;
     }
-    /** Refusals older than the recordings any scan reads (KEEP_MS) are forgotten. */
-    static void forgetOldRefusals(Context c, long now) {
+    /** Refusals of calls older than any scan reads (KEEP_MS) are forgotten; how many recordings went with them. */
+    static int forgetOldRefusals(Context c, long now) {
         SharedPreferences p = prefs(c);
         SharedPreferences.Editor edit = p.edit();
+        int kept = 0;
         for (Map.Entry<String, ?> entry : p.getAll().entrySet()) {
             if (!entry.getKey().startsWith("refused:")) continue;
-            String value = String.valueOf(entry.getValue());
-            long at;
-            try { at = Long.parseLong(value.substring(value.lastIndexOf(':') + 1)); } catch (NumberFormatException bad) { at = 0; }
-            if (now - at > CaptureRules.KEEP_MS) edit.remove(entry.getKey()).remove("anyway:" + entry.getKey().substring("refused:".length()));
+            String id = entry.getKey().substring("refused:".length());
+            String recording = p.getString("anyway:" + id, null);
+            // The call's own age: asking again renews the time of the answer, never the age of the call.
+            long at = CaptureRules.refusedAt(String.valueOf(entry.getValue()));
+            if (recording != null) try { at = new JSONObject(recording).optLong("stamp", at); } catch (JSONException unreadable) { /* The answer's time. */ }
+            if (now - at <= CaptureRules.KEEP_MS) continue;
+            edit.remove(entry.getKey()).remove("anyway:" + id);
+            if (recording != null) { kept++; clearRefused(c, id); }
         }
         for (Map.Entry<String, ?> entry : p.getAll().entrySet()) {
             if (entry.getKey().startsWith("asked:") && entry.getValue() instanceof Long && now - (Long) entry.getValue() > CaptureRules.KEEP_MS)
                 edit.remove(entry.getKey());
         }
         edit.commit();
+        return kept;
+    }
+    /** The refusal's own notice goes once its recording is on its way or gone. */
+    private static void clearRefused(Context c, String id) {
+        NotificationManager manager = c.getSystemService(NotificationManager.class);
+        if (manager != null) manager.cancel(("refused:" + id).hashCode());
     }
     /** Silent, on the upload channel, and grouped: an evening of refused calls folds into one stack. */
     private static void refusedNotice(Context c, String id, String[] words) {
@@ -868,19 +1015,22 @@ final class AutoCapture {
     static void attention(Context c, String reason, int calls) {
         SharedPreferences p = prefs(c);
         long now = System.currentTimeMillis();
-        if (!CaptureRules.notifyAgain(p.getLong("told:" + reason, 0), p.getInt("toldCount:" + reason, 0), calls, now)) return;
+        if (!CaptureRules.notifyAgain(reason, p.getLong("told:" + reason, 0), p.getInt("toldCount:" + reason, 0), calls, now)) return;
         p.edit().putLong("told:" + reason, now).putInt("toldCount:" + reason, calls).commit();
+        tell(c, ATTENTION_ID + CaptureRules.PRIORITY.indexOf(reason), CaptureRules.attention(reason, calls, !p.getBoolean("on", false)));
+    }
+    /** One notice about uploads: {title, text, page it opens}. */
+    private static void tell(Context c, int notice, String[] words) {
         NotificationManager manager = c.getSystemService(NotificationManager.class);
         if (manager == null) return;
         if (android.os.Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
             new NotificationChannel("capture_attention", "Call uploads that need you", NotificationManager.IMPORTANCE_DEFAULT));
-        String[] words = CaptureRules.attention(reason, calls, !p.getBoolean("on", false));
         NotificationCompat.Builder n = new NotificationCompat.Builder(c, "capture_attention")
             .setSmallIcon(R.drawable.ic_stat_sx).setContentTitle(words[0]).setContentText(words[1])
             .setStyle(new NotificationCompat.BigTextStyle().bigText(words[1])).setAutoCancel(true)
-            .setContentIntent(PendingIntent.getActivity(c, ATTENTION_ID + CaptureRules.PRIORITY.indexOf(reason), new Intent(c, MainActivity.class)
+            .setContentIntent(PendingIntent.getActivity(c, notice, new Intent(c, MainActivity.class)
                 .putExtra(LeadAlerts.EXTRA_OPEN, words[2]).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-        try { manager.notify(ATTENTION_ID + CaptureRules.PRIORITY.indexOf(reason), n.build()); } catch (SecurityException ignored) { }
+        try { manager.notify(notice, n.build()); } catch (SecurityException ignored) { }
     }
     static void clearAttention(Context c, String reason) {
         prefs(c).edit().remove("told:" + reason).remove("toldCount:" + reason).commit();

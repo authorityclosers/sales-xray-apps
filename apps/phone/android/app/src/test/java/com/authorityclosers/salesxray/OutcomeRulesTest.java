@@ -42,13 +42,15 @@ public class OutcomeRulesTest {
     }
 
     @Test
-    public void aTenDayOldRecordingCountsForOutcomesButNotForUploads() throws Exception {
+    public void aTwentyDayOldRecordingCountsForOutcomesButNotForUploads() throws Exception {
         TimeZone zone = TimeZone.getTimeZone("UTC");
         JSONObject book = new JSONObject().put("numbers", new JSONArray().put("+12025550123"));
         long stamp = 1793275200000L; // 2026-10-29 12:00 UTC
         String name = "Call recording 12025550123_261029120000.mp3";
         long saved = stamp + 20_000;
-        long now = stamp + 10 * DAY;
+        // Uploads take a recording for 14 days, outcomes for 30.
+        assertEquals("+12025550123", CaptureRules.number(name, saved, stamp + 10 * DAY, 0, zone, book));
+        long now = stamp + 20 * DAY;
         assertNull(CaptureRules.number(name, saved, now, 0, zone, book));
         assertEquals("+12025550123", CaptureRules.number(name, saved, now, 0, zone, book, OutcomeRules.FILL_MS));
         // Older than 30 days: never.

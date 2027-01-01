@@ -1,6 +1,7 @@
 package com.authorityclosers.salesxray;
 
 import androidx.appcompat.app.AppCompatActivity;
+import java.util.function.Consumer;
 
 /**
  * The download-link build has no Play Store to update from: Google Play
@@ -16,4 +17,13 @@ final class StoreUpdates {
     void resume() {}
 
     void stop() {}
+
+    /** No store brings this build a newer one. */
+    boolean opens() {
+        return false;
+    }
+
+    void open(Consumer<Boolean> done) {
+        done.accept(false);
+    }
 }
