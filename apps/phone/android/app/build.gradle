@@ -12,27 +12,29 @@ def sharedShell = """
 
 def shellDir = layout.buildDirectory.dir("dialerShell").get().asFile
 if (dialer) {
-    // Supply existing roots when AGP discovers the source sets.
-    project.sync {
+    def shared = tasks.register("dialerShell", Sync) {
         into shellDir
-        from("src/main/java") {
-            into "java"
-            sharedShell.each { include "**/${it}.java" }
+        from("src/main/java") { spec ->
+            spec.into "java"
+            spec.include sharedShell.collect { "**/${it}.java".toString() }
         }
-        from("src/test/java") {
-            into "test"
-            sharedShell.each { include "**/${it}Test.java" }
+        from("src/test/java") { spec ->
+            spec.into "test"
+            spec.include sharedShell.collect { "**/${it}Test.java".toString() }
         }
-        from("src/main/res") {
-            into "res"
-            exclude "xml/call_recorder_service.xml", "xml/file_paths.xml"
-            filesMatching("values/strings.xml") {
-                filter { line -> line.contains('name="call_recorder_') ? null : line }
+        from("src/main/res") { spec ->
+            spec.into "res"
+            spec.exclude "xml/call_recorder_service.xml", "xml/file_paths.xml"
+            spec.filesMatching("values/strings.xml") { file ->
+                file.filter { line -> line.contains('name="call_recorder_') ? null : line }
             }
         }
+        doLast {
+            assert new File(shellDir, "res/values/styles.xml").isFile()
+            assert new File(shellDir, "java/com/authorityclosers/salesxray/AppUserAgent.java").isFile()
+        }
     }
-    assert new File(shellDir, "res/values/styles.xml").isFile()
-    assert new File(shellDir, "java/com/authorityclosers/salesxray/AppUserAgent.java").isFile()
+    tasks.named("preBuild").configure { dependsOn shared }
 }
 
 android {
