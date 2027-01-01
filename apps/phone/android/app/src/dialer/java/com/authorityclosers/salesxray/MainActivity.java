@@ -60,10 +60,15 @@ public class MainActivity extends BridgeActivity {
         setContentView(R.layout.dialer_webview_update);
         SafeArea.apply(this);
         findViewById(R.id.webview_store).setOnClickListener(button -> {
+            android.content.pm.PackageInfo provider = null;
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW,
-                    Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.webview")));
-            } catch (android.content.ActivityNotFoundException missingStore) {
+                provider = WebViewCompat.getCurrentWebViewPackage(this);
+            } catch (RuntimeException | LinkageError missing) {
+                // A missing provider can still be installed from the store.
+            }
+            String id = storePackage(provider == null ? null : provider.packageName);
+            if (!openListing("market://details?id=" + id)
+                    && !openListing("https://play.google.com/store/apps/details?id=" + id)) {
                 findViewById(R.id.webview_help).setVisibility(android.view.View.VISIBLE);
             }
         });
@@ -316,6 +321,21 @@ public class MainActivity extends BridgeActivity {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (phone != null) phone.onPermissionResult(requestCode);
+    }
+
+    static String storePackage(String provider) {
+        // The AOSP system image has no Play listing of its own.
+        return provider == null || provider.isEmpty() || "com.android.webview".equals(provider)
+            ? "com.google.android.webview" : provider;
+    }
+
+    private boolean openListing(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            return true;
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            return false;
+        }
     }
 
     private static WebResourceResponse blocked() {

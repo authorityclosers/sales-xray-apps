@@ -10,4 +10,11 @@ public class WebViewVersionTest {
         for (String version : new String[]{"97.0.4692.98", "109.0.5414.123", "133.0.6943.137"})
             assertTrue(version, MainActivity.supportedProvider(version));
     }
+
+    @Test public void openTheStoreListingForTheActiveProvider() {
+        assertEquals("com.android.chrome", MainActivity.storePackage("com.android.chrome"));
+        assertEquals("com.google.android.webview.beta", MainActivity.storePackage("com.google.android.webview.beta"));
+        assertEquals("com.google.android.webview", MainActivity.storePackage("com.android.webview"));
+        assertEquals("com.google.android.webview", MainActivity.storePackage(null));
+    }
 }
