@@ -57,8 +57,10 @@
         owner_person_id:"alternate", owner_name:"Alternate", phone:"0000000099", phone_last4:"0099"};
       if (path === "/v1/me/workspaces" || path === "/v1/me/sales-xray-workspaces") {
         const data = await (await fallback(input, options)).json();
-        data.person_id = "alternate";
-        data.session_id = "test-alternate";
+        if (path === "/v1/me/workspaces") {
+          data.person_id = "alternate";
+          data.session_id = "test-alternate";
+        }
         data.workspaces[0].name = "Example Company";
         return json(data);
       }
