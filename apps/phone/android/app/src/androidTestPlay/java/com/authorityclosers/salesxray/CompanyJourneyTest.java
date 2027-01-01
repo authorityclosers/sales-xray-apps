@@ -273,6 +273,32 @@ public class CompanyJourneyTest {
         return posted;
     }
 
+    @Test public void previousConsent() throws Exception {
+        assertEquals("0.3.2", BuildConfig.VERSION_NAME);
+        assertTrue(CallLogSync.hasHistoryAccess(c));
+        assertEquals(SCOPE, CallLogSync.prefs(c).getString("workspace_identity", ""));
+        assertFalse(CallLogSync.prefs(c).getBoolean("on", true));
+        staysOff();
+        // The disclosure page requests setup only after a positive answer. The grant remains.
+        long answer = System.currentTimeMillis();
+        CallLogSync.authorize(c, SCOPE);
+        assertTrue(CallLogSync.setOn(c, true, ""));
+        Fixture f = new Fixture();
+        assertTrue(f.start >= answer);
+        assertTrue(CallLogSync.prefs(c).edit().putLong("test_accepted_at", f.start).commit());
+        assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
+        CallLogSync.run(c, 365, f);
+        assertEquals(1, f.received.size());
+    }
+
+    @Test public void renewedConsent() throws Exception {
+        long accepted = CallLogSync.prefs(c).getLong("test_accepted_at", 0);
+        assertTrue(accepted > 0);
+        assertTrue(CallLogSync.isOn(c));
+        assertEquals(accepted, CallLogSync.status(c).getLong("fromMs"));
+        assertTrue(CallLogSync.hasHistoryAccess(c));
+    }
+
     @Test public void updated() throws Exception {
         assertTrue(CallLogSync.isOn(c));
         assertEquals("chosen", CallLogHealth.read(c).getString("sim"));

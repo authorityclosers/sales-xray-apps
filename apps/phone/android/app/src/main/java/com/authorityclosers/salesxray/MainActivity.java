@@ -406,6 +406,7 @@ public class MainActivity extends BridgeActivity {
      */
     private static void restoreCaptureJobs(Context app) {
         if (!BuildConfig.DIRECT) {
+            CallLogSync.retirePreviousConsent(app);
             RecordingFolder.releaseOldGrants(app);
             if (CallLogSync.isOn(app)) WorkManager.getInstance(app);
             return;

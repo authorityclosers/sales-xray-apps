@@ -25,14 +25,28 @@ wait_for_boot() {
 wait_for_boot
 package=com.authorityclosers.salesxray
 outputs=apps/phone/android/app/build/outputs/apk
-adb install "$outputs/play/debug/app-play-debug.apk"
-adb install "$outputs/androidTest/play/debug/app-play-debug-androidTest.apk"
 journey() {
   echo "Company calls · $1"
   timeout 180 adb shell am instrument -w -e class "$package.CompanyJourneyTest#$1" "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/result"
   grep -q '^OK (1 test)' "$RUNNER_TEMP/result"
   echo "- Passed $1" >> "$GITHUB_STEP_SUMMARY"
 }
+# Exercise the earlier APK with real granted access, active consent and an unsent call.
+adb install "previous/$outputs/play/debug/app-play-debug.apk"
+adb install "previous/$outputs/androidTest/play/debug/app-play-debug-androidTest.apk"
+journey firstStart
+adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+journey pausedAndTwoLines
+adb install -r "$outputs/play/debug/app-play-debug.apk"
+adb install -r "$outputs/androidTest/play/debug/app-play-debug-androidTest.apk"
+sleep 8
+journey previousConsent
+adb install -r "$outputs/play/debug/app-play-debug.apk"
+sleep 8
+journey renewedConsent
+# Fresh install in this isolated emulator for the independent first-use journey.
+adb uninstall "$package"
+adb install "$outputs/play/debug/app-play-debug.apk"
 journey firstStart
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 journey twoHundredLeadCallsAndOneHundredOthers

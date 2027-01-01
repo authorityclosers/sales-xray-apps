@@ -17,6 +17,7 @@ public class CallLogWorker extends Worker {
     public Result doWork() {
         try {
             Context c = getApplicationContext();
+            CallLogSync.retirePreviousConsent(c);
             String state = CallLogSync.run(c).optString("state");
             if (BuildConfig.DIRECT || CallLogSync.isOn(c)) AfterCall.look(c, false);
             // Company dials travel only via matched provider rows in the scoped outbox.

@@ -53,6 +53,7 @@ final class CallLogSync {
 
     static final String WORK = "sx-call-log";
     private static final String PREFS = "sx_call_log";
+    private static final String DISCLOSURE = "company_history_disclosure_v1";
     private static final String EPOCH = "consent_epoch";
     private static final String HEARTBEAT = "/v1/sales-xray/call-ai/capture-setup/call-log-health";
     private static final String ON = "on";
@@ -116,7 +117,10 @@ final class CallLogSync {
     }
 
     static void authorize(Context context, String identity) {
-        synchronized (SCOPE_LOCK) { authorizeLocked(context, identity); }
+        synchronized (SCOPE_LOCK) {
+            retirePreviousConsent(context);
+            authorizeLocked(context, identity);
+        }
     }
 
     private static void authorizeLocked(Context context, String identity) {
@@ -137,7 +141,21 @@ final class CallLogSync {
     }
 
     static boolean isOn(Context context) {
-        return supported(context) && prefs(context).getBoolean(ON, false);
+        // A worker can run before the package-replaced receiver or the first page.
+        SharedPreferences p = prefs(context);
+        return supported(context) && p.getBoolean(ON, false)
+            && (BuildConfig.DIRECT || (p.getBoolean(DISCLOSURE, false) && p.getLong(CONSENT_FROM, 0) > 0));
+    }
+
+    /** An existing Android grant is separate from agreeing to the company disclosure. */
+    static void retirePreviousConsent(Context context) {
+        if (BuildConfig.DIRECT) return;
+        synchronized (SCOPE_LOCK) {
+            SharedPreferences p = prefs(context);
+            if (!p.getBoolean(ON, false) || isOn(context)) return;
+            // No heartbeat for earlier consent. The page sees Off until its affirmative action.
+            setOnLocked(context, false, "");
+        }
     }
 
     /** This build declares corporate CRM call-history access. */
@@ -179,9 +197,11 @@ final class CallLogSync {
         String chosen = sim == null ? "" : sim;
         if (on && !supported(context)) return false;
         if (on && prefs.getString("workspace_identity", "").isEmpty()) return false;
-        boolean wasOn = prefs.getBoolean(ON, false);
-        if (!wasOn && !on) return false;
+        boolean wasOn = isOn(context);
+        if (on && !BuildConfig.DIRECT && !hasAccess(context)) return false;
+        if (!prefs.getBoolean(ON, false) && !on) return false;
         SharedPreferences.Editor edit = prefs.edit().putBoolean(ON, on);
+        if (!BuildConfig.DIRECT) edit.putBoolean(DISCLOSURE, on);
         if (on) {
             long now = System.currentTimeMillis();
             if (!wasOn) {
@@ -219,7 +239,7 @@ final class CallLogSync {
             // The worker class tag covers periodic, immediate, per-dial and prior-version jobs.
             else work.cancelAllWorkByTag(CallLogWorker.class.getName());
             String scope = prefs.getString("workspace_identity", "");
-            IO.execute(() -> {
+            if (wasOn) IO.execute(() -> {
                 synchronized (LOCK) {
                     if (prefs.getLong(EPOCH, 0) == epoch) sendOff(app, scope, new CallLogSource(app));
                 }
@@ -232,6 +252,7 @@ final class CallLogSync {
 
     static void restore(Context c, boolean boot) {
         synchronized (SCOPE_LOCK) {
+            retirePreviousConsent(c);
             if (!isOn(c)) return;
             prefs(c).edit().putString(STATE, boot ? "restarted" : "updated").commit();
             CallLogHealth.publish(c);
@@ -290,8 +311,8 @@ final class CallLogSync {
             status.put("supported", supported(context));
             status.put("access", hasAccess(context));
             status.put("historyAccess", hasHistoryAccess(context));
-            status.put("sims", sims(context));
-            status.put("sim", prefs.getString(BuildConfig.DIRECT ? SIM : WorkSim.CHOICE, ""));
+            status.put("sims", BuildConfig.DIRECT || isOn(context) ? sims(context) : new JSONArray());
+            status.put("sim", BuildConfig.DIRECT || isOn(context) ? prefs.getString(BuildConfig.DIRECT ? SIM : WorkSim.CHOICE, "") : "");
             long last = prefs.getLong(LAST_SYNC, 0);
             status.put("lastSyncMs", last > 0 ? last : JSONObject.NULL);
             status.put("lastLogged", prefs.getInt(LAST_LOGGED, 0));
