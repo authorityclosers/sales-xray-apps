@@ -633,11 +633,13 @@ public class DialerUpdateTest {
             + "const field=document.querySelector('[data-sx-feature=account_delete_typed]');"
             + "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'DELETE');"
             + "field.dispatchEvent(new Event('input',{bubbles:true}))");
+        LeadAlerts.saveToken(app, "fixture");
         String submit = "document.querySelector('[data-sx-feature=account_delete_delete_my_account]')";
         waitFor("window.seeded && !" + submit + ".disabled");
         js(submit + ".click()");
         waitFor("window.deleteAttempts===1 && !" + submit + ".disabled");
         assertTrue(new File(folder, "member").exists());
+        assertNotNull(LeadAlerts.token(app));
         assertEquals("true", js("localStorage['sx-draft:sample']==='draft' && localStorage['sx.recents:fixture']==='recent'"));
         assertEquals(starts.toString(), prefs("sx_lead_dials").getString("rows", ""));
         assertEquals("3", js("JSON.parse(localStorage.getItem('sx-writes:v1')).length"));
@@ -649,6 +651,8 @@ public class DialerUpdateTest {
         waitFor("location.pathname.startsWith('/account-closed') && document.querySelector('[data-sx-feature=company_deletion_sign_in]')");
         assertFalse(prefs("sx_lead_dials").contains("closedPerson"));
         assertFalse(new File(folder, "member").exists());
+        assertNull(LeadAlerts.token(app));
+        assertTrue(LeadAlertService.signedOut(app));
         assertEquals("true", js("!localStorage['sx-draft:sample'] && !localStorage['sx.recents:fixture']"));
         assertTrue(new File(folder, "member2").exists());
         assertEquals(1, new JSONArray(prefs("sx_local_copies").getString("items", "")).length());

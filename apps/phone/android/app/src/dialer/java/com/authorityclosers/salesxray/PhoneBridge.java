@@ -260,6 +260,7 @@ final class PhoneBridge {
                     break;
                 case "accountClosed":
                     retireChoice();
+                    pushReset();
                     try {
                         calls.accountClosed(args.getString("person"));
                     } catch (RuntimeException unavailable) {
@@ -380,11 +381,13 @@ final class PhoneBridge {
         }
         try {
             FirebaseMessaging messaging = FirebaseMessaging.getInstance();
+            LeadAlerts.prefs(activity).edit().remove("signed_out").apply();
             messaging.setAutoInitEnabled(true);
             messaging
                 .getToken()
                 .addOnCompleteListener(task -> {
-                    if (task.isSuccessful() && task.getResult() != null) LeadAlerts.saveToken(activity, task.getResult());
+                    if (task.isSuccessful() && task.getResult() != null && !LeadAlertService.signedOut(activity))
+                        LeadAlerts.saveToken(activity, task.getResult());
                     reply(reply, id, pushState());
                 });
         } catch (RuntimeException error) {
@@ -394,11 +397,16 @@ final class PhoneBridge {
 
     /** Signed out on this phone: drop its alert address, so no alert reaches it. */
     private void pushReset() {
-        if (LeadAlerts.token(activity) == null) return;
+        pushReply = null;
+        pushId = null;
+        if (LeadAlertService.signedOut(activity) && LeadAlerts.token(activity) == null) return;
+        LeadAlerts.prefs(activity).edit().putBoolean("signed_out", true).apply();
         LeadAlerts.forget(activity);
-        if (!LeadAlerts.init(activity)) return;
         try {
-            FirebaseMessaging.getInstance().deleteToken();
+            if (!LeadAlerts.init(activity)) return;
+            FirebaseMessaging messaging = FirebaseMessaging.getInstance();
+            messaging.setAutoInitEnabled(false);
+            messaging.deleteToken();
         } catch (RuntimeException ignored) {
             // Firebase isn't running; the server drops the address on its next failed send.
         }

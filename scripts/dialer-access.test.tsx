@@ -100,3 +100,29 @@ it("keeps only company workspaces and phone screens when the website offers more
     vi.unstubAllGlobals();
   }
 });
+
+it("resets the alert address once on confirmed sign-out before leaving the page", async () => {
+  const { requestSalesXrayLogout } = await import("./account-navigation");
+  const methods: string[] = [];
+  const phone = Object.assign(new EventTarget(), {
+    postMessage(raw: string) {
+      const { id, method } = JSON.parse(raw);
+      methods.push(method);
+      phone.dispatchEvent(new MessageEvent("message", {
+        data: JSON.stringify({ id, ok: true, result: {} }),
+      }));
+    },
+  });
+  vi.stubGlobal("SXPhone", phone);
+  let status = 409;
+  vi.stubGlobal("fetch", async () => new Response(null, { status }));
+  try {
+    await expect(requestSalesXrayLogout()).rejects.toThrow("logout_unconfirmed");
+    expect(methods).toEqual([]);
+    status = 204;
+    await requestSalesXrayLogout();
+    expect(methods).toEqual(["pushReset"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

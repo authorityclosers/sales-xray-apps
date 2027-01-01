@@ -328,3 +328,17 @@ edit(guard, "      setCallAccount(null);", `      observer.disconnect();
       document.removeEventListener("visibilitychange", checkLocal);
       localPage("");
       setCallAccount(null);`);
+
+// Use the same alert lifecycle for confirmed company sessions as the main shell.
+edit(work, 'import { AfterCallGuard } from "./after-call-guard";', `import { AfterCallGuard } from "./after-call-guard";
+import { PushKeeper } from "./push-keeper";`);
+edit(work, "      <AfterCallGuard", `      <PushKeeper accountKey={key} />
+      <AfterCallGuard`);
+edit("leads/native-phone.ts", "export async function pushStatus()", `export function pushReset() {
+  return ask("pushReset", {}, 3000).catch(() => undefined);
+}
+
+export async function pushStatus()`);
+edit("account-navigation.tsx", 'import { forgetTyped } from "./leads/typed-text";', `import { forgetTyped } from "./leads/typed-text";
+import { pushReset } from "./leads/native-phone";`);
+edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([forgetPerson(), pushReset()]);");
