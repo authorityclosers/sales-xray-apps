@@ -130,7 +130,7 @@ public class MainActivity extends BridgeActivity {
         // window.SXHaptics: one haptics engine for the whole app (owner, 25 Oct 2026). See Haptics.
         Haptics.install(webView, PhoneBridge.HOSTS);
         // Ask Dipak's microphone: window.SpeechRecognition on Android's speech recogniser (Speech, 15 Dec 2026).
-        speech = Speech.install(this, webView, PhoneBridge.HOSTS);
+        if (BuildConfig.DIRECT) speech = Speech.install(this, webView, PhoneBridge.HOSTS);
         // Back: through the page's history (it closes sheets and dialogs first); on the first page,
         // the app goes to the background and stays ready, so opening it again is quick. Capacitor's
         // own handler did nothing on the first page.
@@ -364,6 +364,7 @@ public class MainActivity extends BridgeActivity {
 
     /** The "no recording" notification's tap: open its fix (RecordingReason). */
     private void takeFix(Intent intent) {
+        if (!BuildConfig.DIRECT) return;
         if (intent == null) return;
         String fix = intent.getStringExtra(RecordingReason.EXTRA_FIX);
         intent.removeExtra(RecordingReason.EXTRA_FIX);
@@ -406,6 +407,11 @@ public class MainActivity extends BridgeActivity {
      * (capture-gaps review of the cold-start change, 30 Oct 2026). Off the main thread: it reads settings files.
      */
     private static void restoreCaptureJobs(Context app) {
+        if (!BuildConfig.DIRECT) {
+            RecordingFolder.releaseOldGrants(app);
+            if (CallLogSync.isOn(app)) WorkManager.getInstance(app);
+            return;
+        }
         // Dials with no outcome get theirs from the recordings folder, uploads on or off (OutcomeBackfill).
         OutcomeBackfill.soon(app);
         // No scan runs with uploads off: the phone still says what it would scan (sx.capture_scan).

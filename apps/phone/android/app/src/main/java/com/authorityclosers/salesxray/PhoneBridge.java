@@ -102,7 +102,7 @@ final class PhoneBridge {
         this.calls = new CallTracker(activity, this::sendCall);
         this.connect = connect;
         this.nativeSignIn = new NativeSignIn(activity);
-        this.folderPicker = activity.registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), this::folderPicked);
+        this.folderPicker = !BuildConfig.DIRECT ? null : activity.registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), this::folderPicked);
     }
 
     void setBundledWeb(BundledWeb bundled) {
@@ -241,7 +241,15 @@ final class PhoneBridge {
             id = message.optString("id");
             JSONObject args = message.optJSONObject("args");
             if (args == null) args = new JSONObject();
-            switch (message.optString("method")) {
+            String method = message.optString("method");
+            if (!BuildConfig.DIRECT && (method.startsWith("autoCapture") || method.startsWith("captureHealth")
+                || method.startsWith("record") || method.startsWith("callRecorder")
+                || Arrays.asList("requestAccess", "pickRecordingsFolder", "openAllFiles", "list", "read", "setWatch",
+                    "checkRecording", "pendingRecordings", "findOldRecordings", "consumeLaunch").contains(method))) {
+                fail(reply, id, "unavailable");
+                return;
+            }
+            switch (method) {
                 case "status":
                     reply(reply, id, status());
                     break;
@@ -741,13 +749,13 @@ final class PhoneBridge {
         try {
             status.put("platform", "android");
             status.put("sdk", Build.VERSION.SDK_INT);
-            status.put("audio", RecordingScanner.hasAudioAccess(activity));
+            status.put("audio", BuildConfig.DIRECT && RecordingScanner.hasAudioAccess(activity));
             status.put("allFiles", RecordingScanner.hasAllFilesAccess());
             // What this build declares: a Play build has no All files access to ask for.
             status.put("allFilesSupported", RecorderProfile.allFilesSupported(activity));
             // MIUI's hidden recordings (#49) and the folder the seller picked instead (S8).
             List<String> picked = RecordingFolder.paths(activity);
-            status.put("recordingsHidden", RecorderRules.needsAllFiles(RecorderProfile.profile(activity), Build.VERSION.SDK_INT, RecordingScanner.hasAllFilesAccess(), picked));
+            status.put("recordingsHidden", BuildConfig.DIRECT && RecorderRules.needsAllFiles(RecorderProfile.profile(activity), Build.VERSION.SDK_INT, RecordingScanner.hasAllFilesAccess(), picked));
             status.put("folderPickSupported", RecordingFolder.supported());
             // Google Play In-App Review: the Play build only.
             status.put("inAppReview", StoreReview.available());
@@ -760,7 +768,7 @@ final class PhoneBridge {
             status.put("screenshot", true);
             status.put("folderPicked", !picked.isEmpty());
             status.put("notifications", notificationsAllowed());
-            status.put("watching", RecordingWatchWorker.watching(activity));
+            status.put("watching", BuildConfig.DIRECT && RecordingWatchWorker.watching(activity));
             status.put("calling", true);
             status.put("callAccess", CallTracker.hasCallAccess(activity));
             status.put("push", true);
@@ -774,11 +782,11 @@ final class PhoneBridge {
             status.put("nativeSignIn", new JSONArray(NativeSignIn.providers()));
             // Logged lead calls wait here with their recording; recordings are checked for silence
             // (app 0.3.80+, owner 22 Oct).
-            status.put("autoAttach", true);
-            status.put("autoCapture", true);
+            status.put("autoAttach", BuildConfig.DIRECT);
+            status.put("autoCapture", BuildConfig.DIRECT);
             // Capture health: why calls wait (profile, minutes, sign-in, network...) and Try again (30 Oct 2026).
-            status.put("autoCaptureHealth", true);
-            status.put("audioCheck", true);
+            status.put("autoCaptureHealth", BuildConfig.DIRECT);
+            status.put("audioCheck", BuildConfig.DIRECT);
             status.put("webShell", bundled != null && bundled.on());
             // What this build's native side offers a web release (LiveWebRules.NATIVE_CONTRACT).
             status.put("nativeContract", LiveWebRules.NATIVE_CONTRACT);
@@ -907,7 +915,7 @@ final class PhoneBridge {
      * themselves for the same person; for anyone else they turn off (AutoCapture.scan, CallLogSync.sync).
      */
     private void pushReset() {
-        AutoCapture.signInShown(activity);
+        if (BuildConfig.DIRECT) AutoCapture.signInShown(activity);
         CallLogSync.signInShown(activity);
         io.execute(() -> AfterCall.signedOut(activity.getApplicationContext()));
         if (LeadAlerts.token(activity) == null) return;

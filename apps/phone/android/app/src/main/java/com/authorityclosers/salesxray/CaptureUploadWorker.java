@@ -119,6 +119,7 @@ public class CaptureUploadWorker extends Worker {
     }
     CaptureApi api(Context c) throws Exception { return new CaptureApi(c); }
     @NonNull public Result doWork() {
+        if (!BuildConfig.DIRECT) return Result.success();
         Context c = getApplicationContext(); String id = getInputData().getString("id");
         JSONObject job = null;
         CaptureApi api = null;

@@ -148,7 +148,7 @@ final class CallTracker {
             direct = false;
             activity.startActivity(new Intent(Intent.ACTION_DIAL, uri));
         }
-        AutoCapture.soon(activity);
+        if (BuildConfig.DIRECT) AutoCapture.soon(activity);
         watch();
         JSONObject started = new JSONObject();
         put(started, "started", true);
@@ -218,7 +218,7 @@ final class CallTracker {
         finishing = true;
         unwatch();
         put(call, "endedMs", System.currentTimeMillis());
-        AutoCapture.afterCall(activity, call.optLong("startedMs"));
+        if (BuildConfig.DIRECT) AutoCapture.afterCall(activity, call.optLong("startedMs"));
         save(call);
         io.execute(() -> settle(call));
     }
@@ -240,7 +240,7 @@ final class CallTracker {
             if (!keep(call)) return;
             if (!waitsForHistory(call)) listener.onCall(copy(call));
         }
-        JSONObject recording = findRecording(call, Math.max(0, deadline - SystemClock.elapsedRealtime()));
+        JSONObject recording = !BuildConfig.DIRECT ? null : findRecording(call, Math.max(0, deadline - SystemClock.elapsedRealtime()));
         if (recording != null) {
             // A silent recording is flagged before anything is sent (#53).
             JSONObject check = AudioLevels.check(activity, recording.optString("source"));
@@ -250,7 +250,7 @@ final class CallTracker {
         }
         put(call, "recording", recording == null ? JSONObject.NULL : recording);
         // No recording: why, and the one tap that fixes it (demo P1, 25 Oct 2026: 2 of 46 calls had one).
-        JSONObject missing = recording == null ? RecordingReason.check(activity, call) : null;
+        JSONObject missing = BuildConfig.DIRECT && recording == null ? RecordingReason.check(activity, call) : null;
         put(call, "recordingMissing", missing == null ? JSONObject.NULL : missing);
         put(call, "final", true);
         if (!keep(call)) return;

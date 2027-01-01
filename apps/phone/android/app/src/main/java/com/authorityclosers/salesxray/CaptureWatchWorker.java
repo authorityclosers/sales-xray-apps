@@ -5,6 +5,7 @@ import androidx.work.*;
 public class CaptureWatchWorker extends Worker {
     public CaptureWatchWorker(@NonNull Context c, @NonNull WorkerParameters p) { super(c, p); }
     @NonNull public Result doWork() {
+        if (!BuildConfig.DIRECT) return Result.success();
         Context c = getApplicationContext();
         boolean off = !AutoCapture.prefs(c).getBoolean("on", false);
         // The seller's own Off stays off; uploads this phone turned off by itself look for their seller first.

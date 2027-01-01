@@ -141,6 +141,7 @@ final class CallLogSync {
 
     /** Call history, and the phone's SIMs (to tell the work SIM). */
     static String[] wanted() {
+        if (!BuildConfig.DIRECT) return new String[] { Manifest.permission.READ_CALL_LOG };
         return new String[] { Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_PHONE_STATE };
     }
 
@@ -369,11 +370,11 @@ final class CallLogSync {
             if (logged > 0) PhoneBridge.signalActive("calls");
         }
         // Lead calls that connected look for their recording (owner, 22 Oct).
-        if (RecordingQueue.look(context) > 0) {
+        if (BuildConfig.DIRECT && RecordingQueue.look(context) > 0) {
             PhoneBridge.signalActive("recordings");
             RecordingQueue.announce(context, !MainActivity.inFront);
         }
-        AutoCapture.soon(context);
+        if (BuildConfig.DIRECT) AutoCapture.soon(context);
         return status(context);
     }
 
@@ -633,7 +634,7 @@ final class CallLogSync {
                 }
                 synchronized (SCOPE_LOCK) {
                     if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
-                    RecordingQueue.add(context, waiting);
+                    if (BuildConfig.DIRECT) RecordingQueue.add(context, waiting);
                     outbox = PendingCallRules.acknowledge(outbox, batch, answer);
                     if (!checkpoint(context, scope, prefs.edit().putString(outboxKey, outbox.toString()))) return state(context, "error");
                 }

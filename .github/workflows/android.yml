@@ -200,10 +200,10 @@ jobs:
           for banned in android.permission.FOREGROUND_SERVICE_MICROPHONE com.authorityclosers.salesxray.AppRecorder; do
             if grep -q "android:name=\"$banned\"" "$play"; then echo "Play flavour still declares $banned"; exit 1; fi
           done
-          # The microphone is back in Play for Ask Dipak's speech only (owner, 15 Dec 2026; Speech), and the
-          # speech recogniser must be visible to the app (Android 11+ package visibility).
-          grep -q 'android:name="android.permission.RECORD_AUDIO"' "$play" || { echo "Play flavour lacks RECORD_AUDIO for Ask Dipak's mic"; exit 1; }
-          grep -q 'android:name="android.speech.RecognitionService"' "$play" || { echo "Play flavour can't see the speech recogniser"; exit 1; }
+          python3 ../../../scripts/check-company-manifest.py "$play"
+          for needed in android.speech.RecognitionService android.permission.READ_PHONE_STATE android.permission.READ_MEDIA_AUDIO android.permission.READ_EXTERNAL_STORAGE; do
+            grep -q "android:name=\"$needed\"" "$direct" || { echo "Direct flavour lacks $needed"; exit 1; }
+          done
           if grep -q 'foregroundServiceType="microphone"' "$play"; then echo "Play flavour still has a microphone foreground service"; exit 1; fi
           if grep -q 'android:name="android.permission.FOREGROUND_SERVICE"' "$play"; then echo "Play flavour still declares FOREGROUND_SERVICE"; exit 1; fi
           # No Privacy Sandbox ad permissions in either build (Play Console: "No advertising ID").
@@ -229,6 +229,8 @@ jobs:
         working-directory: apps/phone/android
         run: |
           ./gradlew --no-daemon --stacktrace bundlePlayRelease
+          manifest=$(find app/build/intermediates -path '*merged_manifest*playRelease*' -name AndroidManifest.xml | head -1)
+          python3 ../../../scripts/check-company-manifest.py "$manifest"
           echo "bundle: $(stat -c %s app/build/outputs/bundle/playRelease/app-play-release.aab) bytes (the upload takes up to 10 MB)"
       - name: Build the on-phone tests for Sales Xray Dev
         working-directory: apps/phone/android

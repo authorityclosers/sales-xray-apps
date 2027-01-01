@@ -51,7 +51,7 @@ final class RecordingFolder {
 
     /** Android 8 and newer open the picker at a given folder. */
     static boolean supported() {
-        return Build.VERSION.SDK_INT >= 26;
+        return BuildConfig.DIRECT && Build.VERSION.SDK_INT >= 26;
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -71,7 +71,7 @@ final class RecordingFolder {
 
     /** Keeps read access to the folder the seller picked, across restarts. */
     static boolean keep(Context context, Uri tree) {
-        if (tree == null || !STORAGE.equals(tree.getAuthority())) return false;
+        if (!supported() || tree == null || !STORAGE.equals(tree.getAuthority())) return false;
         try {
             context.getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (SecurityException error) {
@@ -86,7 +86,19 @@ final class RecordingFolder {
     }
 
     /** The picked folders Android still lets the app read. */
+    static void releaseOldGrants(Context context) {
+        if (BuildConfig.DIRECT) return;
+        SharedPreferences saved = prefs(context);
+        for (String uri : saved.getStringSet(TREES, Collections.emptySet())) {
+            try {
+                context.getContentResolver().releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException alreadyGone) { /* No grant remains. */ }
+        }
+        saved.edit().remove(TREES).apply();
+    }
+
     static List<Uri> trees(Context context) {
+        if (!supported()) return Collections.emptyList();
         Set<String> saved = prefs(context).getStringSet(TREES, Collections.emptySet());
         List<Uri> held = new ArrayList<>();
         if (saved.isEmpty()) return held;

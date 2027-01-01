@@ -9,6 +9,7 @@ import androidx.work.WorkerParameters;
 public final class CaptureWifiFallback extends Worker {
     public CaptureWifiFallback(@NonNull Context c, @NonNull WorkerParameters p) { super(c, p); }
     @NonNull public Result doWork() {
+        if (!BuildConfig.DIRECT) return Result.success();
         String id = getInputData().getString("id");
         if (id == null) return Result.success();
         try {

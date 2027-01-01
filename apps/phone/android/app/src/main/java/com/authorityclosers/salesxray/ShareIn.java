@@ -98,6 +98,13 @@ final class ShareIn {
                 Shared one = copy(app, uri, type);
                 if (one != null) files.add(one);
             }
+            if (!BuildConfig.DIRECT) {
+                activity.runOnUiThread(() -> {
+                    if (!files.isEmpty()) offerAttach(activity, files, openNewAnalysis, "Choose a lead for the shared file.");
+                    else Toast.makeText(activity, "Could not open the shared file.", Toast.LENGTH_LONG).show();
+                });
+                return;
+            }
             List<ShareRules.Call> calls = calls(app);
             long now = System.currentTimeMillis();
             for (Shared one : files) one.call = ShareRules.match(one.durationMs, calls, now);
@@ -194,7 +201,7 @@ final class ShareIn {
     private static void offerAttach(AppCompatActivity a, List<Shared> files, Runnable openNewAnalysis, String why) {
         new AlertDialog.Builder(a)
             .setTitle("Attach to a lead")
-            .setMessage(why + " Attach it to a lead in New analysis instead.")
+            .setMessage(BuildConfig.DIRECT ? why + " Attach it to a lead in New analysis instead." : why)
             .setPositiveButton("Attach to a lead", (shown, which) -> {
                 List<Uri> uris = new ArrayList<>();
                 for (Shared one : files) {
