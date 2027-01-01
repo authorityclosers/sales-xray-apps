@@ -1,0 +1,87 @@
+// Changes only the disposable export. Stop on upstream edits to the affected paths.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const app = join(process.argv[2], "apps/sales-xray-web/app");
+function edit(path, before, after, count = 1) {
+  const file = join(app, path);
+  const source = readFileSync(file, "utf8");
+  if (source.split(before).length !== count + 1) throw Error("Check dialer integration in " + path + " near " + before.slice(0, 32));
+  writeFileSync(file, source.replaceAll(before, () => after));
+}
+
+const manual = "This version does not read your phone's call history. If you called outside the app, open the lead and log the call by hand.";
+edit("company-door.tsx", "Save calls to leads automatically.", "Call a lead, then save how it went.");
+const home = "calls/company-calls.tsx";
+edit(home, "Saved to leads automatically", "Saved to leads");
+edit(home, "Open a lead and tap Log a call. Saved calls will appear here.", manual);
+edit(home, "Calls with your company’s leads will appear here after your phone checks.", manual);
+edit("leads/phone-log-card.tsx", "Log work calls by themselves", "Calls with leads");
+edit("leads/phone-setup-flow.tsx", "So your calls are logged and alerts arrive on time.", "So alerts arrive on time.");
+edit("leads/phone-setup-words.ts", "Call a lead in one tap and log the call by itself.", "Tap Call to open the dialer.");
+edit("leads/phone-setup-words.ts", "When you call a lead from Sales XRay, the app places the call and reads how long it lasted from your call history.", manual);
+const policy = join(app, "policy-content.tsx");
+const text = readFileSync(policy, "utf8");
+const android = text.match(/title: "Android app: calls and recordings",\s+paragraphs: \[[\s\S]+?\],/);
+if (!android) throw Error("Check Android help");
+edit("policy-content.tsx", android[0], `title: "Android app: calling leads", paragraphs: ["${manual}"]`);
+
+const sheet = "leads/lead-sheet.tsx";
+edit(sheet, "function heardLine(call: NativeCall): string {", `function heardLine(call: NativeCall): string {
+  if (call.confirmation === "dialer" && call.endedMs !== null) {
+    const elapsed = Math.max(0, Math.floor((call.endedMs - call.startedMs) / 1000));
+    return "Time away from the app: " + Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
+  }`);
+edit(sheet, "function talkSeconds(call: NativeCall): number | null {", `function isDial(call: NativeCall | null | undefined): boolean {
+  return call?.confirmation === "dialer" || call?.confirmation === "lead_start";
+}
+function talkSeconds(call: NativeCall): number | null {
+  if (isDial(call)) return null;`);
+edit(sheet, '        {wrapUp\n          ? talk === "talked"', '        {isDial(heard) && talk !== "talked" ? "How did it go?" : wrapUp\n          ? talk === "talked"');
+edit(sheet, '  "Call logged automatically from call history. Add notes (optional).";', '  "Add notes (optional).";');
+edit(sheet, 'if (!found || silent || warning || askedFor.current === found.name) return;', 'if (!found || silent || warning || askedFor.current === found.name || inPhoneApp()) return;');
+
+// ACTION_DIAL can be cancelled. No call write until the seller actually answers.
+// Reuse the same command id on retries and never put time away in duration_seconds.
+edit(sheet, "if (company.ready) {", "if (!inPhoneApp() && company.ready) {", 2);
+edit(sheet, 'company.ready ? " from the company number"', '!inPhoneApp() && company.ready ? " from the company number"');
+edit(sheet, "if (logged.current !== key) {", "if (!isDial(call) && logged.current !== key) {", 2);
+edit(sheet, "current = await beforeSave().catch", `current = await (heard && isDial(heard)
+        ? logPhoneCall(heard.leadId, null, heard.appCallId, heard.startedMs)
+        : beforeSave()).catch`);
+edit(sheet, "const mistake = placed && onMistake ? onMistake : null;", "const mistake = !isDial(heard) && placed && onMistake ? onMistake : null;");
+edit(sheet, "        mustAnswer\n          ? undefined", "        mustAnswer && !isDial(asked)\n          ? undefined");
+edit(sheet, "              endQuestion(false);", `              if (asked && isDial(asked)) {
+                void forgetCall(asked.leadId, asked.appCallId);
+                answeredCallFor(holdAccount, asked.leadId);
+              }
+              endQuestion(false);`);
+edit(sheet, 'const recordingFirst = detail?.call_mode === "phone" && !!phoneCall;', 'const recordingFirst = detail?.call_mode === "phone" && !!phoneCall && !isDial(phoneCall);');
+edit(sheet, 'if (saved.call_mode === "phone" && phoneCall) {', 'if (saved.call_mode === "phone" && phoneCall && !isDial(phoneCall)) {');
+edit(sheet, '              placed={phoneCall}', `              placed={phoneCall}
+              onSkip={phoneCall && isDial(phoneCall) ? () => {
+                void forgetCall(phoneCall.leadId, phoneCall.appCallId);
+                setHeard(null);
+                setBackFrom(null);
+              } : undefined}`);
+
+// The native store is durable and scoped. Don't use an unscoped web fallback on this phone.
+edit(sheet, "      rememberAppCall(lead.lead_id);", "");
+edit(sheet, `      rememberCall(lead.lead_id);
+      callStep("fallback_tel", { mode: "browser" });
+      window.location.href = \`tel:\${dialPhone(detail.phone)}\`;`, `      notify({ id: "dialer", tone: "error", title: "Couldn’t open the dialer", message: "Check your sign-in and try again." });`);
+edit("leads/native-phone.ts", "  rememberDial(lead.leadId);", '  if (!callAccount) throw new Error("account_required");');
+edit("leads/native-phone.ts", `    return parseCall(
+      await ask("lastCall", { leadId, identity: callAccount }, 8_000),
+    );`, `    const generation = callAccountGeneration;
+    const call = parseCall(await ask("lastCall", { leadId, identity: callAccount }, 8_000));
+    return generation === callAccountGeneration && call?.identity === callAccount ? call : null;`);
+edit("shell/after-call-guard.tsx", "const account = answerAccount(workspace?.context ?? null);", `const account = workspace?.authenticated && workspace.confirmed !== false && workspace.status === "ready"
+    ? answerAccount(workspace.context) : null;`);
+edit("shell/after-call-guard.tsx", "      live = false;\n      stopCalls();", "      live = false;\n      setCallAccount(null);\n      stopCalls();");
+
+edit("settings/privacy.tsx", "<AutoAnalysisPanel />", "");
+edit("settings/settings-values.ts", "const recording = useRecording(signedIn);", "const recording = useRecording(false);");
+edit("settings/sections.tsx", "<MicrophoneAccess row />", "");
+for (const panel of ["CallUploads", "CaptureSetupPanel"])
+  edit("settings/sections.tsx", "return <" + panel + " />;", `return <p className={styles.hint}>{"${manual}"}</p>;`);
