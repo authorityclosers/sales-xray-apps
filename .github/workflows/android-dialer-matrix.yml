@@ -238,11 +238,7 @@ jobs:
         if: matrix.prior != 0
         run: |
           tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
-          for apk in "upgrade/$PRIOR.apk" proof/universal.apk; do
-            "${tools}apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256' > "$apk.certs"
-            test -s "$apk.certs"
-          done
-          cmp "upgrade/$PRIOR.apk.certs" proof/universal.apk.certs
+          APKSIGNER="${tools}apksigner" bash ../../scripts/dialer-certificates.sh "upgrade/$PRIOR.apk" proof/universal.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
