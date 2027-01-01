@@ -4,7 +4,7 @@
   Sales XRay's privacy manifest. No tracking and no tracking domains. The data types are what the
   Sales XRay web app collects through this app, all linked to the seller's account and none used to
   track. Keep it in step with App Store Connect > App Privacy and the privacy policy (apps/phone/APP-STORE.md).
-  Capacitor's own framework carries its own manifest; the app itself reads only its own UserDefaults.
+  Capacitor and Cordova each carry their own manifest.
 -->
 <plist version="1.0">
 <dict>
@@ -166,15 +166,6 @@
 		</dict>
 	</array>
 	<key>NSPrivacyAccessedAPITypes</key>
-	<array>
-		<dict>
-			<key>NSPrivacyAccessedAPIType</key>
-			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
-			<key>NSPrivacyAccessedAPITypeReasons</key>
-			<array>
-				<string>CA92.1</string>
-			</array>
-		</dict>
-	</array>
+	<array/>
 </dict>
 </plist>

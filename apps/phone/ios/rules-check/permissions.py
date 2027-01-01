@@ -22,3 +22,8 @@ expected = {
 actual = {key: value for key, value in plist.items() if key.endswith("UsageDescription")}
 if actual != expected or plist.get("UIBackgroundModes"):
     sys.exit("Unexpected iPhone permissions, prompts or background modes")
+
+with Path(sys.argv[1]).with_name("PrivacyInfo.xcprivacy").open("rb") as source:
+    privacy = plistlib.load(source)
+if privacy.get("NSPrivacyAccessedAPITypes") != [] or privacy.get("NSPrivacyTrackingDomains") != []:
+    sys.exit("Unexpected required-reason APIs or tracking domains")

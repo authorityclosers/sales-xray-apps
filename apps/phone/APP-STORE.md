@@ -16,8 +16,7 @@ enrolment and review times are from Apple's own pages (checked 28 Oct 2026); lin
     and exports an `.ipa`. Tick **testflight** on `main` to upload it to App Store Connect.
 - **`ios/App/App/PrivacyInfo.xcprivacy`:** no tracking and no tracking domains. Collected data, all linked to the
   seller's account and none used for tracking: the twelve types under App Privacy below, with the same purposes
-  (`scripts/ios-privacy.test.mjs` compares the two). The app itself reads only its own UserDefaults (reason
-  CA92.1). Capacitor's framework carries its own manifest.
+  (`scripts/ios-privacy.test.mjs` compares the two). Capacitor and Cordova each carry their own manifest.
 - **`Info.plist`:** `ITSAppUsesNonExemptEncryption = false` (HTTPS only, so no export-compliance questions on each
   upload); `arm64`; iPhone only (no iPad screenshots needed; iPads run it in iPhone mode).
 
