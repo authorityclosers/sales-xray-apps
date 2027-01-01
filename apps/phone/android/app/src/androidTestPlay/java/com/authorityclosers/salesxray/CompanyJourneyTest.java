@@ -43,6 +43,7 @@ public class CompanyJourneyTest {
         boolean rows = true;
         boolean volume, noAccounts, clockBack;
         long latest;
+        int localRow;
         CountDownLatch reading, resume;
 
         Fixture() { super(c); start = Math.max(CallLogSync.status(c).optLong("fromMs"), CallLogSync.prefs(c).getLong("window_start", 0)); }
@@ -68,7 +69,9 @@ public class CompanyJourneyTest {
                     return super.getString(column);
                 }
             };
-            if (clockBack) {
+            if (localRow > 0) {
+                result.addRow(new Object[]{localRow, localRow == 7 ? OTHER : LEAD, start, 27, 1, "line-a"});
+            } else if (clockBack) {
                 result.addRow(new Object[]{1, LEAD, start, 30, 1, "line-a"});
                 result.addRow(new Object[]{2, LEAD, start + 1, 30, 1, "line-a"});
             } else if (volume) {
@@ -127,7 +130,7 @@ public class CompanyJourneyTest {
                 assertEquals(1, calls.length());
                 JSONObject call = calls.getJSONObject(0);
                 assertTrue(LEAD.equals(call.getString("number")));
-                assertEquals(slots == 2 ? "4" : "2", call.getString("log_id"));
+                assertEquals(localRow == -1 ? "8" : slots == 2 ? "4" : "2", call.getString("log_id"));
                 if (sendCode != 200) return new CallLogSync.Response(sendCode, null);
                 boolean first = received.add(request.getString("device_id") + ":" + PendingCallRules.key(call));
                 return new CallLogSync.Response(200, new JSONObject().put("logged", first ? 1 : 0)
@@ -250,6 +253,46 @@ public class CompanyJourneyTest {
         Fixture resumed = new Fixture();
         CallLogSync.run(c, 365, resumed);
         assertEquals(1, resumed.posts);
+    }
+
+    @Test public void localChangeAndOfflineCall() throws Exception {
+        CallLogSync.setOn(c, false, "");
+        assertFalse(CallLogSync.prefs(c).contains(LeadIndex.KEY));
+        enable();
+        Fixture book = new Fixture();
+        book.rows = false;
+        CallLogSync.run(c, 0, book);
+        assertNotNull(LeadIndex.open(CallLogSync.prefs(c), SCOPE));
+        assertNull(LeadIndex.open(CallLogSync.prefs(c), "workspace:second"));
+        assertFalse(CallLogSync.prefs(c).getString(LeadIndex.KEY, "").contains(LEAD));
+        Fixture stranger = new Fixture();
+        stranger.localRow = 7;
+        String before = CallLogHealth.page(c, SCOPE, true).toString();
+        assertFalse(CallLogSync.providerChanged(c, stranger));
+        assertEquals(0, stranger.checks + stranger.posts + stranger.beats);
+        assertEquals(before, CallLogHealth.page(c, SCOPE, true).toString());
+        Fixture offline = new Fixture();
+        offline.localRow = 8;
+        offline.bookCode = 0;
+        CallLogSync.run(c, 0, offline);
+        assertEquals(0, offline.posts + offline.beats);
+        assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+        assertFalse(CallLogSync.prefs(c).getString("pending_rows_v1:" + SCOPE, "").contains(OTHER));
+    }
+
+    @Test public void offlineReceiptAfterReboot() throws Exception {
+        assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+        Fixture replay = new Fixture();
+        replay.localRow = -1;
+        replay.rows = false;
+        CallLogSync.run(c, 0, replay);
+        CallLogSync.run(c, 365, replay);
+        assertEquals(1, replay.posts);
+        assertEquals(1, replay.received.size());
+        assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
+        replay.person = "second";
+        CallLogSync.run(c, 0, replay);
+        assertFalse(CallLogSync.prefs(c).contains(LeadIndex.KEY));
     }
 
     @Test public void clockSetBackBeforeConsent() throws Exception {

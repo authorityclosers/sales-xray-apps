@@ -57,6 +57,7 @@ final class CallLogSync {
     private static final String RESUME = "resume_after_login";
     private static final String LOGOUT_PENDING = "logout_pending";
     private static final String CHANGED = "other_account_seen";
+    private static final String LOCAL_ID = "checked_provider_id";
     private static final String INSERTION = "provider_boundary";
     private static final String CLOCK = "window_clock";
     private static final String READ_FROM = "window_start";
@@ -137,7 +138,7 @@ final class CallLogSync {
             throw new IllegalStateException("other_company");
         if (!identity.equals(previous)) {
             // Retain the previous account's legacy rows locally, never migrate them to a new account.
-            edit.putString("legacy_pending:" + previous, prefs.getString(IN_APP_PENDING, "[]"))
+            edit.remove(LeadIndex.KEY).remove(LOCAL_ID).putString("legacy_pending:" + previous, prefs.getString(IN_APP_PENDING, "[]"))
                 .putString(IN_APP_PENDING, "[]").putString(IN_APP, "")
                 .remove(CONSENT_FROM).remove(PERSON).remove(LAST_SYNC).remove(LAST_LOGGED)
                 .remove(CallLogHealth.CHECKED).remove(CallLogHealth.LOGGED).remove(WorkSim.LINES).remove(WorkSim.CHOICE);
@@ -270,7 +271,7 @@ final class CallLogSync {
         SharedPreferences.Editor edit = prefs.edit().putBoolean(ON, on);
         if (!BuildConfig.DIRECT) edit.putBoolean(DISCLOSURE, on || signingOut)
             .putString("consent_origin", on || signingOut ? LeadAlerts.serverUrl(context) : "")
-            .putBoolean(RESUME, signingOut).remove(CHANGED).remove(READ_FROM);
+            .remove(LeadIndex.KEY).remove(LOCAL_ID).putBoolean(RESUME, signingOut).remove(CHANGED).remove(READ_FROM);
         if (on) {
             long now = System.currentTimeMillis();
             if (!wasOn) {
@@ -311,7 +312,10 @@ final class CallLogSync {
             WorkManager work = WorkManager.getInstance(app);
             if (BuildConfig.DIRECT) work.cancelUniqueWork(WORK);
             // The worker class tag covers periodic, immediate, per-dial and prior-version jobs.
-            else work.cancelAllWorkByTag(CallLogWorker.class.getName());
+            else {
+                work.cancelAllWorkByTag(CallLogWorker.class.getName());
+                work.cancelUniqueWork(LeadIndex.KEY);
+            }
             String scope = prefs.getString("workspace_identity", "");
             if (wasOn && !signingOut) IO.execute(() -> {
                 synchronized (LOCK) {
@@ -327,6 +331,7 @@ final class CallLogSync {
     static void restore(Context c, boolean boot) {
         synchronized (SCOPE_LOCK) {
             retirePreviousConsent(c);
+            expireIndex(c);
             if (!isOn(c)) return;
             prefs(c).edit().putString(STATE, boot ? "restarted" : "updated").commit();
             CallLogHealth.publish(c);
@@ -585,6 +590,8 @@ final class CallLogSync {
                 if (!BuildConfig.DIRECT && hasHistoryAccess(context)) AfterCallJob.restoreMissing(context);
                 Response book = source.book();
                 if (book.code != 200 || book.body == null) {
+                    if (!BuildConfig.DIRECT && (book.code == 0 || book.code == 401 || book.code >= 500))
+                        stageLocal(context, source, scope, epoch);
                     state(context, epoch, failure(book.code));
                 } else if (scope.isEmpty() || !scope.equals(CaptureRules.identity(new JSONObject(book.body)))) {
                     state(context, epoch, "other_company");
@@ -598,7 +605,7 @@ final class CallLogSync {
                                 .putLong(SINCE, boundary).putLong(SINCE_ID, -1).remove(DEEP_AT).remove(DEEP_ID)
                                 .remove(DEEP_DONE).remove(IN_APP).remove(BACKFILL_UNTIL))) return status(context);
                     }
-                    int logged = sync(context, days, source, book, scope, epoch);
+                    int logged = sync(context, days, source, book, scope, epoch, null);
                     if (logged > 0) PhoneBridge.signalActive("calls");
                     if (!active(context, scope, epoch)) return status(context);
                     if (!checkpoint(context, scope, epoch, p.edit().putLong(CallLogHealth.CHECKED, System.currentTimeMillis())))
@@ -656,7 +663,44 @@ final class CallLogSync {
         }
     }
 
-    private static int sync(Context context, int lookBackDays, CallLogSource source, Response book, String scope, long epoch) {
+    static void expireIndex(Context c) {
+        synchronized (SCOPE_LOCK) {
+            SharedPreferences p = prefs(c);
+            if (!p.contains(LeadIndex.KEY)) return;
+            try {
+                if (!LeadIndex.expired(new JSONObject(p.getString(LeadIndex.KEY, "{}")))) return;
+            } catch (JSONException invalid) { /* Discard unreadable entries too. */ }
+            p.edit().remove(LeadIndex.KEY).commit();
+        }
+    }
+
+    /** Provider changes use local matching only. A stranger cannot wake the server or the page. */
+    static boolean providerChanged(Context c, CallLogSource source) {
+        synchronized (LOCK) {
+            SharedPreferences p = prefs(c);
+            String scope;
+            long epoch;
+            synchronized (SCOPE_LOCK) {
+                if (!isOn(c) || BuildConfig.DIRECT) return false;
+                checking = source;
+                scope = p.getString("workspace_identity", "");
+                epoch = p.getLong(EPOCH, 0);
+            }
+            try { return stageLocal(c, source, scope, epoch) > 0 && active(c, scope, epoch); }
+            catch (RuntimeException unavailable) { return false; }
+            finally { synchronized (SCOPE_LOCK) { checking = null; } }
+        }
+    }
+
+    private static int stageLocal(Context c, CallLogSource source, String scope, long epoch) {
+        if (!hasHistoryAccess(c) || prefs(c).getBoolean(CHANGED, false)) return 0;
+        expireIndex(c);
+        LeadIndex local = LeadIndex.open(prefs(c), scope);
+        if (local == null || !active(c, scope, epoch)) return 0;
+        return sync(c, 0, source, new Response(200, local.snapshot.toString()), scope, epoch, local);
+    }
+
+    private static int sync(Context context, int lookBackDays, CallLogSource source, Response book, String scope, long epoch, LeadIndex local) {
         SharedPreferences prefs = prefs(context);
         if (!hasHistoryAccess(context)) return state(context, epoch, "no_access");
         Map<String, String> numbers = new HashMap<>();
@@ -685,6 +729,15 @@ final class CallLogSync {
                 String number = list.optString(i);
                 String key = CaptureRules.canonicalPhone(number);
                 if (!key.isEmpty()) numbers.putIfAbsent(key, number);
+            }
+            if (local == null && !BuildConfig.DIRECT) {
+                String cache = null;
+                try { cache = LeadIndex.build(scope, numbers.keySet(), hours); }
+                catch (Exception unavailable) { /* Online matching still works without secure storage. */ }
+                synchronized (SCOPE_LOCK) {
+                    if (!checkpoint(context, scope, epoch, prefs.edit().putString(LeadIndex.KEY, cache))) return 0;
+                    if (cache != null) LeadIndex.scheduleExpiry(context);
+                }
             }
         } catch (JSONException error) {
             return state(context, epoch, "error");
@@ -733,7 +786,12 @@ final class CallLogSync {
                     .put("account", chosen).put("id", chosen)), chosen);
                 else if (available.length() > 1) line = new WorkSim(2, line.lines, "");
             }
-            if (!checkpoint(context, scope, epoch, prefs.edit().putString(WorkSim.LINES, line.lines.toString())
+            if (local != null && "ask".equals(line.mode)) {
+                if (ready > 1 || line.lines.length() > 1)
+                    checkpoint(context, scope, epoch, prefs.edit().putBoolean(WorkSim.MULTIPLE, true));
+                return 0;
+            }
+            if (local == null && !checkpoint(context, scope, epoch, prefs.edit().putString(WorkSim.LINES, line.lines.toString())
                 .putBoolean(WorkSim.MULTIPLE, prefs.getBoolean(WorkSim.MULTIPLE, false) || ready > 1 || line.lines.length() > 1)
                 .putString(WorkSim.MODE, line.mode))) return 0;
             if ("ask".equals(line.mode)) return state(context, epoch, "choose_sim");
@@ -763,6 +821,12 @@ final class CallLogSync {
         // An explicit or repair look back stays inside the consent period.
         long from = Math.max(floor, backfill ? since : deep ? deepAt : since);
         long fromId = deep ? deepId : sinceId;
+        long observed = prefs.getLong(LOCAL_ID, 0);
+        if (local != null) {
+            source.afterId = Math.max(source.afterId, observed);
+            from = floor;
+            fromId = -1;
+        }
         long lastRow = from;
         long lastRowId = fromId;
         String sim = prefs.getString(SIM, "");
@@ -796,6 +860,7 @@ final class CallLogSync {
                 if (date < floor || date > now) continue;
                 long rowId = cursor.getLong(0);
                 if (!BuildConfig.DIRECT && rowId <= source.afterId) continue;
+                observed = Math.max(observed, rowId);
                 if (CallLogRules.afterCursor(date, rowId, newest, newestId)) { newest = date; newestId = rowId; }
                 lastRow = date;
                 lastRowId = rowId;
@@ -810,7 +875,7 @@ final class CallLogSync {
                 String key = CallLogRules.key(cursor.getString(1));
                 // A number that is not a lead's never leaves the phone. A real
                 // conversation with one is kept here to offer "Save as lead?".
-                String number = PendingCallRules.match(numbers, cursor.getString(1));
+                String number = local == null ? PendingCallRules.match(numbers, cursor.getString(1)) : local.match(cursor.getString(1));
                 if (number == null) {
                     // A row read before (a look back) was already offered as "Save as lead?" once.
                     if (date > since && !"play".equals(Permissions.store(context)) && CallLogRules.worthSaving(key, direction, cursor.getLong(3), notLeads)) {
@@ -861,7 +926,7 @@ final class CallLogSync {
         } catch (RuntimeException | JSONException error) {
             return state(context, epoch, "error");
         }
-        for (int i = 0; i < pending.length(); i++) {
+        for (int i = 0; local == null && i < pending.length(); i++) {
             JSONObject item = pending.optJSONObject(i);
             if (item != null && !sentRows.containsKey(item.optString("log_id"))) calls.add(CallLogRules.sendable(item));
         }
@@ -874,7 +939,10 @@ final class CallLogSync {
             // Preserve unreadable storage for recovery; never advance the cursor over it.
             return state(context, epoch, "error");
         }
-        if (!checkpoint(context, scope, epoch, prefs.edit().putString(outboxKey, outbox.toString()))) return state(context, epoch, "error");
+        SharedPreferences.Editor staged = prefs.edit().putString(outboxKey, outbox.toString());
+        if (rows < MAX_ROWS) staged.putLong(LOCAL_ID, observed);
+        if (!checkpoint(context, scope, epoch, staged)) return state(context, epoch, "error");
+        if (local != null) return calls.size();
         // Re-check the current authenticated lead book for EVERY replay. An old lead number or
         // another workspace's queue never leaks through a retry. Ineligible rows stay on-device.
         calls.clear();
@@ -963,7 +1031,7 @@ final class CallLogSync {
             SharedPreferences p = prefs(context);
             if (p.getLong(EPOCH, 0) == epoch && isOn(context)) {
                 SharedPreferences.Editor edit = p.edit().putString(STATE, state);
-                if ("other_company".equals(state)) edit.putBoolean(CHANGED, true);
+                if ("other_company".equals(state)) edit.putBoolean(CHANGED, true).remove(LeadIndex.KEY).remove(LOCAL_ID);
                 edit.commit();
             }
         }

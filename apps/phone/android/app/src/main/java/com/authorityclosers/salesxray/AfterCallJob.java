@@ -19,7 +19,7 @@ public class AfterCallJob extends JobService {
         Context c = getApplicationContext();
         new Thread(() -> {
             try {
-                if (!BuildConfig.DIRECT && !CallLogSync.isOn(c)) return;
+                if (!BuildConfig.DIRECT && !CallLogSync.providerChanged(c, new CallLogSource(c))) return;
                 CallLogSync.enqueue(c);
                 AfterCall.look(c, true);
             }

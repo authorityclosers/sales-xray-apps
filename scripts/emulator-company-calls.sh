@@ -51,6 +51,11 @@ journey firstStart
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 journey twoHundredLeadCallsAndOneHundredOthers
 journey twoPeopleAndSignOut
+journey localChangeAndOfflineCall
+adb reboot
+sleep 6
+wait_for_boot
+journey offlineReceiptAfterReboot
 journey clockSetBackBeforeConsent
 journey twoReadyLines
 journey removedLineStillNeedsChoice

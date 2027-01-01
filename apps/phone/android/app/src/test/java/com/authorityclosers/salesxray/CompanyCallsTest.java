@@ -106,6 +106,14 @@ public class CompanyCallsTest {
         assertFalse(PhoneBridge.sameSeller("team:a", "team:a", 1, 2));
     }
 
+    @Test public void localBookExpiresOnEitherClock() {
+        long day = 86_400_000;
+        assertTrue(LeadIndex.valid(100, day, 100, day));
+        assertFalse(LeadIndex.valid(100, day + 100, 100, 101));
+        assertFalse(LeadIndex.valid(100, 101, 100, day + 100));
+        assertFalse(LeadIndex.valid(100, 99, 100, 101));
+    }
+
     @Test public void mixedAcknowledgementKeepsAnUnresolvedLead() throws Exception {
         JSONArray batch = new JSONArray();
         for (String id : new String[]{"a", "b"}) batch.put(new JSONObject().put("log_id", id).put("started_at", "now"));
