@@ -33,6 +33,7 @@ if [ "$booted" != 1 ]; then
   echo "Trial $trial not done: boot failed"
   status=1
   kill "$emulator" 2>/dev/null || true
+  timeout 12 tail --pid="$emulator" -f /dev/null || kill -KILL "$emulator" 2>/dev/null || true
   wait "$emulator" || true
   continue
 fi
@@ -95,6 +96,7 @@ else
 fi
 gzip "$out/logcat.txt"
 timeout 10 adb emu kill >/dev/null || true
+timeout 12 tail --pid="$emulator" -f /dev/null || kill -KILL "$emulator" 2>/dev/null || true
 wait "$emulator" || true
 done
 exit "$status"
