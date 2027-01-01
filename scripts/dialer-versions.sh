@@ -11,8 +11,21 @@ curl --max-time 180 --retry 2 -fsSL https://github.com/bromite/bromite/releases/
 python3 ../../scripts/dialer-provider99.py "$out/original.apk" "$out/local.apk"
 "${tools}zipalign" -f -p 4 "$out/local.apk" "$out/aligned.apk"
 # Same ephemeral debug identity as the installed demo and its instrumentation.
-"${tools}apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey \
-  --ks-pass pass:android --key-pass pass:android --out "$out/provider.apk" "$out/aligned.apk"
+export DEMO_TOOL="${tools}apksigner"
+cat >> android/app/build.gradle <<'GRADLE'
+if (demoRun) {
+    tasks.register('prepareTestProvider', Exec) {
+        def cfg = android.signingConfigs.debug
+        environment 'DEMO_STORE', cfg.storePassword
+        environment 'DEMO_KEY', cfg.keyPassword
+        def tmp = System.getenv('RUNNER_TEMP')
+        commandLine System.getenv('DEMO_TOOL'), 'sign', '--ks', cfg.storeFile,
+            '--ks-key-alias', cfg.keyAlias, '--ks-pass', 'env:DEMO_STORE', '--key-pass', 'env:DEMO_KEY',
+            '--out', tmp + '/provider.apk', tmp + '/aligned.apk'
+    }
+}
+GRADLE
+(cd android && ./gradlew -PsxDialer -PsxDemo :app:prepareTestProvider)
 "${tools}apksigner" verify "$out/provider.apk"
 python3 - "$out" <<'PYTHON'
 from pathlib import Path
