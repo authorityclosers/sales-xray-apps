@@ -331,7 +331,16 @@ function originStore(data = {}, mirror = [], reports = 0) {
     open(name) {
       if (name === "sx-outbox") return request({
         objectStoreNames: {contains: k => k === "items"}, close() {},
-        transaction: () => ({objectStore: () => ({count: () => request(state.reports)})}),
+        transaction() {
+          const tx = {objectStore: () => ({count() {
+            const result = {result: state.reports};
+            queueMicrotask(() => result.onsuccess?.());
+            state.counting = true;
+            setImmediate(() => { state.counting = false; tx.oncomplete?.(); });
+            return result;
+          }})};
+          return tx;
+        },
       });
       if (state.denied) throw Object.assign(Error(), {name: state.denied});
       assert.equal(name, "sx-writes");
@@ -356,6 +365,7 @@ function originStore(data = {}, mirror = [], reports = 0) {
     },
     deleteDatabase(name) {
       assert.equal(name, "sx-outbox");
+      if (state.counting) throw Error("delete blocked by active count transaction");
       if (state.reports) assert.ok(Number(localStorage["sx.dialer.notice"]) & 1);
       state.reports = 0;
       return request();

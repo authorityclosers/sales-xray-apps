@@ -164,9 +164,12 @@
             const db = open.result;
             try {
               if (!db.objectStoreNames.contains("items")) return resolve(0);
-              const request = db.transaction("items").objectStore("items").count();
-              request.onsuccess = () => resolve(request.result);
-              request.onerror = () => reject(request.error);
+              // A successful count still owns a transaction. Closing the connection
+              // takes effect only once that transaction has finished.
+              const tx = db.transaction("items");
+              const request = tx.objectStore("items").count();
+              tx.oncomplete = () => resolve(request.result);
+              tx.onabort = tx.onerror = () => reject(new Error("count failed"));
             } catch (error) { reject(error); }
             finally { db.close(); }
           };
