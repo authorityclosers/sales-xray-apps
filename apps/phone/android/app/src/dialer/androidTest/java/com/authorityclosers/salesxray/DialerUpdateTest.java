@@ -592,11 +592,17 @@ public class DialerUpdateTest {
         js(PhoneBridge.delivery(SITE, oldPage, "{\"id\":\"stale\"}"));
         assertEquals("true", js("!replies.stale"));
         assertNull(LocalChoiceTest.find(test, "1 recording may not have been sent"));
-        // Each new document restores the seller's page preference before painting.
+        // Wait for the page's initial settings before using its own preference
+        // notification. A direct Android change can race the first page effect.
+        waitFor("document.body.innerText.includes('Check your internet connection')");
         String theme = queuedLegacy() ? "dark" : "light";
-        js("localStorage.setItem('sales-xray:theme','" + theme + "')");
-        test.runOnMainSync(() -> NightMode.set(activity, theme));
-        waitFor("matchMedia('(prefers-color-scheme: dark)').matches===" + queuedLegacy());
+        js("localStorage.setItem('sales-xray:theme','" + theme + "');"
+            + "window.dispatchEvent(new Event('sales-xray:theme-change'))");
+        waitFor("document.documentElement.dataset.theme==='" + theme + "'"
+            + " && matchMedia('(prefers-color-scheme: dark)').matches===" + queuedLegacy());
+        for (int i = 0; i < 100 && !theme.equals(NightMode.saved(activity)); i++) SystemClock.sleep(50);
+        assertEquals(theme, NightMode.saved(activity));
+        assertEquals(queuedLegacy(), NightMode.dark(activity));
         confirmedMember("member");
         test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
         if (!tracked) {
