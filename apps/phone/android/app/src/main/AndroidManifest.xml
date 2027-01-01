@@ -18,6 +18,12 @@
         android:roundIcon="${appRoundIcon}"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
+        <receiver android:name=".CallLogRestore" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".CaptureUndoReceiver" android:exported="false" />
         <receiver android:name=".CaptureAgainReceiver" android:exported="false" />
         <!-- The look right after a call ends: a JobScheduler content trigger of the app's own, which WorkManager's

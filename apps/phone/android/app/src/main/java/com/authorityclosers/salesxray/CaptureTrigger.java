@@ -35,6 +35,7 @@ public class CaptureTrigger extends Worker {
 
     /** A trigger queued by a build before 1.0.160 (WorkManager): it does its look once, then the job service takes over. */
     @NonNull public Result doWork() {
+        if (!BuildConfig.DIRECT) return Result.success();
         Context c = getApplicationContext();
         if (!AutoCapture.prefs(c).getBoolean("on", false)) return Result.success();
         changed(c, callEnded(getTriggeredContentUris()), "work");

@@ -154,6 +154,22 @@ final class PhoneBridge {
         }
     }
 
+    static void healthChanged(JSONObject health, String reason, String words) {
+        PhoneBridge bridge = active;
+        if (bridge == null) return;
+        bridge.main.post(() -> {
+            String url = bridge.webView.getUrl();
+            if (url == null) return;
+            Uri page = Uri.parse(url);
+            if (!"https".equals(page.getScheme()) || !HOSTS.contains(page.getHost())) return;
+            try {
+                JSONObject detail = new JSONObject(health.toString()).put("reason", reason).put("message", words);
+                bridge.webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('sx:call-log-health',{detail:JSON.parse("
+                    + JSONObject.quote(detail.toString()) + ")}))", null);
+            } catch (JSONException ignored) {}
+        });
+    }
+
     static void signalActive(String event) {
         PhoneBridge bridge = active;
         if (bridge != null) bridge.signal(event);
@@ -198,7 +214,7 @@ final class PhoneBridge {
             String id = logId;
             logReply = null;
             logId = null;
-            if (CallLogSync.hasAccess(activity) && CallLogSync.setOn(activity, true, logSim)) CallLogSync.soon(activity);
+            if (CallLogSync.hasAccess(activity)) CallLogSync.setOn(activity, true, logSim);
             reply(reply, id, CallLogSync.status(activity));
             return;
         }
@@ -583,6 +599,23 @@ final class PhoneBridge {
                     showCallCheck();
                     reply(reply, id, new JSONObject().put("opened", true));
                     break;
+                case "callLogHealth":
+                    reply(reply, id, CallLogHealth.read(activity));
+                    break;
+                case "chooseSim":
+                case "checkCallsNow": {
+                    String asked = id;
+                    String choice = args.optString("id");
+                    io.execute(() -> {
+                        if ("chooseSim".equals(method) && !CallLogSync.chooseSim(activity, choice)) {
+                            fail(reply, asked, "unknown_sim");
+                            return;
+                        }
+                        CallLogSync.run(activity);
+                        reply(reply, asked, CallLogHealth.read(activity));
+                    });
+                    break;
+                }
                 case "callLogStatus":
                     reply(reply, id, CallLogSync.status(activity));
                     break;
@@ -993,6 +1026,10 @@ final class PhoneBridge {
     /** Work calls logged by themselves (UX study item 5): call history access is asked for once. */
     private void callLogSetup(JavaScriptReplyProxy reply, String id, boolean on, String sim) {
         if (!on) {
+            if (logReply != null) {
+                fail(logReply, logId, "cancelled");
+                logReply = null;
+            }
             CallLogSync.setOn(activity, false, sim);
             reply(reply, id, CallLogSync.status(activity)); return;
         }
@@ -1002,9 +1039,18 @@ final class PhoneBridge {
                 JSONObject book = new CaptureApi(activity).book();
                 String scope = CaptureRules.identity(book);
                 if (scope.isEmpty()) { fail(reply, id, "organisation_required"); return; }
+                if (CallLogSync.isOn(activity) && !scope.equals(CallLogSync.prefs(activity).getString("workspace_identity", ""))) {
+                    fail(reply, id, "other_company");
+                    return;
+                }
+                // The company setup page already shows the disclosure and the seller's Allow action.
+                // Older direct pages still rely on this app's disclosure.
+                if (!BuildConfig.DIRECT) {
+                    main.post(() -> enableLog(reply, id, scope, sim));
+                    return;
+                }
                 main.post(() -> new androidx.appcompat.app.AlertDialog.Builder(activity)
-                    .setTitle("Log your company's lead calls")
-                    .setMessage(AutoCapture.DISCLOSURE)
+                    .setTitle("Log your company's lead calls").setMessage(AutoCapture.DISCLOSURE)
                     .setNegativeButton("Not now", (dialog, which) -> reply(reply, id, CallLogSync.status(activity)))
                     .setOnCancelListener(dialog -> reply(reply, id, CallLogSync.status(activity)))
                     .setPositiveButton("Enable call logging", (dialog, which) -> io.execute(() -> {
@@ -1012,20 +1058,29 @@ final class PhoneBridge {
                             if (!scope.equals(CaptureRules.identity(new CaptureApi(activity).book()))) {
                                 fail(reply, id, "organisation_required"); return;
                             }
-                            main.post(() -> {
-                                CallLogSync.authorize(activity, scope);
-                                if (CallLogSync.supported(activity) && !CallLogSync.hasAccess(activity)) {
-                                    logReply = reply; logId = id; logSim = sim;
-                                    ActivityCompat.requestPermissions(activity, CallLogSync.wanted(), REQUEST_LOG);
-                                } else {
-                                    if (CallLogSync.setOn(activity, true, sim)) CallLogSync.soon(activity);
-                                    reply(reply, id, CallLogSync.status(activity));
-                                }
-                            });
+                            main.post(() -> enableLog(reply, id, scope, sim));
                         } catch (Exception e) { fail(reply, id, "organisation_required"); }
                     })).show());
             } catch (Exception e) { fail(reply, id, "organisation_required"); }
         });
+    }
+
+    private void enableLog(JavaScriptReplyProxy reply, String id, String scope, String sim) {
+        if (activity.isFinishing() || activity.isDestroyed() || logReply != null) {
+            fail(reply, id, "unavailable"); return;
+        }
+        try { CallLogSync.authorize(activity, scope); }
+        catch (IllegalStateException other) { fail(reply, id, "other_company"); return; }
+        if (CallLogSync.supported(activity) && !CallLogSync.hasAccess(activity)) {
+            logReply = reply;
+            logId = id;
+            logSim = sim;
+            PermissionAsks.asked(activity, CallLogSync.wanted());
+            ActivityCompat.requestPermissions(activity, CallLogSync.wanted(), REQUEST_LOG);
+        } else {
+            CallLogSync.setOn(activity, true, sim);
+            reply(reply, id, CallLogSync.status(activity));
+        }
     }
 
     private void setWatch(JavaScriptReplyProxy reply, String id, boolean on) {
@@ -1134,7 +1189,10 @@ final class PhoneBridge {
             message.put("ok", true);
             message.put("result", result);
         } catch (JSONException ignored) {}
-        main.post(() -> proxy.postMessage(message.toString()));
+        main.post(() -> {
+            try { proxy.postMessage(message.toString()); }
+            catch (RuntimeException pageGone) { /* The next page reads durable status. */ }
+        });
     }
 
     private void fail(JavaScriptReplyProxy proxy, String id, String code) {
@@ -1144,7 +1202,10 @@ final class PhoneBridge {
             message.put("ok", false);
             message.put("error", code);
         } catch (JSONException ignored) {}
-        main.post(() -> proxy.postMessage(message.toString()));
+        main.post(() -> {
+            try { proxy.postMessage(message.toString()); }
+            catch (RuntimeException pageGone) { /* The next page reads durable status. */ }
+        });
     }
 
     private String asset(String name) {

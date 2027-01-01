@@ -137,7 +137,7 @@ final class CallTracker {
         // The page logs this call; its call-history row only times that dial.
         CallLogSync.rememberInApp(activity, number, System.currentTimeMillis());
         CallLogSync.afterDial(activity, call.optLong("startedMs"));
-        TrackedCalls.arm(activity);
+        if (BuildConfig.DIRECT) TrackedCalls.arm(activity);
         following = call.optString("appCallId");
         AfterCallJob.arm(activity);
         boolean direct = granted(activity, Manifest.permission.CALL_PHONE);
@@ -226,6 +226,7 @@ final class CallTracker {
     private void settle(JSONObject call) {
         copyHistory(call, tracked(call));
         boolean canRead = waitsForHistory(call) && canReadHistory(call);
+        if (!BuildConfig.DIRECT) copyHistory(call, tracked(call));
         if (canRead) awaitHistory(call, SystemClock.elapsedRealtime() + LOG_WAIT_MS);
         if (!call.has("confirmation")) historyUnavailable(call);
         if (!keep(call)) return;
@@ -275,6 +276,10 @@ final class CallTracker {
     }
 
     private boolean canReadHistory(JSONObject call) {
+        if (!BuildConfig.DIRECT) {
+            if (CallLogSync.isOn(activity)) CallLogSync.run(activity);
+            return false;
+        }
         if (!granted(activity, Manifest.permission.READ_CALL_LOG)) return false;
         try {
             JSONObject book = new CaptureApi(activity).book();

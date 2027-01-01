@@ -48,11 +48,27 @@ final class PendingCallRules {
 
     /** A fresh authenticated book is required for every retry, even for an old queued row. */
     static JSONArray eligible(JSONArray saved, Map<String, String> numbers) throws JSONException {
+        return eligible(saved, numbers, 0);
+    }
+
+    static String match(Map<String, String> numbers, String raw) {
+        if (raw == null || !raw.matches("[+0-9 ().-]+")) return null;
+        String number = numbers.get(CallLogRules.key(raw));
+        return number != null && CaptureRules.samePhone(number, raw) ? number : null;
+    }
+
+    static JSONArray eligible(JSONArray saved, Map<String, String> numbers, long floor) throws JSONException {
         JSONArray selected = new JSONArray();
         for (int i = 0; i < saved.length(); i++) {
             JSONObject row = saved.getJSONObject(i);
-            String number = numbers.get(CallLogRules.key(row.optString("number")));
-            if (number != null && CaptureRules.samePhone(number, row.optString("number"))) selected.put(row);
+            if (floor > 0 && CallLogRules.startedMs(row.optString("started_at")) < floor) continue;
+            String number = match(numbers, row.optString("number"));
+            if (number == null) continue;
+            JSONObject wire = new JSONObject().put("number", number);
+            for (String field : new String[] {"log_id", "started_at", "duration_seconds", "direction", "confirmation",
+                "raw_type", "in_app", "app_call_id", "lead_id", "ring_seconds"})
+                if (row.has(field)) wire.put(field, row.get(field));
+            selected.put(wire);
         }
         return selected;
     }
@@ -66,11 +82,20 @@ final class PendingCallRules {
         Set<String> pins = new HashSet<>();
         JSONArray accepted = answer.optJSONArray("tracked_ids");
         for (int i = 0; accepted != null && i < accepted.length(); i++) pins.add(accepted.getString(i));
+        Set<String> acceptedRows = new HashSet<>();
+        JSONArray refs = answer.optJSONArray("calls");
+        for (int i = 0; refs != null && i < refs.length(); i++) {
+            JSONObject ref = refs.optJSONObject(i);
+            if (ref != null && !ref.optString("event_id").isEmpty()) acceptedRows.add(ref.optString("log_id"));
+        }
         Set<String> done = new HashSet<>();
         for (int i = 0; i < sent.length(); i++) {
             JSONObject row = sent.getJSONObject(i);
             String pin = row.optString("app_call_id");
-            boolean acknowledged = pin.isEmpty() ? !row.optBoolean("in_app") || timed.contains(row.getString("log_id")) : pins.contains(pin);
+            String logId = row.getString("log_id");
+            boolean acknowledged = !pin.isEmpty() ? pins.contains(pin)
+                : row.optBoolean("in_app") ? timed.contains(logId)
+                : answer.getInt("skipped") == 0 || acceptedRows.contains(logId) || timed.contains(logId);
             if (acknowledged) done.add(key(row));
         }
         JSONArray kept = new JSONArray();

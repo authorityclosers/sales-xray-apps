@@ -1,0 +1,105 @@
+package com.authorityclosers.salesxray;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.os.Build;
+import android.provider.CallLog;
+import android.telephony.TelephonyManager;
+import java.text.DateFormat;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Read slot readiness without asking for phone state. Account ids stay in private storage.
+ * Two slots do not mean two SIMs. When more than one line is possible the seller can
+ * identify a line by making a call on it and selecting the time of that call. */
+final class WorkSim {
+    static final String LINES = "lines_v1";
+    static final String MODE = "line_mode";
+    static final String CHOICE = "line_choice";
+    final JSONArray lines;
+    final String mode;
+    final String account;
+
+    WorkSim(int ready, JSONArray lines, String choice) {
+        this.lines = lines;
+        String selected = lookup(lines, choice);
+        boolean single = ready == 1 && lines.length() <= 1;
+        mode = !selected.isEmpty() ? "chosen" : single ? "single" : "ask";
+        account = single && lines.length() == 1 ? lines.optJSONObject(0).optString("account") : selected;
+    }
+
+    static String lookup(JSONArray lines, String choice) {
+        for (int i = 0; i < lines.length(); i++) {
+            JSONObject line = lines.optJSONObject(i);
+            if (line != null && !choice.isEmpty() && choice.equals(line.optString("id"))) return line.optString("account");
+        }
+        return "";
+    }
+
+    boolean accepts(String row) {
+        if ("ask".equals(mode)) return false;
+        if (row == null || row.isEmpty()) return "single".equals(mode);
+        return !account.isEmpty() && account.equals(row);
+    }
+
+    static int ready(Context context) {
+        try {
+            TelephonyManager phone = context.getSystemService(TelephonyManager.class);
+            if (phone == null) return 0;
+            int count = Build.VERSION.SDK_INT >= 30 ? phone.getActiveModemCount() : phone.getPhoneCount();
+            if (Build.VERSION.SDK_INT < 26) return count == 1 && phone.getSimState() == TelephonyManager.SIM_STATE_READY ? 1 : 0;
+            int ready = 0;
+            for (int i = 0; i < count; i++) {
+                int state = phone.getSimState(i);
+                if (state == TelephonyManager.SIM_STATE_READY) ready++;
+                else if (state != TelephonyManager.SIM_STATE_ABSENT) return 0;
+            }
+            return ready;
+        } catch (RuntimeException unavailable) { return 0; }
+    }
+
+    static JSONArray stored(SharedPreferences prefs) {
+        try { return new JSONArray(prefs.getString(LINES, "[]")); }
+        catch (JSONException unreadable) { return new JSONArray(); }
+    }
+
+    static JSONArray labels(SharedPreferences prefs) {
+        JSONArray labels = new JSONArray(), lines = stored(prefs);
+        try {
+            for (int i = 0; i < lines.length(); i++) {
+                JSONObject line = lines.getJSONObject(i);
+                labels.put(new JSONObject().put("id", line.getString("id")).put("label", line.getString("label")));
+            }
+        } catch (JSONException ignored) { return new JSONArray(); }
+        return labels;
+    }
+
+    static WorkSim discover(SharedPreferences prefs, int ready, Cursor cursor, long floor) throws JSONException {
+        if (cursor == null) throw new JSONException("lines_unavailable");
+        Map<String, JSONObject> known = new LinkedHashMap<>();
+        JSONArray previous = stored(prefs);
+        for (int i = 0; i < previous.length(); i++) {
+            JSONObject line = previous.getJSONObject(i);
+            known.put(line.getString("account"), line);
+        }
+        DateFormat clock = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
+        while (cursor.moveToNext()) {
+            String account = cursor.getString(0);
+            long date = cursor.getLong(1);
+            if (date < floor || account == null || account.trim().isEmpty()) continue;
+            JSONObject line = known.get(account);
+            if (line == null) {
+                line = new JSONObject().put("account", account).put("id", UUID.randomUUID().toString());
+                known.put(account, line);
+            }
+            if (date > line.optLong("date")) line.put("date", date).put("label", "Last call · " + clock.format(new Date(date)));
+        }
+        return new WorkSim(ready, new JSONArray(known.values()), prefs.getString(CHOICE, ""));
+    }
+}

@@ -16,10 +16,13 @@ public class CallLogWorker extends Worker {
     @Override
     public Result doWork() {
         try {
-            AfterCall.look(getApplicationContext(), false);
-            TrackedCalls.sync(getApplicationContext());
-            String state = CallLogSync.run(getApplicationContext()).optString("state");
-            return "offline".equals(state) || "error".equals(state) ? Result.retry() : Result.success();
+            Context c = getApplicationContext();
+            String state = CallLogSync.run(c).optString("state");
+            AfterCall.look(c, false);
+            // Company dials travel only via matched provider rows in the scoped outbox.
+            if (BuildConfig.DIRECT) TrackedCalls.sync(c);
+            return "offline".equals(state) || "error".equals(state) || "server".equals(state)
+                ? Result.retry() : Result.success();
         } catch (Exception temporary) {
             return Result.retry();
         }

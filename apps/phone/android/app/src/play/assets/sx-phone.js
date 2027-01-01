@@ -32,6 +32,55 @@
     });
   }
 
+  window.SXPhone.callLogHealth = function () { return call("callLogHealth"); };
+  window.SXPhone.chooseSim = function (id) { return call("chooseSim", { id: id }); };
+  window.SXPhone.checkCallsNow = function () { return call("checkCallsNow"); };
+
+  // The account menu waits for this exact success before discarding the page.
+  // A login redirect, expired session or failed sign-out must leave logging enabled.
+  var fetchPage = window.fetch;
+  if (fetchPage) window.fetch = async function (input, init) {
+    var response = await fetchPage.apply(this, arguments);
+    var method = (init && init.method) || (input && input.method) || "GET";
+    if (response.status === 204 && method.toUpperCase() === "POST") {
+      var url = new URL(input.url || input, location.href);
+      if (url.origin === location.origin && url.pathname === "/v1/auth/logout") {
+        await Promise.race([
+          call("callLogSetup", { on: false }).catch(function () {}),
+          new Promise(function (done) { setTimeout(done, 1500); }),
+        ]);
+      }
+    }
+    return response;
+  };
+
+  // These temporary conditions share the v1 "on" state. Keep their explanation
+  // visible on the page even on phones that cannot show notifications.
+  var notice;
+  var dismissed;
+  function explain(detail) {
+    if (!detail || !detail.reason) return;
+    var show = ["offline", "server", "battery", "error", "restarted", "updated", "choose_sim"].includes(detail.reason);
+    if (dismissed !== detail.reason) dismissed = null;
+    if (notice) notice.remove();
+    if (!show || dismissed || !detail.message) return;
+    notice = document.createElement("div");
+    notice.setAttribute("role", "status");
+    notice.style.cssText = "position:fixed;z-index:2147482999;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));max-height:45vh;overflow:auto;padding:12px 16px;border-radius:16px;background:var(--lx-surface,Canvas);color:var(--lx-ink,CanvasText);font:1rem/1.45 var(--lx-font-ui,system-ui);box-shadow:0 4px 24px #0003";
+    notice.textContent = detail.message;
+    var close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Dismiss";
+    close.style.cssText = "display:block;min-height:44px;font:inherit;color:inherit;text-decoration:underline";
+    close.onclick = function () { dismissed = detail.reason; notice.remove(); };
+    notice.appendChild(close);
+    document.body.appendChild(notice);
+  }
+  window.addEventListener("sx:call-log-health", function (event) { explain(event.detail); });
+  call("callLogStatus").then(function (status) {
+    if (status.on) explain({ reason: status.state, message: status.message });
+  }).catch(function () {});
+
   // The status and navigation bars take the colours at the very top and bottom
   // of the page, whatever the site's own light or dark setting. A 1-pixel canvas
   // turns any CSS colour (oklch included) into #rrggbb; see sxPhone "bars".

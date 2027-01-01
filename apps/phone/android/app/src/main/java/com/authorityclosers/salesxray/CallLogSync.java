@@ -54,6 +54,8 @@ final class CallLogSync {
 
     static final String WORK = "sx-call-log";
     private static final String PREFS = "sx_call_log";
+    private static final String EPOCH = "consent_epoch";
+    private static final String HEARTBEAT = "/v1/sales-xray/call-ai/capture-setup/call-log-health";
     private static final String ON = "on";
     private static final String SIM = "sim";
     private static final String SIM_ALT = "sim_alt";
@@ -108,7 +110,7 @@ final class CallLogSync {
 
     private CallLogSync() {}
 
-    private static SharedPreferences prefs(Context context) {
+    static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
@@ -120,11 +122,14 @@ final class CallLogSync {
         SharedPreferences prefs = prefs(context);
         SharedPreferences.Editor edit = prefs.edit();
         String previous = prefs.getString("workspace_identity", "");
+        if (identity.isEmpty() || (prefs.getBoolean(ON, false) && !identity.equals(previous)))
+            throw new IllegalStateException("other_company");
         if (!identity.equals(previous)) {
             // Retain the previous account's legacy rows locally, never migrate them to a new account.
             edit.putString("legacy_pending:" + previous, prefs.getString(IN_APP_PENDING, "[]"))
                 .putString(IN_APP_PENDING, "[]").putString(IN_APP, "")
-                .putBoolean(ON, false).remove(CONSENT_FROM);
+                .remove(CONSENT_FROM).remove(PERSON).remove(LAST_SYNC).remove(LAST_LOGGED)
+                .remove(CallLogHealth.CHECKED).remove(CallLogHealth.LOGGED).remove(WorkSim.LINES).remove(WorkSim.CHOICE);
         }
         if (!edit.putString("workspace_identity", identity).commit())
             throw new IllegalStateException("call_identity_not_saved");
@@ -167,31 +172,78 @@ final class CallLogSync {
         SharedPreferences prefs = prefs(context);
         String chosen = sim == null ? "" : sim;
         if (on && !supported(context)) return false;
-        if (on && chosen.isEmpty() && sims(context).length() > 1) return false;
+        if (on && prefs.getString("workspace_identity", "").isEmpty()) return false;
+        boolean wasOn = prefs.getBoolean(ON, false);
+        if (!wasOn && !on) return false;
         SharedPreferences.Editor edit = prefs.edit().putBoolean(ON, on);
         if (on) {
             long now = System.currentTimeMillis();
-            if (!prefs.getBoolean(ON, false)) {
+            if (!wasOn) {
                 // The disclosure promises from now on, including the first enable.
                 edit.putLong(SINCE, now).putLong(SINCE_ID, -1).putLong(FLOOR, now)
                     .putLong(CONSENT_FROM, now).putBoolean(FLOOR_ALL, true)
+                    .remove(WorkSim.CHOICE).remove(WorkSim.LINES).remove(WorkSim.MODE)
+                    .remove(CallLogHealth.CHECKED).remove(CallLogHealth.LOGGED).remove(IN_APP)
+                    .remove(IN_APP_PENDING).remove(OUTBOX + prefs.getString("workspace_identity", ""))
                     .remove(BACKFILL_UNTIL).remove(DEEP_AT).remove(DEEP_ID).putString(STATE, "never");
             }
             if (prefs.getString(DEVICE, null) == null) edit.putString(DEVICE, UUID.randomUUID().toString());
-            edit.putString(SIM, chosen).putString(SIM_ALT, subscriptionOf(context, chosen));
-        }
-        if (!edit.commit()) return false;
-        WorkManager work = WorkManager.getInstance(context);
-        if (on) {
-            Constraints online = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
-            PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(CallLogWorker.class, 15, TimeUnit.MINUTES)
-                .setConstraints(online)
-                .build();
-            work.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, request);
+            if (BuildConfig.DIRECT && (!wasOn || !chosen.isEmpty()))
+                edit.putString(SIM, chosen).putString(SIM_ALT, subscriptionOf(context, chosen));
         } else {
-            work.cancelUniqueWork(WORK);
+            edit.putString(STATE, "off");
         }
+        long epoch = prefs.getLong(EPOCH, 0) + 1;
+        if (!edit.putLong(EPOCH, epoch).commit()) return false;
+        Context app = context.getApplicationContext();
+        if (on) {
+            schedule(app);
+            enqueue(app);
+        } else {
+            WorkManager.getInstance(app).cancelUniqueWork(WORK);
+            String scope = prefs.getString("workspace_identity", "");
+            IO.execute(() -> {
+                synchronized (LOCK) {
+                    if (prefs.getLong(EPOCH, 0) == epoch) sendOff(app, scope, new CallLogSource(app));
+                }
+            });
+        }
+        AfterCallJob.arm(app);
+        CallLogHealth.publish(app);
         return on;
+    }
+
+    static void schedule(Context c) {
+        // Run offline too, so the page and the notification can explain the delay.
+        WorkManager.getInstance(c).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE,
+            new PeriodicWorkRequest.Builder(CallLogWorker.class, 15, TimeUnit.MINUTES).build());
+        AfterCallJob.arm(c);
+    }
+
+    static void enqueue(Context c) {
+        if (!isOn(c)) return;
+        WorkManager.getInstance(c).enqueueUniqueWork(WORK + "-now", androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE,
+            new androidx.work.OneTimeWorkRequest.Builder(CallLogWorker.class).build());
+    }
+
+    static boolean chooseSim(Context c, String id) {
+        synchronized (SCOPE_LOCK) {
+            SharedPreferences p = prefs(c);
+            if (!isOn(c) || id.isEmpty()) return false;
+            SharedPreferences.Editor edit = p.edit();
+            if (BuildConfig.DIRECT) {
+                JSONArray choices = sims(c);
+                boolean valid = false;
+                for (int i = 0; i < choices.length(); i++) if (id.equals(choices.optJSONObject(i).optString("id"))) valid = true;
+                if (!valid) return false;
+                edit.putString(SIM, id).putString(SIM_ALT, subscriptionOf(c, id));
+            } else {
+                if (WorkSim.lookup(WorkSim.stored(p), id).isEmpty()) return false;
+                edit.putString(WorkSim.CHOICE, id);
+            }
+            return edit.putString(WorkSim.MODE, "chosen").putLong(EPOCH, p.getLong(EPOCH, 0) + 1)
+                .putLong(DEEP_AT, p.getLong(CONSENT_FROM, System.currentTimeMillis())).remove(DEEP_ID).commit();
+        }
     }
 
     static JSONObject status(Context context) {
@@ -204,11 +256,12 @@ final class CallLogSync {
             status.put("access", hasAccess(context));
             status.put("historyAccess", hasHistoryAccess(context));
             status.put("sims", sims(context));
-            status.put("sim", prefs.getString(SIM, ""));
+            status.put("sim", prefs.getString(BuildConfig.DIRECT ? SIM : WorkSim.CHOICE, ""));
             long last = prefs.getLong(LAST_SYNC, 0);
             status.put("lastSyncMs", last > 0 ? last : JSONObject.NULL);
             status.put("lastLogged", prefs.getInt(LAST_LOGGED, 0));
             status.put("state", prefs.getString(STATE, "never"));
+            status.put("message", CallLogHealth.message(status.optString("state")));
             status.put("fromMs", prefs.getLong(CONSENT_FROM, 0));
             String scope = prefs.getString("workspace_identity", "");
             status.put("pending", new JSONArray(prefs.getString(OUTBOX + scope, "[]")).length());
@@ -223,6 +276,7 @@ final class CallLogSync {
 
     /** The phone's SIMs that place calls, with their names (needs READ_PHONE_STATE). */
     static JSONArray sims(Context context) {
+        if (!BuildConfig.DIRECT) return WorkSim.labels(prefs(context));
         JSONArray list = new JSONArray();
         if (!granted(context, Manifest.permission.READ_PHONE_STATE)) return list;
         try {
@@ -240,7 +294,8 @@ final class CallLogSync {
                 list.put(sim);
             }
         } catch (RuntimeException | JSONException ignored) {
-            // No SIM list on this phone: every SIM counts.
+            // An incomplete list cannot establish a single SIM.
+            return new JSONArray();
         }
         return list;
     }
@@ -340,10 +395,11 @@ final class CallLogSync {
     static void soon(Context context) {
         Context app = context.getApplicationContext();
         if (!isOn(app)) return;
+        CallLogHealth.publish(app);
         long now = System.currentTimeMillis();
-        if (now - lastStart < RESUME_GAP_MS) return;
+        if (now >= lastStart && now - lastStart < RESUME_GAP_MS && "ok".equals(prefs(app).getString(STATE, "")) && hasHistoryAccess(app)) return;
         lastStart = now;
-        IO.execute(() -> run(app));
+        IO.execute(() -> { schedule(app); run(app); });
     }
 
     /** The page shows a sign-in screen: a look says whether this phone still has its session; without one nothing is read. */
@@ -365,9 +421,40 @@ final class CallLogSync {
      * days, the whole history is still read again once a day by itself (DEEP_*).
      */
     static JSONObject run(Context context, int days) {
+        return run(context, days, new CallLogSource(context));
+    }
+
+    static JSONObject run(Context context, int days, CallLogSource source) {
         synchronized (LOCK) {
-            int logged = sync(context, days);
-            if (logged > 0) PhoneBridge.signalActive("calls");
+            if (!isOn(context)) return status(context);
+            SharedPreferences p = prefs(context);
+            long epoch = p.getLong(EPOCH, 0);
+            String scope = p.getString("workspace_identity", "");
+            try {
+                Response book = source.book();
+                if (book.code != 200 || book.body == null) {
+                    state(context, failure(book.code));
+                } else if (scope.isEmpty() || !scope.equals(CaptureRules.identity(new JSONObject(book.body)))) {
+                    state(context, "other_company");
+                } else if (active(context, scope, epoch)) {
+                    int logged = sync(context, days, source, book, scope, epoch);
+                    if (logged > 0) PhoneBridge.signalActive("calls");
+                    if (!active(context, scope, epoch)) return status(context);
+                    p.edit().putLong(CallLogHealth.CHECKED, System.currentTimeMillis()).commit();
+                    String reason = p.getString(STATE, "");
+                    if (!"signed_out".equals(reason) && !"other_company".equals(reason) && !"refused".equals(reason)) {
+                        Response beat = heartbeat(context, source, scope);
+                        if (beat.code == 401 || beat.code == 403 || beat.code == 409) state(context, failure(beat.code));
+                        else if ("ok".equals(reason) && (beat.code == 0 || beat.code >= 500)) state(context, failure(beat.code));
+                    }
+                }
+            } catch (SecurityException denied) {
+                state(context, "no_access");
+            } catch (RuntimeException | JSONException unavailable) {
+                state(context, "error");
+            } finally {
+                if (active(context, scope, epoch)) CallLogHealth.publish(context);
+            }
         }
         // Lead calls that connected look for their recording (owner, 22 Oct).
         if (BuildConfig.DIRECT && RecordingQueue.look(context) > 0) {
@@ -378,31 +465,37 @@ final class CallLogSync {
         return status(context);
     }
 
-    private static boolean checkpoint(Context context, String scope, SharedPreferences.Editor edit) {
+    private static String failure(int code) {
+        if (code == 403 || code == 409) return "other_company";
+        if (code >= 500) return "server";
+        return CallLogRules.failure(code);
+    }
+
+    static void sendOff(Context c, String scope, CallLogSource source) {
+        try {
+            Response book = source.book();
+            if (!isOn(c) && !scope.isEmpty() && book.code == 200 && book.body != null
+                && scope.equals(CaptureRules.identity(new JSONObject(book.body)))) heartbeat(c, source, scope);
+        } catch (JSONException | RuntimeException unavailable) { /* Never retry an off transition under a later login. */ }
+    }
+
+    private static Response heartbeat(Context c, CallLogSource source, String scope) throws JSONException {
+        return source.post(HEARTBEAT, CallLogHealth.heartbeat(CallLogHealth.read(c), BuildConfig.VERSION_NAME).toString(), scope);
+    }
+
+    private static boolean active(Context c, String scope, long epoch) {
+        return isOn(c) && epoch == prefs(c).getLong(EPOCH, 0) && scope.equals(prefs(c).getString("workspace_identity", ""));
+    }
+
+    private static boolean checkpoint(Context context, String scope, long epoch, SharedPreferences.Editor edit) {
         synchronized (SCOPE_LOCK) {
-            if (!isOn(context) || !scope.equals(prefs(context).getString("workspace_identity", ""))) return false;
-            return edit.commit();
+            return active(context, scope, epoch) && edit.commit();
         }
     }
 
-    private static int sync(Context context, int lookBackDays) {
+    private static int sync(Context context, int lookBackDays, CallLogSource source, Response book, String scope, long epoch) {
         SharedPreferences prefs = prefs(context);
-        final String scope = prefs.getString("workspace_identity", "");
-        if (!isOn(context)) return 0;
-        if (!granted(context, Manifest.permission.READ_CALL_LOG)) return state(context, "no_access");
-        String base = LeadAlerts.serverUrl(context);
-        if (base == null) return state(context, "error");
-        String cookies;
-        try {
-            cookies = CookieManager.getInstance().getCookie(base);
-        } catch (RuntimeException error) {
-            cookies = null;
-        }
-        if (cookies == null || cookies.isEmpty()) return state(context, "signed_out");
-
-        Response book = request("GET", base + "/v1/lead-desk/phone-book", base, cookies, null);
-        // Signed out or refused: nothing is read or sent, and logging goes on once the same person is signed in here.
-        if (book.code != 200 || book.body == null) return state(context, CallLogRules.failure(book.code));
+        if (!hasHistoryAccess(context)) return state(context, "no_access");
         Map<String, String> numbers = new HashMap<>();
         String person;
         int[] workDays = new int[0];
@@ -410,11 +503,6 @@ final class CallLogSync {
         int workEnd = 24 * 60;
         try {
             JSONObject json = new JSONObject(book.body);
-            String identity = CaptureRules.identity(json);
-            if (identity.isEmpty() || !identity.equals(scope)) {
-                setOn(context, false, "");
-                return state(context, "signed_out");
-            }
             person = json.getString("person_id");
             // The team's work hours: a call outside them stays on the phone.
             JSONObject hours = json.optJSONObject("work_hours");
@@ -438,28 +526,41 @@ final class CallLogSync {
         } catch (JSONException error) {
             return state(context, "error");
         }
-        if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
+        if (!active(context, scope, epoch)) return 0;
         long now = System.currentTimeMillis();
-        if (!person.equals(prefs.getString(PERSON, person))) {
-            // Someone else signed in on this phone: their logging starts now, with no look back.
-            if (!checkpoint(context, scope, prefs.edit().putString(PERSON, person).putLong(SINCE, now).putLong(SINCE_ID, -1)
-                .putLong(FLOOR, now).putLong(CONSENT_FROM, now).putBoolean(FLOOR_ALL, true)
-                .remove(DEEP_AT).remove(DEEP_ID).remove(BACKFILL_UNTIL))) return state(context, "error");
-            return state(context, "ok");
-        }
+        if (!person.equals(prefs.getString(PERSON, person))) return state(context, "other_company");
         // Upgrade old installations to an explicit cutoff. Existing server history stays as it is.
         if (!prefs.contains(CONSENT_FROM)) {
             long cutoff = prefs.getLong(FLOOR, 0);
             if (cutoff <= 0) cutoff = now;
-            if (!checkpoint(context, scope, prefs.edit().putLong(CONSENT_FROM, cutoff).putLong(FLOOR, cutoff)
+            if (!checkpoint(context, scope, epoch, prefs.edit().putLong(CONSENT_FROM, cutoff).putLong(FLOOR, cutoff)
                 .putLong(SINCE, Math.max(cutoff, prefs.getLong(SINCE, cutoff)))
                 .remove(BACKFILL_UNTIL).remove(DEEP_AT).remove(DEEP_ID))) return state(context, "error");
         }
-        if (!checkpoint(context, scope, prefs.edit().putString(PERSON, person))) return state(context, "error");
+        if (!checkpoint(context, scope, epoch, prefs.edit().putString(PERSON, person))) return state(context, "error");
 
         long since = prefs.getLong(SINCE, now);
         long sinceId = prefs.getLong(SINCE_ID, -1);
         long floor = prefs.getLong(CONSENT_FROM, now);
+        if (floor <= 0) return state(context, "error");
+        WorkSim line;
+        try (Cursor accounts = source.lines(floor)) {
+            line = WorkSim.discover(prefs, source.ready(), accounts, floor);
+            if (BuildConfig.DIRECT) {
+                JSONArray available = sims(context);
+                String chosen = prefs.getString(SIM, "");
+                boolean valid = false;
+                for (int i = 0; i < available.length(); i++)
+                    if (chosen.equals(available.optJSONObject(i).optString("id"))) valid = true;
+                if (!chosen.isEmpty() && !valid) return state(context, "choose_sim");
+                if (valid) line = new WorkSim(2, new JSONArray().put(new JSONObject()
+                    .put("account", chosen).put("id", chosen)), chosen);
+                else if (available.length() > 1) line = new WorkSim(2, line.lines, "");
+            }
+            if (!checkpoint(context, scope, epoch, prefs.edit().putString(WorkSim.LINES, line.lines.toString())
+                .putString(WorkSim.MODE, line.mode))) return 0;
+            if ("ask".equals(line.mode)) return state(context, "choose_sim");
+        } catch (JSONException unreadable) { return state(context, "error"); }
         long until = prefs.getLong(BACKFILL_UNTIL, 0);
         boolean backfill = until > 0 && since < until;
         long deepAt = prefs.getLong(DEEP_AT, -1);
@@ -508,22 +609,12 @@ final class CallLogSync {
             CallLog.Calls.TYPE,
             CallLog.Calls.PHONE_ACCOUNT_ID,
         };
-        try (
-            Cursor cursor = context
-                .getContentResolver()
-                .query(
-                    CallLog.Calls.CONTENT_URI,
-                    columns,
-                    CallLog.Calls.DATE + " >= ? AND (" + CallLog.Calls.DATE + " > ? OR (" +
-                        CallLog.Calls.DATE + " = ? AND " + CallLog.Calls._ID + " > ?))",
-                    new String[] { String.valueOf(floor), String.valueOf(from), String.valueOf(from), String.valueOf(fromId) },
-                    CallLog.Calls.DATE + " ASC, " + CallLog.Calls._ID + " ASC"
-                )
-        ) {
+        try (Cursor cursor = source.history(columns, floor, from, fromId)) {
             if (cursor == null) return state(context, "error");
             while (rows < MAX_ROWS && cursor.moveToNext()) {
                 rows++;
                 long date = cursor.getLong(2);
+                if (date < floor || date > now) continue;
                 long rowId = cursor.getLong(0);
                 if (CallLogRules.afterCursor(date, rowId, newest, newestId)) { newest = date; newestId = rowId; }
                 lastRow = date;
@@ -533,12 +624,11 @@ final class CallLogSync {
                 if (direction == null) continue;
                 if (!CallLogRules.inWorkHours(date, workDays, workStart, workEnd)) continue;
                 String account = cursor.isNull(5) ? "" : cursor.getString(5);
-                if (!CallLogRules.onWorkSim(account, sim, alt)) continue;
+                if (BuildConfig.DIRECT && !sim.isEmpty() ? !CallLogRules.onWorkSim(account, sim, alt) : !line.accepts(account)) continue;
                 String key = CallLogRules.key(cursor.getString(1));
                 // A number that is not a lead's never leaves the phone. A real
                 // conversation with one is kept here to offer "Save as lead?".
-                String number = key.length() >= 6 ? numbers.get(key) : null;
-                if (number != null && !CaptureRules.samePhone(cursor.getString(1), number)) number = null;
+                String number = PendingCallRules.match(numbers, cursor.getString(1));
                 if (number == null) {
                     // A row read before (a look back) was already offered as "Save as lead?" once.
                     if (date > since && !"play".equals(Permissions.store(context)) && CallLogRules.worthSaving(key, direction, cursor.getLong(3), notLeads)) {
@@ -592,12 +682,12 @@ final class CallLogSync {
             // Preserve unreadable storage for recovery; never advance the cursor over it.
             return state(context, "error");
         }
-        if (!checkpoint(context, scope, prefs.edit().putString(outboxKey, outbox.toString()))) return state(context, "error");
+        if (!checkpoint(context, scope, epoch, prefs.edit().putString(outboxKey, outbox.toString()))) return state(context, "error");
         // Re-check the current authenticated lead book for EVERY replay. An old lead number or
         // another workspace's queue never leaks through a retry. Ineligible rows stay on-device.
         calls.clear();
         try {
-            JSONArray eligible = PendingCallRules.eligible(outbox, numbers);
+            JSONArray eligible = PendingCallRules.eligible(outbox, numbers, floor);
             for (int i = 0; i < eligible.length(); i++) {
                 JSONObject row = eligible.getJSONObject(i);
                 calls.add(row);
@@ -619,11 +709,12 @@ final class CallLogSync {
                 body.put("device_id", device).put("calls", batch);
                 if (backfill) body.put("backfill", true);
             } catch (JSONException error) { return state(context, "error"); }
-            if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
-            Response sent = request("POST", base + "/v1/lead-desk/phone-log", base, cookies, body.toString(), scope);
-            if (sent.code != 200 || sent.body == null) return state(context, CallLogRules.failure(sent.code));
+            if (!active(context, scope, epoch)) return 0;
+            if (!hasHistoryAccess(context)) return state(context, "no_access");
+            Response sent = source.post("/v1/lead-desk/phone-log", body.toString(), scope);
+            if (sent.code != 200 || sent.body == null) return state(context, failure(sent.code));
             try {
-                if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
+                if (!active(context, scope, epoch)) return 0;
                 JSONObject answer = new JSONObject(sent.body);
                 if (!PendingCallRules.complete(answer, batch.length())) return state(context, "error");
                 logged += answer.getInt("logged");
@@ -633,10 +724,12 @@ final class CallLogSync {
                     if (now - call.optLong("startedMs") <= CallLogRules.QUEUE_KEEP_MS) waiting.add(call);
                 }
                 synchronized (SCOPE_LOCK) {
-                    if (!isOn(context) || !scope.equals(prefs.getString("workspace_identity", ""))) return state(context, "signed_out");
+                    if (!active(context, scope, epoch)) return 0;
                     if (BuildConfig.DIRECT) RecordingQueue.add(context, waiting);
                     outbox = PendingCallRules.acknowledge(outbox, batch, answer);
-                    if (!checkpoint(context, scope, prefs.edit().putString(outboxKey, outbox.toString()))) return state(context, "error");
+                    SharedPreferences.Editor saved = prefs.edit().putString(outboxKey, outbox.toString());
+                    if (answer.optInt("logged") > 0) saved.putLong(CallLogHealth.LOGGED, System.currentTimeMillis());
+                    if (!checkpoint(context, scope, epoch, saved)) return state(context, "error");
                 }
             } catch (JSONException invalid) {
                 return state(context, "error");
@@ -651,7 +744,7 @@ final class CallLogSync {
             .putString(REPAIR_VERSION, version)
             .putLong(LAST_SYNC, now)
             .putInt(LAST_LOGGED, logged)
-            .putString(STATE, "ok");
+            .putString(STATE, CallLogHealth.limited(context) ? "battery" : "ok");
         // The first read reached its end (or the history did): it never runs again.
         if (until > 0 && (newest >= until || rows < MAX_ROWS)) done.remove(BACKFILL_UNTIL).putBoolean(BACKFILLED, true);
         if (!deep && rows < MAX_ROWS && newest > floor) {
@@ -666,7 +759,8 @@ final class CallLogSync {
         } else if (deepAt >= 0 && !CallLogRules.afterCursor(since, sinceId, deepAt, deepId)) {
             done.remove(DEEP_AT).remove(DEEP_ID).putLong(DEEP_DONE, now);
         }
-        if (!checkpoint(context, scope, done)) return state(context, "error");
+        if (!checkpoint(context, scope, epoch, done)) return state(context, "error");
+        if (rows == MAX_ROWS) enqueue(context);
         return logged;
     }
 
@@ -675,7 +769,7 @@ final class CallLogSync {
         return 0;
     }
 
-    private static final class Response {
+    static final class Response {
 
         final int code;
         final String body;
@@ -687,10 +781,7 @@ final class CallLogSync {
     }
 
     /** A JSON request on the seller's session (the web view's cookies), as the page would send it. */
-    private static Response request(String method, String address, String origin, String cookies, String body) {
-        return request(method, address, origin, cookies, body, null);
-    }
-    private static Response request(String method, String address, String origin, String cookies, String body, String identity) {
+    static Response request(String method, String address, String origin, String cookies, String body, String identity) {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(address).openConnection();

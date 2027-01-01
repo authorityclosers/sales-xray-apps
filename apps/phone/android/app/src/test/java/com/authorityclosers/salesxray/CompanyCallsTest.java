@@ -1,0 +1,81 @@
+package com.authorityclosers.salesxray;
+
+import static org.junit.Assert.*;
+import java.util.Collections;
+import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+
+public class CompanyCallsTest {
+    @Test public void onlyAConfirmedSingleLineNeedsNoChoice() throws Exception {
+        JSONArray lines = new JSONArray().put(new JSONObject().put("id", "first").put("account", "a"));
+        WorkSim single = new WorkSim(1, lines, "");
+        assertEquals("single", single.mode);
+        assertTrue(single.accepts("a"));
+        assertFalse(single.accepts("b"));
+        for (int slots : new int[]{0, 2}) {
+            WorkSim unknown = new WorkSim(slots, lines, "");
+            assertEquals("ask", unknown.mode);
+            assertFalse(unknown.accepts(null));
+            assertFalse(unknown.accepts("a"));
+        }
+        lines.put(new JSONObject().put("id", "second").put("account", "b"));
+        assertEquals("ask", new WorkSim(1, lines, "missing").mode);
+        WorkSim chosen = new WorkSim(2, lines, "second");
+        assertEquals("chosen", chosen.mode);
+        assertTrue(chosen.accepts("b"));
+        assertFalse(chosen.accepts("a"));
+        assertFalse(chosen.accepts(""));
+    }
+
+    @Test public void stateAndHeartbeatStayInsideTheContract() throws Exception {
+        assertEquals("unsupported", CallLogHealth.state(false, false, false, ""));
+        assertEquals("off", CallLogHealth.state(true, false, false, ""));
+        assertEquals("paused_permission", CallLogHealth.state(true, true, false, "ok"));
+        assertEquals("paused_signed_out", CallLogHealth.state(true, true, true, "signed_out"));
+        assertEquals("paused_other_company", CallLogHealth.state(true, true, true, "other_company"));
+        for (String reason : new String[]{"offline", "server", "battery", "restarted", "updated", "choose_sim"}) {
+            assertEquals("on", CallLogHealth.state(true, true, true, reason));
+            assertFalse(CallLogHealth.message(reason).isEmpty());
+        }
+        JSONObject health = new JSONObject().put("v", 1).put("state", "on").put("lastCheckedAt", JSONObject.NULL)
+            .put("waiting", 3).put("sims", new JSONArray().put("private")).put("lastLoggedAt", 3);
+        JSONObject body = CallLogHealth.heartbeat(health, "1.2.3");
+        assertEquals(4, body.length());
+        assertEquals("on", body.getString("state"));
+        assertTrue(body.isNull("lastCheckedAt"));
+        assertEquals(3, body.getInt("waiting"));
+        assertEquals("1.2.3", body.getString("appVersion"));
+    }
+
+    @Test public void strangerSuffixCollisionAndOldCallsNeverReachTheWire() throws Exception {
+        String digits = "5".repeat(10);
+        String lead = "+91" + digits;
+        Map<String, String> book = Collections.singletonMap(digits, lead);
+        assertNull(PendingCallRules.match(book, "+44" + digits));
+        assertNull(PendingCallRules.match(book, "sip:" + digits));
+        assertNull(PendingCallRules.match(book, null));
+        assertEquals(lead, PendingCallRules.match(book, digits));
+        JSONArray rows = new JSONArray();
+        for (int n = 0; n < 3; n++) rows.put(new JSONObject().put("number", n == 2 ? "+44" + digits : digits)
+            .put("started_at", CallLogRules.iso(1000 + n)).put("log_id", "row" + n)
+            .put("account", "local").put("note", "local"));
+        JSONArray wire = PendingCallRules.eligible(rows, book, 1001);
+        assertEquals(1, wire.length());
+        assertEquals("row1", wire.getJSONObject(0).getString("log_id"));
+        assertEquals(lead, wire.getJSONObject(0).getString("number"));
+        assertEquals(3, wire.getJSONObject(0).length());
+        assertEquals(0, PendingCallRules.eligible(rows, Collections.emptyMap(), 1001).length());
+    }
+
+    @Test public void mixedAcknowledgementKeepsAnUnresolvedLead() throws Exception {
+        JSONArray batch = new JSONArray();
+        for (String id : new String[]{"a", "b"}) batch.put(new JSONObject().put("log_id", id).put("started_at", "now"));
+        JSONObject answer = new JSONObject().put("logged", 1).put("already", 0).put("skipped", 1)
+            .put("calls", new JSONArray().put(new JSONObject().put("log_id", "b").put("event_id", "accepted")));
+        JSONArray remaining = PendingCallRules.acknowledge(batch, batch, answer);
+        assertEquals(1, remaining.length());
+        assertEquals("a", remaining.getJSONObject(0).getString("log_id"));
+    }
+}

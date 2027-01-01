@@ -1,0 +1,44 @@
+package com.authorityclosers.salesxray;
+
+import android.content.Context;
+import android.database.Cursor;
+import android.provider.CallLog;
+import android.webkit.CookieManager;
+
+/** One check uses one origin and one session, with an identity guard on every write. */
+class CallLogSource {
+    final Context context;
+    private String base;
+    private String cookies;
+
+    CallLogSource(Context context) { this.context = context; }
+
+    int ready() { return WorkSim.ready(context); }
+
+    Cursor lines(long floor) {
+        return context.getContentResolver().query(CallLog.Calls.CONTENT_URI,
+            new String[] {CallLog.Calls.PHONE_ACCOUNT_ID, CallLog.Calls.DATE},
+            CallLog.Calls.DATE + " >= ?", new String[] {String.valueOf(floor)}, null);
+    }
+
+    Cursor history(String[] columns, long floor, long from, long id) {
+        return context.getContentResolver().query(CallLog.Calls.CONTENT_URI, columns,
+            CallLog.Calls.DATE + " >= ? AND (" + CallLog.Calls.DATE + " > ? OR (" +
+                CallLog.Calls.DATE + " = ? AND " + CallLog.Calls._ID + " > ?))",
+            new String[] {String.valueOf(floor), String.valueOf(from), String.valueOf(from), String.valueOf(id)},
+            CallLog.Calls.DATE + " ASC, " + CallLog.Calls._ID + " ASC");
+    }
+
+    CallLogSync.Response book() {
+        base = LeadAlerts.serverUrl(context);
+        if (base == null) return new CallLogSync.Response(0, null);
+        cookies = CookieManager.getInstance().getCookie(base);
+        if (cookies == null || cookies.isEmpty()) return new CallLogSync.Response(401, null);
+        return CallLogSync.request("GET", base + "/v1/lead-desk/phone-book", base, cookies, null, null);
+    }
+
+    CallLogSync.Response post(String path, String body, String scope) {
+        if (!cookies.equals(CookieManager.getInstance().getCookie(base))) return new CallLogSync.Response(409, null);
+        return CallLogSync.request("POST", base + path, base, cookies, body, scope);
+    }
+}

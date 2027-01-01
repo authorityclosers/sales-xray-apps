@@ -286,11 +286,10 @@ final class CallLogRules {
     }
 
     /**
-     * True when the row is on the work SIM. An empty work SIM means every SIM; a
-     * row that names no SIM is kept (it can only be a lead's number anyway).
+     * A selected line requires positive evidence. A verified single line is handled separately.
      */
     static boolean onWorkSim(String account, String sim, String alt) {
-        if (sim == null || sim.isEmpty() || account == null || account.isEmpty()) return true;
+        if (sim == null || sim.isEmpty() || account == null || account.isEmpty()) return false;
         return account.equals(sim) || (alt != null && !alt.isEmpty() && account.equals(alt));
     }
 

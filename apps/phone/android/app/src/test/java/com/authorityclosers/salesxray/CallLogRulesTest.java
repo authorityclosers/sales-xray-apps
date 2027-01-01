@@ -106,14 +106,14 @@ public class CallLogRulesTest {
 
     @Test
     public void onlyTheWorkSimCounts() {
-        assertTrue(CallLogRules.onWorkSim("8991-2", "", ""));
+        assertFalse(CallLogRules.onWorkSim("8991-2", "", ""));
         assertTrue(CallLogRules.onWorkSim("8991-2", "8991-2", "3"));
         assertTrue(CallLogRules.onWorkSim("3", "8991-2", "3"));
         assertFalse(CallLogRules.onWorkSim("8991-1", "8991-2", "3"));
         assertFalse(CallLogRules.onWorkSim("1", "8991-2", ""));
-        // A row that names no SIM is kept: it is a lead's number either way.
-        assertTrue(CallLogRules.onWorkSim("", "8991-2", "3"));
-        assertTrue(CallLogRules.onWorkSim(null, "8991-2", "3"));
+        // An unknown account cannot prove this was the selected SIM.
+        assertFalse(CallLogRules.onWorkSim("", "8991-2", "3"));
+        assertFalse(CallLogRules.onWorkSim(null, "8991-2", "3"));
     }
 
     @Test

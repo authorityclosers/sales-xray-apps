@@ -207,6 +207,7 @@ final class TrackedCalls {
     }
     /** Recover without a live Activity. The authenticated lead book is checked on-device for every retry. */
     static void sync(Context c) throws Exception {
+        if (!BuildConfig.DIRECT) return;
         JSONArray rows;
         synchronized (LOCK) { rows = read(c); }
         if (rows.length() == 0) return;
@@ -249,6 +250,8 @@ final class TrackedCalls {
     }
     /** The Activity and the worker use the same provider window and ownership rules. */
     static JSONObject readHistory(Context c, JSONObject pin) throws JSONException {
+        // Company history is read only by CallLogSync after the book, consent and line checks.
+        if (!BuildConfig.DIRECT) return null;
         if (ContextCompat.checkSelfPermission(c, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) return null;
         String scope = pin.optString("identity");
         String appId = pin.optString("appCallId");
