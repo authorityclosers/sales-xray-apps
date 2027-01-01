@@ -18,7 +18,7 @@ public class CallLogWorker extends Worker {
         try {
             Context c = getApplicationContext();
             String state = CallLogSync.run(c).optString("state");
-            AfterCall.look(c, false);
+            if (BuildConfig.DIRECT || CallLogSync.isOn(c)) AfterCall.look(c, false);
             // Company dials travel only via matched provider rows in the scoped outbox.
             if (BuildConfig.DIRECT) TrackedCalls.sync(c);
             return "offline".equals(state) || "error".equals(state) || "server".equals(state)

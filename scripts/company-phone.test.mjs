@@ -37,6 +37,14 @@ test("company bridge starts without scanning and forwards the three history call
   assert.deepEqual(messages[2].args, { id: "line" });
 });
 
+test("settings explicitly switches off without a setup request on load", async () => {
+  const { window, messages } = page();
+  assert.deepEqual(messages.map(m => m.method), ["callLogStatus"]);
+  await window.SXPhone.callLogSetup({ on: false });
+  assert.equal(messages[1].method, "callLogSetup");
+  assert.deepEqual(messages[1].args, { on: false });
+});
+
 test("only the confirmed same-origin sign-out switches off", async () => {
   const { window, messages } = page();
   const path = "/v1/auth/logout";

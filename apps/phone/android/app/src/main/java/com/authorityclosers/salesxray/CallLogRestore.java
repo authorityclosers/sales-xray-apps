@@ -13,11 +13,7 @@ public final class CallLogRestore extends BroadcastReceiver {
         new Thread(() -> {
             try {
                 if (!BuildConfig.DIRECT) RecordingFolder.releaseOldGrants(c);
-                if (!CallLogSync.isOn(c)) return;
-                CallLogSync.prefs(c).edit().putString("state", boot ? "restarted" : "updated").commit();
-                CallLogHealth.publish(c);
-                CallLogSync.schedule(c);
-                CallLogSync.enqueue(c);
+                CallLogSync.restore(c, boot);
             } finally { result.finish(); }
         }, "call-log-restore").start();
     }

@@ -19,6 +19,7 @@ public class AfterCallJob extends JobService {
         Context c = getApplicationContext();
         new Thread(() -> {
             try {
+                if (!BuildConfig.DIRECT && !CallLogSync.isOn(c)) return;
                 CallLogSync.enqueue(c);
                 AfterCall.look(c, true);
             }
@@ -34,11 +35,14 @@ public class AfterCallJob extends JobService {
     @Override public boolean onStopJob(JobParameters params) { return false; }
 
     /** Watch while logging is enabled or a dial is awaiting its outcome. */
-    static void arm(Context c) {
+    static synchronized void arm(Context c) {
         JobScheduler jobs = c.getSystemService(JobScheduler.class);
         if (jobs == null) return;
         try {
-            if (!CallLogSync.isOn(c) && !AfterCallRules.waits(TrackedCalls.all(c), System.currentTimeMillis())) { jobs.cancel(JOB_ID); return; }
+            if (!CallLogSync.isOn(c) && (!BuildConfig.DIRECT || !AfterCallRules.waits(TrackedCalls.all(c), System.currentTimeMillis()))) {
+                jobs.cancel(JOB_ID);
+                return;
+            }
             jobs.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(c, AfterCallJob.class))
                 .addTriggerContentUri(new JobInfo.TriggerContentUri(CallLog.Calls.CONTENT_URI, JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
                 .setTriggerContentUpdateDelay(CaptureTrigger.UPDATE_DELAY_MS)

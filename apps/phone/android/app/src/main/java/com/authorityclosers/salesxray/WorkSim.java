@@ -77,7 +77,8 @@ final class WorkSim {
         return labels;
     }
 
-    static WorkSim discover(SharedPreferences prefs, int ready, Cursor cursor, long floor) throws JSONException {
+    static WorkSim discover(SharedPreferences prefs, int ready, Cursor cursor, long floor,
+                            android.os.CancellationSignal cancellation) throws JSONException {
         if (cursor == null) throw new JSONException("lines_unavailable");
         Map<String, JSONObject> known = new LinkedHashMap<>();
         JSONArray previous = stored(prefs);
@@ -85,7 +86,8 @@ final class WorkSim {
             JSONObject line = previous.getJSONObject(i);
             known.put(line.getString("account"), line);
         }
-        while (cursor.moveToNext()) {
+        while (!cancellation.isCanceled() && cursor.moveToNext()) {
+            cancellation.throwIfCanceled();
             String account = cursor.getString(0);
             long date = cursor.getLong(1);
             if (date < floor || account == null || account.trim().isEmpty()) continue;

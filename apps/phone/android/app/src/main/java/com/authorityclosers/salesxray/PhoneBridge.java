@@ -262,7 +262,7 @@ final class PhoneBridge {
             if (!BuildConfig.DIRECT && (method.startsWith("autoCapture") || method.startsWith("captureHealth")
                 || method.startsWith("record") || method.startsWith("callRecorder")
                 || Arrays.asList("requestAccess", "pickRecordingsFolder", "openAllFiles", "list", "read", "setWatch",
-                    "checkRecording", "pendingRecordings", "findOldRecordings", "consumeLaunch").contains(method))) {
+                    "callCheck", "checkRecording", "pendingRecordings", "findOldRecordings", "consumeLaunch").contains(method))) {
                 fail(reply, id, "unavailable");
                 return;
             }

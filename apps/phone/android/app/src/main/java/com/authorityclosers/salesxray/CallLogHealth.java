@@ -92,7 +92,7 @@ final class CallLogHealth {
         NotificationManager manager = c.getSystemService(NotificationManager.class);
         if (manager == null) return;
         if (text.isEmpty()) {
-            if (p.contains(NOTICE)) {
+            if ("off".equals(reason) || p.contains(NOTICE)) {
                 manager.cancel(ID);
                 p.edit().remove(NOTICE).apply();
             }

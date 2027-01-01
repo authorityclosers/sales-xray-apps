@@ -255,7 +255,7 @@ final class CallTracker {
         put(call, "recordingMissing", missing == null ? JSONObject.NULL : missing);
         put(call, "final", true);
         if (!keep(call)) return;
-        if ("call_log".equals(call.optString("confirmation"))) TrackedCalls.afterCall(activity, call.optString("appCallId"));
+        if (BuildConfig.DIRECT && "call_log".equals(call.optString("confirmation"))) TrackedCalls.afterCall(activity, call.optString("appCallId"));
         synchronized (this) {
             finishing = false;
         }

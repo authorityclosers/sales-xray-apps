@@ -51,3 +51,12 @@ wait_for_boot
 journey revoked
 adb shell pm grant "$package" android.permission.READ_CALL_LOG
 journey restored
+journey settingsOff
+journey staysOff
+adb install -r "$outputs/play/debug/app-play-debug.apk"
+sleep 8
+journey staysOff
+adb reboot
+sleep 6
+wait_for_boot
+journey staysOff

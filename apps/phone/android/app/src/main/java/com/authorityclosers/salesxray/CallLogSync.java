@@ -106,6 +106,8 @@ final class CallLogSync {
     /** Short storage transactions only: never held across HTTP or a call-log scan. */
     private static final Object SCOPE_LOCK = new Object();
     private static volatile long lastStart;
+    // Only the serialized check owns a source. Off cancels it without waiting for LOCK.
+    private static CallLogSource checking;
 
     private CallLogSync() {}
 
@@ -198,6 +200,12 @@ final class CallLogSync {
                 edit.putString(SIM, chosen).putString(SIM_ALT, subscriptionOf(context, chosen));
         } else {
             edit.putString(STATE, "off");
+            if (!BuildConfig.DIRECT) {
+                edit.remove(OUTBOX + prefs.getString("workspace_identity", "")).remove(IN_APP_PENDING)
+                    .remove(IN_APP).remove(WorkSim.CHOICE).remove(WorkSim.LINES).remove(WorkSim.MODE)
+                    .remove(CONSENT_FROM).remove(DEEP_AT).remove(DEEP_ID);
+                if (checking != null) checking.cancel();
+            }
         }
         long epoch = prefs.getLong(EPOCH, 0) + 1;
         if (!edit.putLong(EPOCH, epoch).commit()) return false;
@@ -206,7 +214,10 @@ final class CallLogSync {
             schedule(app);
             enqueue(app);
         } else {
-            WorkManager.getInstance(app).cancelUniqueWork(WORK);
+            WorkManager work = WorkManager.getInstance(app);
+            if (BuildConfig.DIRECT) work.cancelUniqueWork(WORK);
+            // The worker class tag covers periodic, immediate, per-dial and prior-version jobs.
+            else work.cancelAllWorkByTag(CallLogWorker.class.getName());
             String scope = prefs.getString("workspace_identity", "");
             IO.execute(() -> {
                 synchronized (LOCK) {
@@ -219,7 +230,23 @@ final class CallLogSync {
         return on;
     }
 
+    static void restore(Context c, boolean boot) {
+        synchronized (SCOPE_LOCK) {
+            if (!isOn(c)) return;
+            prefs(c).edit().putString(STATE, boot ? "restarted" : "updated").commit();
+            CallLogHealth.publish(c);
+            scheduleLocked(c);
+            enqueue(c);
+        }
+    }
+
     static void schedule(Context c) {
+        synchronized (SCOPE_LOCK) {
+            if (isOn(c)) scheduleLocked(c);
+        }
+    }
+
+    private static void scheduleLocked(Context c) {
         // Run offline too, so the page and the notification can explain the delay.
         WorkManager.getInstance(c).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE,
             new PeriodicWorkRequest.Builder(CallLogWorker.class, 15, TimeUnit.MINUTES).build());
@@ -227,9 +254,11 @@ final class CallLogSync {
     }
 
     static void enqueue(Context c) {
-        if (!isOn(c)) return;
-        WorkManager.getInstance(c).enqueueUniqueWork(WORK + "-now", androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE,
-            new androidx.work.OneTimeWorkRequest.Builder(CallLogWorker.class).build());
+        synchronized (SCOPE_LOCK) {
+            if (!isOn(c)) return;
+            WorkManager.getInstance(c).enqueueUniqueWork(WORK + "-now", androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE,
+                new androidx.work.OneTimeWorkRequest.Builder(CallLogWorker.class).build());
+        }
     }
 
     static boolean chooseSim(Context c, String id) {
@@ -381,6 +410,7 @@ final class CallLogSync {
     static void rememberInApp(Context context, String number, long startedMs) {
         synchronized (SCOPE_LOCK) {
             SharedPreferences prefs = prefs(context);
+            if (!BuildConfig.DIRECT && !isOn(context)) return;
             String line = CallLogRules.inAppLine(number, startedMs);
             if (!prefs.edit().putString(IN_APP, CallLogRules.keepInApp(prefs.getString(IN_APP, ""), line, System.currentTimeMillis())).commit())
                 throw new IllegalStateException("call_pin_not_saved");
@@ -389,12 +419,14 @@ final class CallLogSync {
 
     /** A delayed, persistent catch-up scheduled BEFORE dialing, with no foreground service. */
     static void afterDial(Context context, long started) {
-        if (!isOn(context)) return;
-        WorkManager.getInstance(context).enqueueUniqueWork("sx-call-log-after:" + started,
-            androidx.work.ExistingWorkPolicy.KEEP,
-            new androidx.work.OneTimeWorkRequest.Builder(CallLogWorker.class)
-                .setInitialDelay(1, TimeUnit.MINUTES)
-                .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build());
+        synchronized (SCOPE_LOCK) {
+            if (!isOn(context)) return;
+            WorkManager.getInstance(context).enqueueUniqueWork("sx-call-log-after:" + started,
+                androidx.work.ExistingWorkPolicy.KEEP,
+                new androidx.work.OneTimeWorkRequest.Builder(CallLogWorker.class)
+                    .setInitialDelay(1, TimeUnit.MINUTES)
+                    .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build());
+        }
     }
 
     /** Soon after the app opens, at most once a minute, off the main thread. */
@@ -432,10 +464,15 @@ final class CallLogSync {
 
     static JSONObject run(Context context, int days, CallLogSource source) {
         synchronized (LOCK) {
-            if (!isOn(context)) return status(context);
             SharedPreferences p = prefs(context);
-            long epoch = p.getLong(EPOCH, 0);
-            String scope = p.getString("workspace_identity", "");
+            long epoch;
+            String scope;
+            synchronized (SCOPE_LOCK) {
+                if (!isOn(context)) return status(context);
+                epoch = p.getLong(EPOCH, 0);
+                scope = p.getString("workspace_identity", "");
+                checking = source;
+            }
             try {
                 Response book = source.book();
                 if (book.code != 200 || book.body == null) {
@@ -460,6 +497,7 @@ final class CallLogSync {
             } catch (RuntimeException | JSONException unavailable) {
                 state(context, epoch, "error");
             } finally {
+                synchronized (SCOPE_LOCK) { checking = null; }
                 if (active(context, scope, epoch)) CallLogHealth.publish(context);
             }
         }
@@ -552,7 +590,7 @@ final class CallLogSync {
         if (floor <= 0) return state(context, epoch, "error");
         WorkSim line;
         try (Cursor accounts = source.lines(floor)) {
-            line = WorkSim.discover(prefs, source.ready(), accounts, floor);
+            line = WorkSim.discover(prefs, source.ready(), accounts, floor, source.cancellation);
             if (BuildConfig.DIRECT) {
                 JSONArray available = sims(context);
                 String chosen = prefs.getString(SIM, "");
@@ -616,9 +654,11 @@ final class CallLogSync {
             CallLog.Calls.TYPE,
             CallLog.Calls.PHONE_ACCOUNT_ID,
         };
+        if (!active(context, scope, epoch)) return 0;
         try (Cursor cursor = source.history(columns, floor, from, fromId)) {
             if (cursor == null) return state(context, epoch, "error");
-            while (rows < MAX_ROWS && cursor.moveToNext()) {
+            while (rows < MAX_ROWS && !source.cancellation.isCanceled() && cursor.moveToNext()) {
+                source.cancellation.throwIfCanceled();
                 rows++;
                 long date = cursor.getLong(2);
                 if (date < floor || date > now) continue;
@@ -797,10 +837,11 @@ final class CallLogSync {
     }
 
     /** A JSON request on the seller's session (the web view's cookies), as the page would send it. */
-    static Response request(String method, String address, String origin, String cookies, String body, String identity) {
+    static Response request(CallLogSource source, String method, String address, String origin, String cookies, String body, String identity) {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(address).openConnection();
+            source.attach(connection);
             connection.setRequestMethod(method);
             connection.setConnectTimeout(10_000);
             connection.setReadTimeout(20_000);
@@ -815,9 +856,11 @@ final class CallLogSync {
                 connection.setRequestProperty("Content-Type", "application/json");
                 connection.setDoOutput(true);
                 try (OutputStream out = connection.getOutputStream()) {
+                    source.cancellation.throwIfCanceled();
                     out.write(body.getBytes(StandardCharsets.UTF_8));
                 }
             }
+            source.cancellation.throwIfCanceled();
             int code = connection.getResponseCode();
             if (code != 200) return new Response(code, null);
             try (InputStream stream = connection.getInputStream()) {

@@ -17,6 +17,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import androidx.work.WorkInfo;
+import androidx.work.WorkManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -37,6 +41,7 @@ public class CompanyJourneyTest {
         long start;
         boolean rows = true;
         boolean volume;
+        CountDownLatch reading, resume;
 
         Fixture() { super(c); start = CallLogSync.status(c).optLong("fromMs"); }
         @Override int ready() { return slots; }
@@ -48,6 +53,11 @@ public class CompanyJourneyTest {
         }
         @Override Cursor history(String[] columns, long floor, long from, long id) {
             scans++;
+            if (reading != null) {
+                reading.countDown();
+                try { assertTrue(resume.await(45, TimeUnit.SECONDS)); }
+                catch (InterruptedException e) { throw new AssertionError(e); }
+            }
             assertTrue(floor >= start);
             MatrixCursor result = new MatrixCursor(columns);
             if (volume) {
@@ -295,5 +305,91 @@ public class CompanyJourneyTest {
         assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
         CallLogSync.run(c, 0, f);
         assertEquals(1, f.posts);
+    }
+
+    private void stopFromSettings() throws Exception {
+        CountDownLatch answered = new CountDownLatch(1);
+        try (ActivityScenario<HistoryPromptActivity> scenario = ActivityScenario.launch(HistoryPromptActivity.class)) {
+            scenario.onActivity(activity -> {
+                android.webkit.WebView view = new android.webkit.WebView(activity);
+                view.getSettings().setBlockNetworkLoads(true);
+                view.getSettings().setJavaScriptEnabled(true);
+                activity.setContentView(view);
+                new PhoneBridge(activity, view, null).attach();
+                view.setWebChromeClient(new android.webkit.WebChromeClient() {
+                    @Override public void onReceivedTitle(android.webkit.WebView web, String title) {
+                        if ("stopped".equals(title)) answered.countDown();
+                    }
+                });
+                view.loadDataWithBaseURL("https://app-staging.salesxray.in/", "<script>"
+                    + "SXPhone.addEventListener('message',e=>{const r=JSON.parse(e.data);"
+                    + "if(r.id==='settings' && r.ok && r.result.on===false)document.title='stopped'});"
+                    + "SXPhone.postMessage(JSON.stringify({id:'settings',method:'callLogSetup',args:{on:false,sim:''}}));"
+                    + "</script>", "text/html", "UTF-8", null);
+            });
+            assertTrue("Settings received off", answered.await(30, TimeUnit.SECONDS));
+        }
+    }
+
+    private boolean hasWork() throws Exception {
+        for (WorkInfo info : WorkManager.getInstance(c).getWorkInfosByTag(CallLogWorker.class.getName()).get(5, TimeUnit.SECONDS))
+            if (!info.getState().isFinished()) return true;
+        return false;
+    }
+
+    @Test public void settingsOff() throws Exception {
+        Fixture f = new Fixture();
+        f.slots = 2;
+        CallLogSync.run(c, 0, f);
+        assertEquals(1, f.received.size());
+        f.sendCode = 503;
+        CallLogSync.run(c, 365, f);
+        assertEquals(1, CallLogHealth.read(c).getInt("waiting"));
+        for (int i = 0; i < 50 && statusNotice() == 0; i++) SystemClock.sleep(100);
+        assertTrue(statusNotice() > 0);
+        long now = System.currentTimeMillis();
+        TrackedCalls.save(c, new JSONObject().put("identity", SCOPE).put("appCallId", "open").put("startedMs", now));
+        CallLogSync.afterDial(c, now);
+        assertTrue(hasWork());
+        assertNotNull(c.getSystemService(android.app.job.JobScheduler.class).getPendingJob(AfterCallJob.JOB_ID));
+        f.reading = new CountDownLatch(1);
+        f.resume = new CountDownLatch(1);
+        java.util.concurrent.FutureTask<JSONObject> scan = new java.util.concurrent.FutureTask<>(() -> CallLogSync.run(c, 365, f));
+        new Thread(scan).start();
+        try {
+            assertTrue(f.reading.await(10, TimeUnit.SECONDS));
+            stopFromSettings();
+            assertTrue(f.cancellation.isCanceled());
+        } finally { f.resume.countDown(); }
+        assertFalse(scan.get(10, TimeUnit.SECONDS).getBoolean("on"));
+        assertEquals(2, f.posts);
+        assertEquals(1, f.received.size());
+        assertEquals(2, f.beats);
+        staysOff();
+    }
+
+    @Test public void staysOff() throws Exception {
+        assertTrue(CallLogSync.hasAccess(c));
+        assertEquals("off", CallLogHealth.read(c).getString("state"));
+        assertFalse(CallLogSync.prefs(c).contains("pending_rows_v1:" + SCOPE));
+        assertEquals(0, CallLogHealth.read(c).getInt("waiting"));
+        assertEquals(0, CallLogHealth.read(c).getJSONArray("sims").length());
+        assertEquals(0L, statusNotice());
+        assertFalse(hasWork());
+        android.app.job.JobScheduler jobs = c.getSystemService(android.app.job.JobScheduler.class);
+        assertNull(jobs.getPendingJob(AfterCallJob.JOB_ID));
+        CallLogSync.signInShown(c);
+        CallLogSync.authorize(c, SCOPE);
+        CallLogSync.soon(c);
+        CallLogSync.schedule(c);
+        CallLogSync.enqueue(c);
+        CallLogSync.afterDial(c, System.currentTimeMillis());
+        AfterCallJob.arm(c);
+        Fixture f = new Fixture();
+        CallLogSync.run(c, 365, f);
+        assertEquals(0, f.checks + f.scans + f.posts + f.beats);
+        assertFalse(CallLogSync.isOn(c));
+        assertFalse(hasWork());
+        assertNull(jobs.getPendingJob(AfterCallJob.JOB_ID));
     }
 }
