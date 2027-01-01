@@ -13,6 +13,8 @@ const KEYS = {
   Name: "Name",
   "Email Address": "EmailAddress",
   "Phone Number": "PhoneNumber",
+  "Payment Info": "PaymentInfo",
+  "Other Financial Info": "OtherFinancialInfo",
   "User ID": "UserID",
   "Audio Data": "AudioData",
   "Photos or Videos": "PhotosorVideos",
@@ -41,12 +43,14 @@ const table = read("APP-STORE.md")
   .split("## App Privacy")[1]
   .split("\n## ")[0]
   .split("\n")
-  .filter((line) => /^\| (Contact Info|Identifiers|User Content|Usage Data|Diagnostics) \|/.test(line))
+  .filter((line) => /^\| (Contact Info|Financial Info|Identifiers|User Content|Usage Data|Diagnostics) \|/.test(line))
   .map((line) => line.split("|").map((cell) => cell.trim()));
 
 test("both list the same data types", () => {
   assert.deepEqual(Object.keys(collected).sort(), table.map(([, , type]) => KEYS[type]).sort());
-  assert.equal(Object.keys(collected).length, 12);
+  assert.equal(Object.keys(collected).length, 14);
+  assert.deepEqual(Object.keys(collected).sort(), Object.values(KEYS).sort());
+  assert.equal((manifest.match(/<key>NSPrivacyCollectedDataType<\/key>/g) ?? []).length, 14);
 });
 
 test("both give the same purposes", () => {
@@ -65,4 +69,16 @@ test("both give the same purposes", () => {
 test("everything is linked to the account and nothing is used to track", () => {
   for (const [kind, { linked, tracking }] of Object.entries(collected)) assert.deepEqual([linked, tracking], [true, false], kind);
   assert.match(manifest, /<key>NSPrivacyTracking<\/key>\s*<false\/>/);
+});
+
+test("payment methods and balances support the CRM", () => {
+  for (const key of ["PaymentInfo", "OtherFinancialInfo"]) {
+    assert.deepEqual(collected[key].purposes, ["AppFunctionality"]);
+  }
+});
+
+test("the app has no tracking domains or required-reason API entries", () => {
+  for (const key of ["NSPrivacyTrackingDomains", "NSPrivacyAccessedAPITypes"]) {
+    assert.match(manifest, new RegExp(`<key>${key}</key>\\s*<array/>`));
+  }
 });

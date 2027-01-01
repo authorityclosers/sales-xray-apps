@@ -12,7 +12,7 @@ enrolment and review times are from Apple's own pages (checked 28 Oct 2026); lin
     archive for iPhone (iOS 15 and later, version 1.0.<run>, build <run>). The archive cannot be installed.
   - **testflight** on `main` is the only path that signs and uploads a build.
 - **`ios/App/App/PrivacyInfo.xcprivacy`:** no tracking and no tracking domains. Collected data, all linked to the
-  seller's account and none used for tracking: the twelve types under App Privacy below, with the same purposes
+  seller's account and none used for tracking: the fourteen types under App Privacy below, with the same purposes
   (`scripts/ios-privacy.test.mjs` compares the two). Capacitor and Cordova each carry their own manifest.
 - **`Info.plist`:** `ITSAppUsesNonExemptEncryption = false` (system HTTPS and the platform sign-in challenge); `arm64`; iPhone only (no iPad screenshots needed; iPads run it in iPhone mode).
 
@@ -135,16 +135,18 @@ Tracking: **No.** Data linked to the user, for App Functionality unless noted:
 
 | Apple category | Data type | Notes |
 | --- | --- | --- |
-| Contact Info | Name | The seller's account |
-| Contact Info | Email Address | The seller's account and leads. App Functionality and Third-Party Advertising: a business can choose to tell its own ad accounts how its leads went (privacy policy) |
-| Contact Info | Phone Number | The seller's own number and leads' numbers. App Functionality and Third-Party Advertising, as Email Address |
+| Contact Info | Name | Account and lead names |
+| Contact Info | Email Address | App Functionality for accounts and leads. Third-Party Advertising for eligible lead email hashes sent with company-enabled conversion events |
+| Contact Info | Phone Number | App Functionality for profiles and leads. Third-Party Advertising for eligible lead phone hashes sent with company-enabled conversion events |
+| Financial Info | Payment Info | App Functionality for the payment method a seller records against a lead |
+| Financial Info | Other Financial Info | App Functionality for amounts due, amounts paid, dates and outstanding balances on a lead |
 | Identifiers | User ID | The seller's account |
-| User Content | Audio Data | Recordings the seller uploads for analysis |
-| User Content | Photos or Videos | Pictures the seller sends in a chat, a bug report or as a profile picture |
+| User Content | Audio Data | Chosen audio uploads, chat voice notes and voice attachments in problem reports |
+| User Content | Photos or Videos | Profile pictures, chat media and pictures attached to problem reports |
 | User Content | Emails or Text Messages | Messages between the seller and leads in Chats |
-| User Content | Customer Support | Bug reports and support messages |
-| User Content | Other User Content | Leads, notes, call outcomes the seller enters. App Functionality and Third-Party Advertising, as Email Address |
-| Usage Data | Product Interaction | App Functionality and Analytics, under the seller's consent |
+| User Content | Customer Support | Problem reports and support messages |
+| User Content | Other User Content | App Functionality for leads, notes and outcomes. Third-Party Advertising for eligible lead stage events when enabled by the company |
+| Usage Data | Product Interaction | App Functionality for steps included with support requests and Analytics for consented usage events |
 | Diagnostics | Performance Data | Analytics (page speed) and App Functionality (timings in support reports) |
 | Diagnostics | Other Diagnostic Data | Analytics (errors on a page) and App Functionality (diagnostics in support reports) |
 
