@@ -1010,7 +1010,9 @@ public class DialerUpdateTest {
     }
 
     private static final String EDITOR = "document.getElementById('lead-note-" + LEAD + "')";
-    private static final String OPEN_NOTE = "document.querySelector('button[aria-label=\"Add a note\"]')";
+    // The compact lead has a text button and the wide lead an icon button.
+    private static final String OPEN_NOTE = "Array.from(document.querySelectorAll('button')).find(b=>"
+        + "b.getClientRects().length && !b.disabled && (b.getAttribute('aria-label')||b.innerText).trim()==='Add a note')";
 
     private void openNote() throws Exception {
         test.runOnMainSync(() -> web.loadUrl(SITE + "/leads/?lead=" + LEAD));
@@ -1042,7 +1044,9 @@ public class DialerUpdateTest {
     private void checkReviewNote(String marker) throws Exception {
         waitFor("document.querySelector('[data-notice-stack]') && document.body.textContent.includes(\"wasn't saved\")");
         js("document.querySelector('[data-sx-feature=shell_notice_center_open]')?.click()");
-        waitFor("document.querySelector('[data-notice-stack]')?.textContent.includes('" + marker + "')");
+        // On the dashboard the same notice may be docked above the bottom bar.
+        waitFor("Array.from(document.querySelectorAll('[role=alert]')).some(card=>"
+            + "card.innerText.includes(\"wasn't saved\") && card.innerText.includes('" + marker + "'))");
     }
 
     @Test public void sellerSessions() throws Exception {
@@ -1064,7 +1068,8 @@ public class DialerUpdateTest {
             js("(() => {const el=" + EDITOR + ";Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')"
                 + ".set.call(el,'" + draft + "');el.dispatchEvent(new Event('input',{bubbles:true}))})()");
             waitFor("localStorage['sx-company:" + first + ":fixture:draft:note:" + LEAD + "']==='" + draft + "'");
-            waitFor("JSON.parse(localStorage['sx-company-writes:v1'])[0].state==='check'");
+            waitFor("JSON.parse(localStorage['sx-company-writes:v1']).some(r=>r.state==='check'"
+                + " && r.identity==='" + first + ":fixture' && JSON.parse(r.body).note==='" + marker + "')");
             changeSeller(next, marker, first.equals("other"));
             assertEquals("false", js("document.body.textContent.includes('" + marker + "')"));
             openNote();
