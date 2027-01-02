@@ -960,3 +960,28 @@ edit(sheet, `          line={
               ? \`Talked \${talkTime(after.heard.durationSeconds ?? 0)} · just now\`
               : null
           }`, "          line={null}");
+
+// Settings: the sign-in page's light and dark button as a row, and rows low
+// enough to leave room between Sign out and the bar.
+edit(work, "  LogOut,\n", "  LogOut,\n  Moon,\n  Sun,\n");
+edit(work, 'import { late } from "../ui/late";', `import { late } from "../ui/late";
+import { useTheme } from "../lightbox/theme-provider";`);
+edit(work, '  const { signOut, signingOut, error } = useSalesXraySignOut("/login");', `  const { signOut, signingOut, error } = useSalesXraySignOut("/login");
+  const theme = useTheme();
+  const dark = theme?.resolved === "dark";
+  const Mode = dark ? Sun : Moon;`);
+edit(work, "<div className={css.item} key={href}>", "<div className={css.item} style={{ paddingBlock: 4 }} key={href}>");
+edit(work, "        {links.map(([label, href]) => (", `        {theme && (
+          <div className={css.item} style={{ paddingBlock: 4 }}>
+            <button
+              type="button"
+              className={css.row}
+              data-sx-feature="company_theme"
+              onClick={() => theme.setPreference(dark ? "light" : "dark")}
+            >
+              <strong className={css.info}>{dark ? "Use light theme" : "Use dark theme"}</strong>
+              <Mode aria-hidden size={21} />
+            </button>
+          </div>
+        )}
+        {links.map(([label, href]) => (`);

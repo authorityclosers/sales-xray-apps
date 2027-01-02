@@ -6,6 +6,35 @@ import { AccountAuth } from "./account-auth";
 import { readSalesXrayWorkspaces } from "./sales-xray-workspaces";
 import { companyEntry, companyRoute } from "./company-access";
 import { telemetry } from "./telemetry";
+import { CompanyArea } from "./company-areas";
+import { ThemeProvider } from "./lightbox/theme-provider";
+import { CompanyWork } from "./shell/company-work";
+import { WorkspaceAccessContext } from "./workspace-access";
+
+async function settings(check: (host: HTMLElement) => Promise<void>) {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <ThemeProvider controlEnabled>
+        <WorkspaceAccessContext.Provider value={{
+          status: "ready", authenticated: true, retry: vi.fn(),
+          context: { tenantId: "org", personId: "seller", sessionId: "session", role: "member" },
+          workspaces: [{ kind: "organisation", role: "member", tenant_id: "org", name: "Team", sales_xray_enabled: true }],
+        }}>
+          <CompanyArea.Provider value="settings"><CompanyWork /></CompanyArea.Provider>
+        </WorkspaceAccessContext.Provider>
+      </ThemeProvider>,
+    ));
+    await check(host);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+}
 
 it("limits the signed-in shell to company pages", () => {
   for (const path of ["/dashboard", "/leads", "/analysis/calls/", "/organisation/invites", "/help/your-data", "/settings"])
@@ -126,3 +155,13 @@ it("resets the alert address once on confirmed sign-out before leaving the page"
     vi.unstubAllGlobals();
   }
 });
+
+it("switches between light and dark in Settings", () => settings(async host => {
+  const row = () => host.querySelector<HTMLButtonElement>('[data-sx-feature="company_theme"]')!;
+  expect(row().textContent).toBe("Use dark theme");
+  await act(async () => row().click());
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(row().textContent).toBe("Use light theme");
+  await act(async () => row().click());
+  expect(document.documentElement.dataset.theme).toBe("light");
+}));
