@@ -348,9 +348,9 @@ edit("leads/native-phone.ts", "export async function pushStatus()", `export func
 }
 
 export async function pushStatus()`);
-edit("account-navigation.tsx", 'import { forgetTyped } from "./leads/typed-text";', `import { forgetTyped } from "./leads/typed-text";
+edit("account-navigation.tsx", 'import { forgetTyped } from "./leads/typed-text";', `import { closeDocument } from "./last-access";
 import { pushReset } from "./leads/native-phone";`);
-edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([forgetPerson(), pushReset()]);");
+edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([flushed, forgetPerson(), pushReset()]);");
 
 // The page can open before either store was prepared. Apply the same rules to
 // both queue readers, including a mirror that becomes readable after startup.
@@ -381,7 +381,8 @@ function companyWrites(values: unknown[]): QueuedWrite[] {
 }
 
 function items(): QueuedWrite[] {`);
-edit(queue, "  const label = writeLabel(method, url);", `  const safeBody = companyBody(url, init.body);
+edit(queue, "  const label = writeLabel(method, url);", `  if (stopped) throw Error("Session ended");
+  const safeBody = companyBody(url, init.body);
   if (safeBody === false) throw new Error("Unsupported request");
   init = { ...init, body: safeBody };
   const label = writeLabel(method, url);`);
@@ -389,7 +390,7 @@ edit(queue, "parsed.filter(isWrite)", "companyWrites(parsed)");
 edit(queue, "value.filter(isWrite)", "companyWrites(value)");
 edit(queue, "        if (!item || item.state !== \"waiting\") continue;",
   '        if (!item || item.identity !== who || item.state !== "waiting") continue;');
-edit(queue, "          remove(item.id);\n          savedAt", "          rememberClosed(item.id);\n          remove(item.id);\n          savedAt");
+
 
 // A confirmed account sets the namespace in memory, even at storage quota.
 // No separate owner marker can be inherited by a later login.
@@ -420,7 +421,7 @@ export function forgetTyped() {
   } catch {}
 }
 `);
-edit("last-access.ts", "export function forgetAccess(): void {", "export function forgetAccess(): void {\n  claimTyped(null);");
+edit("last-access.ts", "export function forgetAccess(): void {", "export function forgetAccess(): void {\n  if (!leaving) claimTyped(null);");
 function scoped(path, name, original, kind, count) {
   const from = path.startsWith("shell/") ? "../../leads/typed-text" : "./typed-text";
   const source = readFileSync(join(app, path), "utf8");
@@ -456,3 +457,422 @@ for (const [path, name] of [
   [sheet,"sx.recording-terms."], ["leads/list-cache-slot.ts","sx:leads-cache:v1"],
   ["leads/phone-onboarding.tsx","sx-phone-onboarded"],
 ]) edit(path, name, "sx-company-" + name.slice(3), name === "sx-phone-onboarded" ? 2 : 1);
+
+// A document belongs to a single confirmed session. Retire the whole page,
+// including notices outside the session tree, before another account can paint.
+const studio = "standalone-studio.tsx";
+const navigation = "account-navigation.tsx";
+edit("last-access.ts", 'import { claimTyped } from "./leads/typed-text";', `import { claimTyped } from "./leads/typed-text";
+import { stopWrites, finishWrites } from "./sync/write-queue";
+
+let confirmed: string | null = null;
+let leaving: Promise<void> | undefined;
+
+export function closeDocument() {
+  if (!leaving) {
+    document.documentElement.setAttribute("data-sx-wait-logout", "");
+    document.body.inert = true;
+    window.dispatchEvent(new Event("sx:flush-drafts"));
+    stopWrites();
+    leaving = finishWrites().finally(() => {
+      claimTyped(null);
+      forgetAccess();
+    });
+  }
+  return leaving;
+}
+
+export function replaceDocument(path = "/login/") {
+  if (!leaving) void closeDocument().finally(() => window.location.replace(path));
+}
+
+export function sameDocument(next: { person_id: string; session_id: string; selected_tenant_id: string | null } | null) {
+  if (leaving) return false;
+  const key = next && JSON.stringify([next.person_id, next.session_id, next.selected_tenant_id]);
+  if (confirmed && key !== confirmed) {
+    replaceDocument(next ? "/dashboard/" : "/login/");
+    return false;
+  }
+  confirmed = key;
+  return true;
+}`);
+edit(studio, 'import { WriteSync } from "./sync/write-sync";', `import { WriteSync } from "./sync/write-sync";
+import { sameDocument, replaceDocument } from "./last-access";`);
+edit(studio, "        setFailures(0);", "        if (company && !sameDocument(read)) return;\n        setFailures(0);");
+edit(studio, "          if (problem instanceof WorkspaceRefused) {", `          if (problem instanceof WorkspaceRefused) {
+            if (company && !sameDocument(null)) return;`);
+edit(studio, `      if (company) {
+        void forgetPerson();
+        setView({ kind: "loading" });
+      }`, `      if (company) {
+        heard = true;
+        replaceDocument();
+        void forgetPerson();
+        return;
+      }`);
+// A bare 401 on a feature may mean that feature alone. Check the session
+// once without recursing through the fetch wrapper or looping at sign-in.
+edit("workspace-left.ts", "  const original = globalThis.fetch;", `  const original = globalThis.fetch;
+    let checking: Promise<Response> | undefined;`);
+edit("workspace-left.ts", `        const left =
+          isCompanyApp() &&
+          response.status === 401 &&
+          response.headers.get("x-sx-session-ended") === "1"
+            ? { tenantId: "", name: null }
+            : leftWorkspace(response);`, `        let left = leftWorkspace(response);
+        if (listeners.size && isCompanyApp() && response.status === 401) {
+          const path = new URL(response.url || String(request[0]), location.href).pathname;
+          if (response.headers.get("x-sx-session-ended") === "1" || path === "/v1/me/workspaces") {
+            left = { tenantId: "", name: null };
+          } else {
+            checking ??= original("/v1/me/workspaces", { cache: "no-store", redirect: "error",
+              credentials: "same-origin", signal: AbortSignal.timeout(5000) })
+              .finally(() => { checking = undefined; });
+            if ((await checking).status === 401) left = { tenantId: "", name: null };
+          }
+        }`);
+edit(studio, '        rememberAccess({ ...choices, selected_tenant_id: tenantId });\n        window.location.replace(new URL("/leads", window.location.origin).href);',
+  '        replaceDocument("/leads");');
+edit(studio, "  const switched = (tenantId: string) => {", `  const switched = (tenantId: string) => {
+    if (company) return replaceDocument("/dashboard/");`);
+edit("company-access.tsx", 'import { dropEarlyReads } from "./early-reads";',
+  'import { dropEarlyReads } from "./early-reads";\nimport { replaceDocument } from "./last-access";');
+edit("company-access.tsx", 'window.location.replace(new URL("/leads", window.location.origin).href);',
+  'replaceDocument("/leads");');
+edit(navigation, `  // Drafts, half-filled answers and what was opened last.
+  forgetTyped();`, `  // Keep scoped drafts and open questions for their owner.
+  const flushed = closeDocument();`);
+edit(navigation, "  deferLogout();", "  void closeDocument();\n  deferLogout();");
+edit(navigation, "    await clearDevice();\n  } finally {", `    await clearDevice();
+    window.location.replace("/login/");
+  } finally {`);
+// If the phone was full, the offline sign-out marker may exist in memory
+// only. Carry the intent, never an account identifier, through replacement.
+edit("company-signout.ts", "  window.dispatchEvent(new Event(changed));",
+  "  if (memoryOnly) window.name = PENDING_LOGOUT;");
+edit("company-signout.ts", "export function pendingLogout() {", `export function pendingLogout() {
+  if (window.name === PENDING_LOGOUT) return true;`);
+edit("company-signout.ts", "export function finishLogout() {", `export function finishLogout() {
+  if (window.name === PENDING_LOGOUT) window.name = "";`);
+edit(queue, "export function setWriteIdentity(next: string | null) {", `let stopped = false;
+export function stopWrites() {
+  stopped = true;
+  identity = null;
+  emit();
+}
+
+export function setWriteIdentity(next: string | null) {
+  if (stopped) return;`);
+edit(queue, "  if (!item || item.identity !== identity) return false;",
+  "  if (switching || !item || item.identity !== identity) return false;");
+edit(queue, "  const again = JSON.stringify(dueByNow(item, body));", `  if (switching || identity !== item.identity || !items().includes(item)) return false;
+  const again = JSON.stringify(dueByNow(item, body));`);
+edit(queue, "export function discardWrite(id: string) {", `export function discardWrite(id: string) {
+  if (switching || !identity || items().find(row => row.id === id)?.identity !== identity) return;`);
+
+// Capture the fully scoped key in the editor's closure. A late response may
+// finish its own draft only while that exact editor still owns the words.
+const drafts = "leads/drafts.ts";
+edit(drafts, "export function keepDraft(key: string, text: string) {", `export function draftAddress(key: string) {
+  try { return typedKey("draft:") + key; } catch { return null; }
+}
+
+export function keepDraft(key: string, text: string, address = draftAddress(key)) {
+  if (!address || address !== draftAddress(key)) return;`);
+for (const action of ["setItem", "removeItem"])
+  edit(drafts, 'localStorage.' + action + '(typedKey("draft:") + key', 'localStorage.' + action + '(address');
+edit(sheet, "import { keepDraft, readDraft, wordsLeft }", "import { draftAddress, keepDraft, readDraft, wordsLeft }");
+edit(sheet, '  const latest = useRef(note);', `  const latest = useRef(note);
+  const address = draftAddress(\`note:\${leadId}\`);`);
+edit(sheet, 'keepDraft(`note:${leadId}`, text);', 'keepDraft(`note:${leadId}`, text, address);');
+edit(sheet, '  const draftKey = `after-call:${detail.lead.lead_id}`;', `  const draftKey = \`after-call:\${detail.lead.lead_id}\`;
+  const address = draftAddress(draftKey);`);
+edit(sheet, 'keepDraft(draftKey, text);', 'keepDraft(draftKey, text, address);');
+edit(sheet, 'keepDraft(draftKey, "");', 'keepDraft(draftKey, "", address);', 2);
+edit(sheet, "  // Saved, queued or skipped: nothing more to keep for this call.", `  useEffect(() => {
+    const flush = () => {
+      keepNow.current?.();
+      keepNow.current = null;
+    };
+    window.addEventListener("sx:flush-drafts", flush);
+    return () => window.removeEventListener("sx:flush-drafts", flush);
+  }, []);`);
+
+// Merge under the same strict transaction as the replacement. An aborted
+// startup read gives this document no authority to erase an unseen command.
+edit(queue, "write(list: QueuedWrite[]): Promise<void>;", "write(list: QueuedWrite[]): Promise<boolean | void>;");
+edit(queue, "  return mirrorDb;", `  const opening = mirrorDb;
+  const db = await opening;
+  if (!db && mirrorDb === opening) mirrorDb = null;
+  return db;`);
+edit(queue, "function openMirror():", "async function openMirror():");
+edit(queue, `        const request = db
+          .transaction(MIRROR_STORE, "readonly")
+          .objectStore(MIRROR_STORE)
+          .get(MIRROR_KEY);`, `        const store = db.transaction(MIRROR_STORE, "readonly").objectStore(MIRROR_STORE);
+        const receipts = store.get("closed");
+        const request = store.get(MIRROR_KEY);`);
+edit(queue, "          const value: unknown = request.result;", `          if (!readReceipts(receipts.result)) return resolve(null);
+          const value: unknown = request.result;`);
+edit(queue, "resolve(Array.isArray(value) ? companyWrites(value) : null);",
+  "resolve(value === undefined ? [] : Array.isArray(value) ? companyWrites(value) : null);");
+edit(queue, `    if (!db) return;
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(MIRROR_STORE, "readwrite", {
+          durability: "strict",
+        });
+        tx.objectStore(MIRROR_STORE).put(list, MIRROR_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        resolve();
+      }
+    });`, `    if (!db) return false;
+    return new Promise<boolean>((resolve) => {
+      try {
+        const tx = db.transaction(MIRROR_STORE, "readwrite", { durability: "strict" });
+        const store = tx.objectStore(MIRROR_STORE);
+        const receipts = store.get("closed");
+        const read = store.get(MIRROR_KEY);
+        read.onsuccess = () => {
+          try {
+            const value: unknown = read.result;
+            if (value !== undefined && !Array.isArray(value)) return tx.abort();
+            if (!readReceipts(receipts.result)) return tx.abort();
+            const known = new Set(list.map(row => row.id));
+            const missing = companyWrites(value ?? []).filter(row => !known.has(row.id));
+            store.put([...missing, ...list].filter(row => !removed.has(row.id)), MIRROR_KEY);
+            store.put([...removed], "closed");
+          } catch { tx.abort(); }
+        };
+        tx.oncomplete = () => resolve(true);
+        tx.onabort = tx.onerror = () => resolve(false);
+      } catch { resolve(false); }
+    });`);
+edit(queue, "let mirrored: Promise<void> = Promise.resolve();", `let mirrored: Promise<void> = Promise.resolve();
+let committed = Promise.resolve(false);
+const removed = new Map<string, number>();
+function readReceipts(value: unknown) {
+  if (value !== undefined && !Array.isArray(value)) return false;
+  for (const pair of value ?? []) {
+    if (!Array.isArray(pair) || typeof pair[0] !== "string" || !Number.isFinite(pair[1])) return false;
+    removed.set(pair[0], pair[1]);
+  }
+  for (const [id, at] of closedIds()) removed.set(id, at);
+  return true;
+}`);
+edit(queue, "  mirrored = mirrored.then(() => target.write(list)).catch(() => undefined);", `  committed = mirrored.then(async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (await target.write(list) === true) {
+          if (!storageOk && cache === list) {
+            storageOk = true;
+            emit();
+          }
+          return true;
+        }
+      } catch { /* Retry with a new read transaction. */ }
+    }
+    return false;
+  });
+  mirrored = committed.then(() => undefined);`);
+edit(queue, "    copy = await mirror.read();", "    copy = await mirror.read() ?? await mirror.read();");
+edit(queue, "(item) => !known.has(item.id) && !closed.has(item.id),",
+  "(item) => !known.has(item.id) && !removed.has(item.id) && !closed.has(item.id),");
+edit(queue, "  if (!copy?.length) return;\n  const mine = items();", `  readReceipts(undefined);
+  const mine = items().filter(row => !removed.has(row.id));
+  if (mine.length !== items().length) store(mine);
+  if (!copy?.length) return;`);
+edit(queue, "  rememberClosed(id);\n  remove(id);", "  remove(id);");
+edit(queue, "function remove(id: string) {", `function remove(id: string) {
+  removed.set(id, Date.now());
+  rememberClosed(id);`);
+
+// The pending command may outlive this page. Only release the editor after
+// one of its two copies has actually succeeded.
+edit(queue, "  const id = twin?.id ?? command;", `  const id = twin?.id ?? command;
+  if (items().some(row => row.id === id && row.identity !== who)) throw Error("Command already used");`);
+edit(queue, "  const kept = store([", "  const local = store([");
+edit(queue, "  // An earlier change to this lead still waits here: they go in their order,", `  const kept = local || await Promise.race([
+    committed,
+    new Promise<boolean>(resolve => window.setTimeout(() => resolve(false), 2000)),
+  ]);
+  if (!kept || stopped || identity !== who) return { kind: "kept", onDevice: kept };
+  // An earlier change to this lead still waits here: they go in their order,`);
+edit("leads/leads-client.ts", `          sent.onDevice ? KEPT_MESSAGE : HELD_MESSAGE,
+          0,
+          true,`, `          sent.onDevice ? KEPT_MESSAGE : HELD_MESSAGE,
+          0,
+          sent.onDevice,`);
+edit("sync/write-sync.tsx", "    if (waiting > 0) {", `    if (storageFull) {
+      shown.current = 0;
+      dismissNotice(WAITING_NOTICE);
+      return;
+    }
+    if (waiting > 0) {`);
+edit("sync/write-sync.tsx", "[waiting, sending, signIn, check.length, failed]", "[waiting, sending, signIn, check.length, failed, storageFull]");
+edit(sheet, "      if (reason instanceof LeadsError && reason.kept) {", `      if (reason instanceof LeadsError && reason.message === HELD_MESSAGE) return;
+      if (reason instanceof LeadsError && reason.kept) {`);
+edit(sheet, "      // Kept on this phone: the write queue holds the answer and its note now,", `      if (failure instanceof LeadsError && failure.message === HELD_MESSAGE) {
+        quick?.fallback();
+        return;
+      }
+      // Kept on this phone: the write queue holds the answer and its note now,`);
+
+// While the editor still shows the words, a second tap retries the same
+// command. Release that editor once, even if the first request is still out
+// when this document closes.
+edit(queue, "let stopped = false;", `let stopped = false;
+type Editor = {
+  id: string; address: string; saved: () => void; rescue: () => boolean;
+  queued: boolean; held: boolean;
+};
+const editors = new Map<string, Editor>();
+const volatile = new Set<string>();
+
+export function startEdit(address: string | null, saved: () => void, rescue: () => boolean) {
+  if (stopped) return null;
+  if (address && editors.has(address)) {
+    if (editors.get(address)?.held) void retryStorage();
+    return null;
+  }
+  const edit: Editor = { address: address ?? "", id: crypto.randomUUID(), saved, rescue, queued:false, held:false };
+  if (address) editors.set(address, edit);
+  return { command:edit.id, finish() {
+    if (!edit.held && !stopped && editors.get(edit.address) === edit) editors.delete(edit.address);
+  }};
+}
+
+function releaseEditors() {
+  for (const edit of editors.values()) {
+    if (!(stopped || edit.held) || !edit.queued || volatile.has(edit.id)) continue;
+    editors.delete(edit.address);
+    edit.saved();
+  }
+}
+
+function stored(rows: readonly QueuedWrite[]) {
+  for (const row of rows) volatile.delete(row.id);
+  releaseEditors();
+}
+
+export async function finishWrites() {
+  const pause = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms));
+  const started = performance.now();
+  releaseEditors();
+  await Promise.race([writesMirrored(), pause(1000)]);
+  if (!volatile.size) return;
+  const line = document.createElement("p");
+  line.setAttribute("role", "status");
+  line.textContent = "Saving your changes…";
+  document.documentElement.append(line);
+  while (volatile.size && performance.now() - started < 8000) {
+    store(items());
+    if (volatile.size) await pause(250);
+  }
+  if (!volatile.size) return;
+  const safe = [...volatile].map(id => {
+    const edit = [...editors.values()].find(item => item.id === id);
+    return edit?.rescue() === true;
+  }).every(Boolean);
+  if (!safe) {
+    line.textContent = "Some changes couldn’t be saved on this phone.";
+    await pause(Math.max(0, 10000 - (performance.now() - started)));
+  }
+}`);
+edit(queue, "  const local = store([", `  const editor = [...editors.values()].find(entry => entry.id === command);
+  if (editor) {
+    editor.id = id;
+    editor.queued = true;
+  }
+  volatile.add(id);
+  const local = store([`);
+edit(queue, "  storageOk = kept;", `  if (kept) stored(next);
+  storageOk = kept || !volatile.size;`);
+edit(queue, "          if (!storageOk && cache === list) {", `          stored(list);
+          if (!storageOk && !volatile.size) {`);
+edit(queue, "  if (!kept || stopped || identity !== who)", `  if (!kept && editor) {
+    editor.held = true;
+    releaseEditors();
+  }
+  if (!kept || stopped || identity !== who)`);
+edit(queue, "  removed.set(id, Date.now());", `  volatile.delete(id);
+  removed.set(id, Date.now());`);
+edit(queue, "          if (awaited.has(item.id)) awaited.set(item.id, response);", `          stored([item]);
+          if (awaited.has(item.id)) awaited.set(item.id, response);`);
+edit(queue, "  cache = null;\n  snapshot = null;", `  cache = null;
+  stopped = false;
+  editors.clear();
+  volatile.clear();
+  removed.clear();
+  snapshot = null;`);
+
+edit(drafts, "export function draftAddress(", `export function rescueDraft(address: string | null, text: string) {
+  if (!address || !text.trim()) return false;
+  try {
+    if (localStorage.getItem(address) !== text) localStorage.setItem(address, text);
+    return localStorage.getItem(address) === text;
+  } catch { return false; }
+}
+
+export function draftAddress(`);
+edit(sheet, "import { draftAddress, keepDraft", "import { draftAddress, rescueDraft, keepDraft");
+edit(sheet, "import { unsentWrites, useWrites }", "import { startEdit, unsentWrites, useWrites }");
+edit(sheet, "    if (!filled || saving || busy.current) return;", `    if (!filled || saving || busy.current) return;
+    if (!latest.current.trim()) return;
+    const edit = startEdit(address,
+      () => setNote(wordsLeft(latest.current, note)),
+      () => rescueDraft(address, latest.current));
+    if (!edit) return;`);
+edit(sheet, "      onSaved(await addNote(leadId, note.trim()));", "      onSaved(await addNote(leadId, note.trim(), edit.command));");
+edit(sheet, `      busy.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className={styles.noteBox}`, `      edit.finish();
+      busy.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className={styles.noteBox}`);
+
+// Share the same completion path for an immediate and a later local save.
+const leadSource = readFileSync(join(app, sheet), "utf8");
+const answerBlock = leadSource.match(/      if \(failure instanceof LeadsError && failure.kept && current\) \{\n([^]*?)\n      \}\n      quick\?\.fallback\(\);/);
+if (!answerBlock?.[1].includes("answeredCallFor(keepIdentity, leadId)")) throw Error("Check saved answer");
+edit(sheet, answerBlock[0], `      if (failure instanceof LeadsError && failure.kept && current) {
+        savedHere();
+        if (onKept) return;
+      }
+      quick?.fallback();`);
+edit(sheet, `    try {
+      current = await (heard && isDial(heard)`, `    const savedHere = () => {
+      if (!current) return;
+${answerBlock[1].replace("held: failure.message === HELD_MESSAGE,", "held: false,").replace(/^  /gm, "")}
+    };
+    const edit = startEdit(address, savedHere, () => rescueDraft(address, note));
+    if (!edit) {
+      busy.current = false;
+      setSaving(false);
+      onSaving?.(false);
+      setQuickSaving(null);
+      return;
+    }
+    try {
+      current = await (heard && isDial(heard)`);
+edit(sheet, `        },
+      );
+      setKept(null);
+      finish(saved, current.lead, after);`, `        },
+        edit.command,
+      );
+      setKept(null);
+      finish(saved, current.lead, after);`);
+edit(sheet, "    } finally {\n      busy.current = false;\n      setSaving(false);\n      onSaving?.(false);",
+  "    } finally {\n      edit.finish();\n      busy.current = false;\n      setSaving(false);\n      onSaving?.(false);");

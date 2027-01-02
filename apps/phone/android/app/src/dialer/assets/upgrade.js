@@ -155,6 +155,19 @@
       return {...row, body: JSON.stringify(body, canonical)};
     } catch { return null; }
   }
+  // After an earlier save, only the lead revision may have advanced in
+  // one copy. Compare every other field, including the revision key itself.
+  function newer(a, b) {
+    if (["identity","method","url"].some(k => a[k] !== b[k])) return null;
+    if (a.body === b.body) return b;
+    const left = JSON.parse(a.body), right = JSON.parse(b.body);
+    for (const key of ["expected_revision", "expectedRevision"]) {
+      const low = left[key], high = right[key];
+      if (![low, high].every(n => Number.isSafeInteger(n) && n >= 0)) continue;
+      if (JSON.stringify({...left, [key]:high}, canonical) === b.body) return low > high ? a : b;
+    }
+    return null;
+  }
   for (const candidate of [...rows, ...previous.rows]) {
     const row = valid(candidate);
     if (!row) {
@@ -164,8 +177,12 @@
     }
     if (closed.has(row.id) || belongs(row.identity)) continue;
     const prior = commands.get(row.id);
-    if (prior && ["identity","method","url","body"].some(k => prior[k] !== row[k])) conflicts.add(row.id);
-    else if (!prior || row.state === "check") commands.set(row.id, row);
+    const latest = prior ? newer(prior, row) : row;
+    if (!latest) conflicts.add(row.id);
+    else {
+      const check = prior?.state === "check" ? prior : row.state === "check" ? row : null;
+      commands.set(row.id, check ? {...check, body:latest.body} : latest);
+    }
   }
   if (conflicts.size) notice |= 8;
   const local = list(freshKey);
