@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.webkit.CookieManager;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebView;
@@ -321,6 +322,22 @@ final class PhoneBridge {
                     break;
                 case "pushEnable":
                     pushEnable(reply, id, args);
+                    break;
+                case "clearOfflineSession":
+                    // Only the app origin and its two supported session cookie names.
+                    try {
+                        CookieManager cookies = CookieManager.getInstance();
+                        String origin = LeadAlerts.serverUrl(activity) + "/";
+                        for (String name : new String[]{"__Host-ac_session", "ac_session"})
+                            cookies.setCookie(origin, name + "=; Max-Age=0; Path=/; Secure; HttpOnly");
+                        cookies.flush();
+                        String left = cookies.getCookie(origin);
+                        if (left != null && java.util.regex.Pattern.compile("(?:^|; *)(__Host-ac_session|ac_session)=").matcher(left).find())
+                            throw new IllegalStateException();
+                        reply(reply, id, new JSONObject());
+                    } catch (RuntimeException unavailable) {
+                        fail(reply, id, "failed");
+                    }
                     break;
                 case "pushReset":
                     pushReset();
