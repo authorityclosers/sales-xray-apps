@@ -989,3 +989,15 @@ edit(work, "        {links.map(([label, href]) => (", `        {theme && (
 // Settings: "Delete account" stands on its button, with what it does beside it.
 edit("account-delete.tsx", "            <span className={styles.rowLabel}>Delete account</span>",
   "            {reveal ? null : <span className={styles.rowLabel}>Delete account</span>}");
+
+// Dark: the two plain buttons stand out from the black page.
+edit(sheet, "<Button onClick={() => setNoting(true)}>Add a note</Button>",
+  '<Button data-sx-plain="" onClick={() => setNoting(true)}>Add a note</Button>');
+edit(work, "<Button disabled={signingOut} onClick={() => void signOut()}>",
+  '<Button data-sx-plain="" disabled={signingOut} onClick={() => void signOut()}>');
+edit("styles.css", "html[data-sx-wait-logout] body {", `html[data-theme="dark"] button[data-sx-plain] {
+  border-color: var(--sx-muted);
+  background: #2c2c2e;
+}
+
+html[data-sx-wait-logout] body {`);

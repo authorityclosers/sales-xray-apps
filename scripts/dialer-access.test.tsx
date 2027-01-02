@@ -171,3 +171,7 @@ it("names account deletion once in Settings", () => settings(async host => {
   expect(host.querySelector('[data-sx-feature="account_delete_delete_account"]')?.textContent).toBe("Delete account");
   expect(host.textContent).toContain("Close your account and delete its data.");
 }));
+
+it("marks Sign out for the clearer dark button", () => settings(async host => {
+  expect(host.querySelector("button[data-sx-plain]")?.textContent).toContain("Sign out");
+}));
