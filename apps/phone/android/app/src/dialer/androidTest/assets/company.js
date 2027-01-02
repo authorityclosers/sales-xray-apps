@@ -60,8 +60,13 @@
     if (path === "/v1/lead-desk/leads") return json({ leads: [lead], total: 1, next_offset: null });
     const base = "/v1/lead-desk/leads/" + id;
     if (path === base) return json(detail);
-    if (path === base + "/notes") {
-      sessionStorage.savedNote = JSON.parse(options.body).note;
+    if (path === base + "/notes" || path === base + "/follow-up") {
+      const body = JSON.parse(options.body);
+      if (path.endsWith("/notes")) sessionStorage.savedNote = body.note;
+      if (body.expected_revision) {
+        sessionStorage.revisions = (sessionStorage.revisions || "") + path.split("/").pop() + ":" + body.expected_revision + ",";
+        lead.revision = body.expected_revision + 1;
+      }
       return json(detail);
     }
     if (path === base + "/calls/phone" || path === base + "/dispose") {

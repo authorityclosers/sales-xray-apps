@@ -378,3 +378,38 @@ test("a failed bridge call leaves a request even after the page forgets the sell
   assert.deepEqual(order,["native","forget"]);
   assert.deepEqual(Array.from((await store.run("install")).retry),["seller"]);
 });
+
+test("consecutive changes keep the newer lead revision in either copy", async () => {
+  const edit = (id, path, revision, state = "waiting") => ({
+    ...row(id, path), state, body:JSON.stringify({command_id:id, expected_revision:revision, note:id})
+  });
+  for (const [a,b] of [[5,6],[6,5]]) {
+    const changes = rev => [edit("note","notes",rev),edit("next","follow-up",rev)];
+    const old = originStore({[legacy]:JSON.stringify(changes(a))}, changes(b));
+    const now = originStore();
+    const delivered = ["result"];
+    for (let i=0;i<3;i++) {
+      const result = await now.run("install",await old.run("read"));
+      assert.equal(result.conflicts,0);
+      for (const item of now.live) {
+        assert.equal(JSON.parse(item.body).expected_revision,6);
+        delivered.push(item.id);
+      }
+      now.live = [];
+      delete now.localStorage[fresh];
+    }
+    assert.deepEqual(delivered,["result","note","next"]);
+    const pair = [edit("id","notes",a,a===5?"check":"waiting"),edit("id","notes",b,b===5?"check":"waiting")];
+    const check = originStore({},pair);
+    await check.run("install");
+    assert.equal(check.live[0].state,"check");
+    assert.equal(JSON.parse(check.live[0].body).expected_revision,6);
+    for (const other of [{identity:"b:team"},{method:"PATCH"},{url:row("id","stage").url},
+        {body:pair[1].body.replace('"note":"id"', '"note":"more"')},
+        {body:pair[1].body.replace(',"expected_revision":'+b,'')}]) {
+      const conflict = originStore({},[pair[0],{...pair[1],...other}]);
+      assert.equal((await conflict.run("install")).conflicts,1);
+      assert.deepEqual(conflict.live,[]);
+    }
+  }
+});
