@@ -614,13 +614,18 @@ public class DialerUpdateTest {
         waitFor("SXPhone.callLogHealth().state==='unsupported'");
         waitFor("JSON.parse(localStorage.getItem('sx.last-access')).choices.selected_tenant_id==='fixture'");
         waitFor("!localStorage.getItem('sx-company-recordingLine.today') && !localStorage.getItem('sx-company-writes:v1').includes('old')");
-        js("const db=indexedDB.open('sx-company-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
-            + ".objectStore('queue').get('list');r.onsuccess=()=>window.mirror=r.result}");
+        // Both probes run in the same JavaScript global on the later origin.
+        // Restrict the database handle to this read and confirm the read started.
+        assertEquals("true", js("(()=>{const db=indexedDB.open('sx-company-writes',1);"
+            + "db.onsuccess=()=>{const r=db.result.transaction('queue').objectStore('queue').get('list');"
+            + "r.onsuccess=()=>{window.mirror=r.result;db.result.close()}};return true})()"));
         js("window.intact=rows=>rows?.length===2 && rows[0].id==='" + CALL_ID + "'"
             + " && rows[0].url.endsWith('/calls/phone') && JSON.parse(rows[0].body).command_id===rows[0].id"
             + " && !('duration_seconds' in JSON.parse(rows[0].body)) && rows[1].url.endsWith('/notes')"
             + " && JSON.parse(rows[1].body).note==='edit'");
-        waitFor("intact(JSON.parse(localStorage.getItem('sx-company-writes:v1'))) && intact(window.mirror)");
+        waitFor("intact(JSON.parse(localStorage.getItem('sx-company-writes:v1')))");
+        waitFor("intact(window.mirror)");
+        assertEquals("true", js("intact(JSON.parse(localStorage.getItem('sx-company-writes:v1'))) && intact(window.mirror)"));
         assertFalse(prefs("sx_lead_dials").contains("legacy"));
         if (!tracked) assertEquals("[]", prefs("sx_lead_dials").getString("rows", ""));
         String oldPage = new JSONArray(js("[SXPhone.page]")).getString(0);
