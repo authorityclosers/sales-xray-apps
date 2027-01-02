@@ -195,7 +195,7 @@
       for (const pair of removed) if (Array.isArray(pair) && Number.isFinite(pair[1])) closed.add(pair[0]);
       const live = new Map();
       for (const item of [...local, ...copy]) {
-        const key = item?.callAttempt ? item.id + ":" + item.callAttempt : item?.id;
+        const key = item?.localAttempt ? item.id + ":" + item.localAttempt : item?.id;
         if (belongs(item?.identity) || closed.has(key)) continue;
         const earlier = live.get(item?.id);
         if (!earlier || !valid(earlier)) live.set(item?.id, item);

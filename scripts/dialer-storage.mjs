@@ -270,7 +270,11 @@ console.log("Verified durable saves and recovery after failed mirror reads");
 
 for (const mode of ["direct", "refused", "dismissed", "replayed"]) {
   const {env,q,disk,storage} = page("a");
-  env.fetch = async () => ({ok:mode === "direct", status:mode === "refused" ? 422 : 503});
+  let stale;
+  env.fetch = async () => {
+    stale = JSON.parse(storage[key])[0];
+    return {ok:mode === "direct", status:mode === "refused" ? 422 : 503};
+  };
   await q.sendWrite(url, post(mode));
   if (mode === "dismissed" || mode === "replayed") {
     env.fetch = async () => ({ok:mode === "replayed", status:409});
@@ -278,10 +282,17 @@ for (const mode of ["direct", "refused", "dismissed", "replayed"]) {
     if (mode === "dismissed") q.discardWrite(mode);
   }
   await q.writesMirrored();
-  assert.equal(JSON.parse(storage[key + ":closed"])[0][0],mode);
-  assert.equal(disk.closed[0][0],mode);
+  assert.equal(stale.id,mode);
+  assert.ok(stale.localAttempt);
+  const receipt = mode + ":" + stale.localAttempt;
+  assert.equal(JSON.parse(storage[key + ":closed"])[0][0],receipt);
+  assert.equal(disk.closed[0][0],receipt);
   assert.equal(disk.rows.length,0);
-  const stale = {id:mode, identity:"a:team", url, ...post(mode), at:1,nextAt:1,state:"waiting"};
+  const legacy = {...stale};
+  delete legacy.localAttempt;
+  const old = page("a",{[key]:JSON.stringify([legacy])},{closed:[[mode,Date.now()]]});
+  await old.q.loadWriteMirror();
+  assert.equal(old.q.unsentWrites().length,0);
   const next = page("a", {[key]:JSON.stringify([stale])}, disk);
   await next.q.loadWriteMirror();
   assert.equal(next.q.unsentWrites().length,0);
@@ -427,3 +438,48 @@ for (const status of [403,404]) {
   assert.equal(again.q.unsentWrites().length,0);
 }
 console.log("Verified new call attempt with original server command and old copies suppressed");
+
+// Use the request functions called by the forms with the same command on correction.
+const client = read("leads/leads-client.ts");
+function section(start, end) {
+  const i = client.indexOf(start), j = client.indexOf(end, i);
+  assert.ok(i >= 0 && j > i);
+  return client.slice(i,j);
+}
+const actions = section("export class LeadsError", "const FALLBACK")
+  + section("export const KEPT_MESSAGE", "const NO_ANSWER")
+  + section("async function request<T>", "/** The same request and body helpers")
+  + section("function newTask(", "/** A task a manager")
+  + section("export function addLead(", "export type LeadFields");
+for (const status of [422,409]) for (const form of ["lead","task","reminder"]) {
+  const {env,q,storage,disk} = page("a");
+  Object.assign(env,{API:"/v1/lead-desk", READ_WAIT_MS:20000, DOMException, inTime:x=>x,
+    dropAhead(){},forgetSharedReads(){}});
+  const api=evaluate(stripTypeScriptTypes(actions,{mode:"transform"})+"\n;({addLead,addTask,addOwnTask})",env);
+  const id=crypto.randomUUID();
+  const submit=text=>form==="lead" ? api.addLead({phone:text},id)
+    : form==="task" ? api.addTask(lead,{title:text},id) : api.addOwnTask({title:text},id);
+  let stale;
+  env.fetch=async()=>{ stale=JSON.parse(storage[key])[0]; return Response.json({detail:"Edit"},{status}); };
+  await assert.rejects(submit("before"),e=>e.status===status);
+  await q.writesMirrored();
+  env.fetch=async()=>{throw Error("offline");};
+  await assert.rejects(submit("corrected"),e=>e.kept===true);
+  await q.writesMirrored();
+  assert.equal(disk.rows.length,1,form+" after "+status);
+  const saved=JSON.parse(storage[key])[0];
+  assert.equal(saved.id,id);
+  storage[key]=JSON.stringify([stale]);
+  const next=page("a",storage,disk);
+  await next.q.loadWriteMirror();
+  const delivered=[];
+  next.env.fetch=async (path,init)=>{delivered.push([path,JSON.parse(init.body)]);return Response.json({});};
+  await next.q.replayWrites({force:true});await next.q.writesMirrored();
+  assert.deepEqual(delivered,[[saved.url,JSON.parse(saved.body)]]);
+  assert.equal(delivered[0][1].command_id,id);
+  assert.equal(delivered[0][1][form==="lead"?"phone":"title"],"corrected");
+  const last=page("a",{[key]:JSON.stringify([saved])},disk);
+  await last.q.loadWriteMirror();
+  assert.equal(last.q.unsentWrites().length,0);
+}
+console.log("Verified corrected leads, tasks and reminders across offline restart");

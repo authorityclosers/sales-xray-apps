@@ -416,14 +416,14 @@ test("consecutive changes keep the newer lead revision in either copy", async ()
 });
 
 test("a cold start keeps only the current local call attempt in either store", async () => {
-  const original = {...row("call","calls/phone"), callAttempt:"first"};
-  const retry = {...original,callAttempt:"again"};
+  const original = {...row("call","calls/phone"), localAttempt:"first"};
+  const retry = {...original,localAttempt:"again"};
   for (const [local,mirror] of [[original,retry],[retry,original]]) {
     const now=originStore({[fresh]:JSON.stringify([local])});
     now.live=[mirror];
     now.closed=[["call:first",1]];
     await now.run("install");
-    assert.deepEqual(now.live.map(item=>item.callAttempt),["again"]);
+    assert.deepEqual(now.live.map(item=>item.localAttempt),["again"]);
     now.localStorage[fresh+":closed"] = JSON.stringify([["call:again",2]]);
     await now.run("install");
     assert.equal(now.live.length,0);

@@ -1031,6 +1031,10 @@ public class DialerUpdateTest {
             js("window.previousDocument=true;sessionStorage.testSeller='out';"
                 + "for(let n=0;n<3;n++)void fetch('/v1/me/workspaces')");
         }
+        signInSeller(next, hidden);
+    }
+
+    private void signInSeller(String next, String hidden) throws Exception {
         waitFor("!window.previousDocument && document.getElementById('company-login')");
         assertEquals("false", js("document.body.textContent.includes('" + hidden + "')"));
         String submit = "document.querySelector('[data-sx-feature=company_sign_in]')";
@@ -1098,6 +1102,14 @@ public class DialerUpdateTest {
         assertFalse("session retired", String.valueOf(cookies.getCookie(SITE + "/")).contains(name));
         assertEquals("true", js("JSON.parse(localStorage['sx-company-writes:v1']).some(r=>r.identity==='other:fixture'"
             + " && JSON.parse(r.body).note==='review-other')"));
+        js("window.previousDocument=true;delete sessionStorage.testOffline;window.dispatchEvent(new Event('online'))");
+        signInSeller("member", "review-other");
+        openNote();
+        assertEquals("false", js(EDITOR + ".value==='draft-other' || document.body.textContent.includes('review-other')"));
+        changeSeller("other", "review-other", false);
+        checkReviewNote("review-other");
+        openNote();
+        assertEquals("true", js(EDITOR + ".value==='draft-other'"));
     }
 
     @Test public void differentSeller() throws Exception {

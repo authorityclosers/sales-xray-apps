@@ -627,14 +627,14 @@ edit(sheet, "  // Saved, queued or skipped: nothing more to keep for this call."
     return () => window.removeEventListener("sx:flush-drafts", flush);
   }, []);`);
 
-// A call can be submitted again after a refusal. Its command stays stable
+// A corrected entry can follow a refusal. Its command stays stable
 // for the server, but a receipt closes only the removed local attempt.
-edit(queue, "  id: string;\n  identity: string;", "  id: string;\n  callAttempt?: string;\n  identity: string;");
+edit(queue, "  id: string;\n  identity: string;", "  id: string;\n  localAttempt?: string;\n  identity: string;");
 edit(queue, "      id,\n      identity: who,", `      id,
-      callAttempt: label === "A logged call" ? (twin ? twin.callAttempt : crypto.randomUUID()) : undefined,
+      localAttempt: twin ? twin.localAttempt : crypto.randomUUID(),
       identity: who,`);
 edit(queue, "function rememberClosed(id: string) {", `function receiptKey(row: QueuedWrite) {
-  return row.callAttempt ? row.id + ":" + row.callAttempt : row.id;
+  return row.localAttempt ? row.id + ":" + row.localAttempt : row.id;
 }
 
 function rememberClosed(id: string) {`);
