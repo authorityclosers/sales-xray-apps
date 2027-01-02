@@ -6,6 +6,7 @@ import { CallOutcome, LeadSheet, useTyping } from "./lead-sheet";
 import { WrapUpFrame } from "./wrap-up";
 import type { LeadDetail } from "./leads-client";
 import { parseCall } from "./native-phone";
+import { CompanyArea } from "../company-areas";
 
 vi.mock("next/link", () => ({ default: ({children}: {children: unknown}) => children }));
 it("shows one question on replay, without displaying a duration or claiming a connection", async () => {
@@ -141,5 +142,56 @@ it("never says how long a call from the company's history was as if this phone h
       host.remove();
       vi.unstubAllGlobals();
     }
+  }
+});
+
+it("says which calls another app version added to a lead, and keeps this app's own as they were", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  Element.prototype.scrollIntoView = () => undefined;
+  const id = "11111111-1111-4111-8111-111111111111";
+  const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  const call = (n: number, more: object) => ({
+    kind: "call", event_id: "call" + n, at: at(n), actor_name: "Seller", via: "phone", direction: "outgoing",
+    duration_seconds: 0, connected: true, outcome: "connected", ...more,
+  });
+  vi.stubGlobal("fetch", async (url: string) => String(url).split("?")[0].endsWith("/leads/" + id)
+    ? Response.json({
+      lead: { lead_id: id, name: "Lead", revision: 1, stage: "follow_up", stage_label: "Follow-up", attempts: 5, calls: 5,
+        source: "manual", source_label: "Added by hand", created_at: at(9), next_action_at: null },
+      fields: [], source_fields: [], reps: [], can_edit: true, call_mode: "phone", events: [
+        // Another version: taken, cut and made.
+        call(1, { direction: "incoming", duration_seconds: 253, confirmation: "call_log" }),
+        call(2, { direction: "rejected", connected: false, outcome: "not_connected", confirmation: "call_log" }),
+        call(3, { duration_seconds: 65, confirmation: "call_log" }),
+        // This app: logged by hand and answered, and from the Call button.
+        call(4, { confirmation: "manual" }),
+        call(5, { via: null, direction: null, duration_seconds: null, estimated: true, connected: null, outcome: null }),
+      ],
+    }) : Response.json({}, { status: 404 }));
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <CompanyArea.Provider value="leads">
+        <LeadSheet leadId={id} me={null} onClose={() => undefined} onChanged={() => undefined} />
+      </CompanyArea.Provider>
+    ));
+    await act(async () => new Promise(done => setTimeout(done, 20)));
+    const rows = [...document.querySelectorAll('li[data-kind="call"]')].map(row => row.textContent);
+    expect(rows).toHaveLength(5);
+    const other = "From another Sales XRay app version";
+    expect(rows[0]).toMatch(/^They called Seller · 4\s?min 13\s?s/);
+    expect(rows[0]).toContain(other);
+    expect(rows[1]).toContain("Seller cut their call" + other);
+    expect(rows[2]).toMatch(/^Seller called · 1\s?min 5\s?s/);
+    expect(rows[2]).toContain(other);
+    expect(rows[3]).toContain("Seller called · ConnectedFrom the phone dialer");
+    expect(rows[4]).toContain("Seller dialled");
+    expect(rows[4]).not.toContain("From ");
+    expect(document.body.textContent).not.toMatch(/call log|call history/i);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
   }
 });

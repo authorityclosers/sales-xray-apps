@@ -1001,3 +1001,11 @@ edit("styles.css", "html[data-sx-wait-logout] body {", `html[data-theme="dark"] 
 }
 
 html[data-sx-wait-logout] body {`);
+
+// A call another app version put into the company's history stays on the lead.
+// Say where it came from. A call logged by hand in this app is confirmed by its
+// seller ("manual") and reads as before.
+edit("leads/phone-call-text.ts", `"From the phone's call log"`, '"From another Sales XRay app version"', 2);
+edit("leads/phone-call-text.ts", '            : "From the phone dialer",', `            : event.confirmation === "manual"
+              ? "From the phone dialer"
+              : "From another Sales XRay app version",`);
