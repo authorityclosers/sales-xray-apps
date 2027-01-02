@@ -1,0 +1,202 @@
+name: Android dialer
+on:
+  workflow_dispatch:
+    inputs:
+      sign_dialer:
+        description: Sign the checked dialer bundle only (main, pinned web, no publishing)
+        type: boolean
+        default: false
+      web_ref:
+        type: string
+        description: Optional unsigned test ref (must resolve to the pinned commit)
+        required: false
+  push:
+    branches: [feat/company-dialer]
+    paths: [".github/workflows/android-dialer.yml", "apps/phone/**", "scripts/*dialer*", "scripts/*play*"]
+# Shared company screens and sign-in from one reviewed platform commit.
+env:
+  COMPANY_WEB: 21cd615c64a0b0bef2637a7714fbb7e56395840a
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  bundle:
+    outputs:
+      digest: ${{ steps.inspect.outputs.digest }}
+      inventory: ${{ steps.inspect.outputs.inventory }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: apps/phone
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: authorityclosers/authority-closers-platform
+          ref: ${{ inputs.web_ref || env.COMPANY_WEB }}
+          path: platform
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Prepare phone
+        run: |
+          test "$(git -C "$GITHUB_WORKSPACE/platform" rev-parse HEAD)" = "$COMPANY_WEB"
+          node --test ../../scripts/dialer.test.mjs
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx cap sync android
+          (cd android && JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew -PsxDialer testPlayDebugUnitTest :app:assemblePlayDebugAndroidTest)
+      - name: Check shared company screens for all supported states
+        working-directory: platform
+        run: |
+          corepack enable
+          corepack prepare pnpm@11.19.0 --activate
+          pnpm install --frozen-lockfile --filter "@ac/sales-xray-web..."
+          cd apps/sales-xray-web
+          pnpm exec vitest run app/company-door.test.tsx app/company-access.test.tsx app/company-areas.test.ts app/shell/company-work.test.tsx app/capture-setup/company-start.test.tsx app/calls/company-calls.test.tsx
+      - name: Company web shell
+        run: |
+          node ../../scripts/dialer-web.mjs "$GITHUB_WORKSPACE/platform"
+          node ../../scripts/dialer-storage.mjs "$GITHUB_WORKSPACE/platform/apps/sales-xray-web/app"
+          bash scripts/build-web-shell.sh "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web app.salesxray.in
+          node ../../scripts/dialer-assets.mjs "$GITHUB_WORKSPACE/platform" android/app/src/main/assets/web
+      - name: Check the dialer outcome and unsupported state with the exported sources
+        working-directory: platform/apps/sales-xray-web
+        run: |
+          cp "$GITHUB_WORKSPACE/scripts/dialer-outcome.test.tsx" app/leads/
+          cp "$GITHUB_WORKSPACE/scripts/dialer-access.test.tsx" app/
+          pnpm exec vitest run app/shell/company-work.test.tsx app/dialer-access.test.tsx app/leads/dialer-outcome.test.tsx app/capture-setup/company-start.test.tsx
+      - name: Unit tests and unsigned release
+        working-directory: apps/phone/android
+        env:
+          SX_VERSION_CODE: "100219"
+          SX_VERSION_NAME: "1.0.219"
+        run: |
+          ./gradlew --no-daemon -PsxDialer testPlayDebugUnitTest bundlePlayRelease
+      - name: Verify bundle and derive installable test APK
+        id: inspect
+        working-directory: apps/phone/android
+        env:
+          BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
+        run: |
+          curl --retry 3 -fsSL -o "$BUNDLETOOL" https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo "2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  $BUNDLETOOL" | sha256sum -c -
+          mkdir -p ../proof
+          cp app/build/outputs/bundle/playRelease/app-play-release.aab ../proof/
+          python3 ../../../scripts/test_dialer_package.py ../proof/app-play-release.aab -v
+          bash ../../../scripts/check-play-bundle.sh ../proof/app-play-release.aab ../proof --no-call-log
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify ../proof/universal.apk
+          echo "digest=$(sha256sum ../proof/app-play-release.aab | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "inventory=$(sha256sum ../proof/web-files.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          sed -n '1,/## bundletool/p' ../proof/permissions.txt
+          mv ../proof/universal.apk "../proof/sales-xray-android-play-${GITHUB_RUN_NUMBER}-test.apk"
+      - name: Keep checked release and universal APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sales-xray-android-${{ github.run_number }}-test
+          path: apps/phone/proof/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build the 1.0.154 update fixture from its original run revision
+        run: |
+          git fetch --no-tags --depth=1 origin d3f7c75f0b3ac9613a148c5e0937c3554622e0d1
+          git worktree add --detach "$RUNNER_TEMP/older" FETCH_HEAD
+          mkdir -p upgrade
+          (cd "$RUNNER_TEMP/older/apps/phone" && npm ci --ignore-scripts --no-audit --no-fund && npx cap sync android)
+          (cd "$RUNNER_TEMP/older/apps/phone/android" && SX_VERSION_CODE=100154 SX_VERSION_NAME=1.0.154 ./gradlew --no-daemon :app:assemblePlayDebug)
+          cp "$RUNNER_TEMP/older/apps/phone/android/app/build/outputs/apk/play/debug/app-play-debug.apk" upgrade/154.apk
+      - name: Derive previous APK from the 1.0.218 bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p upgrade
+          gh run download 51766770312 -R "$GITHUB_REPOSITORY" -n sales-xray-play-218 -D "$RUNNER_TEMP/previous"
+          previous=$(find "$RUNNER_TEMP/previous" -name '*.aab' -print -quit)
+          test -s "$previous"
+          debug=$(find "$HOME" -maxdepth 4 -name debug.keystore -type f -print -quit)
+          test -s "$debug"
+          java -jar "$RUNNER_TEMP/bundletool.jar" build-apks --bundle="$previous" --mode=universal \
+            --ks="$debug" --ks-pass=pass:android --ks-key-alias=androiddebugkey --key-pass=pass:android \
+            --output="$RUNNER_TEMP/previous.apks"
+          unzip -p "$RUNNER_TEMP/previous.apks" universal.apk > upgrade/218.apk
+          cp android/app/build/outputs/apk/androidTest/play/debug/app-play-debug-androidTest.apk upgrade/instrumentation.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Update in place on Android 14
+        run: |
+          (cd android && ./gradlew --stop)
+          cp proof/*.apk upgrade/
+          bash ../../scripts/emulator-play-no-call-log.sh upgrade evidence
+      - name: Keep emulator evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dialer-update-${{ github.run_number }}
+          path: apps/phone/evidence/
+          retention-days: 14
+
+  sign-dialer:
+    needs: bundle
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_dialer && !inputs.web_ref
+    environment: android-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sales-xray-android-${{ github.run_number }}-test
+          path: checked
+      - name: Match the tested bundle
+        env:
+          DIGEST: ${{ needs.bundle.outputs.digest }}
+          INVENTORY: ${{ needs.bundle.outputs.inventory }}
+        run: |
+          echo "$DIGEST  checked/app-play-release.aab" | sha256sum -c -
+          echo "$INVENTORY  checked/web-files.sha256" | sha256sum -c -
+          mkdir signed
+          cp checked/app-play-release.aab signed/company-dialer.aab
+      - name: Sign only the tested bundle
+        env:
+          STORE_BASE64: ${{ secrets.SX_PLAY_UPLOAD_STORE_BASE64 || secrets.SX_ANDROID_SIGNING_STORE_BASE64 }}
+          PASSWORD: ${{ secrets.SX_PLAY_UPLOAD_PASSWORD || secrets.SX_ANDROID_SIGNING_PASSWORD }}
+          ALIAS: ${{ secrets.SX_PLAY_UPLOAD_ALIAS || 'sales-xray' }}
+        run: |
+          set -eu
+          umask 077
+          key="$RUNNER_TEMP/upload.jks"
+          trap 'rm -f "$key"' EXIT
+          test -n "$STORE_BASE64" && test -n "$PASSWORD" || exit 1
+          printf '%s' "$STORE_BASE64" | base64 -d > "$key"
+          jarsigner -keystore "$key" -storepass:env PASSWORD -keypass:env PASSWORD signed/company-dialer.aab "$ALIAS"
+          jarsigner -verify -strict -keystore "$key" -storepass:env PASSWORD signed/company-dialer.aab "$ALIAS"
+      - name: Recheck the signed bundle and delivered permissions
+        env:
+          BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
+        run: |
+          curl --retry 3 -fsSL -o "$BUNDLETOOL" https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo "2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  $BUNDLETOOL" | sha256sum -c -
+          bash scripts/check-play-bundle.sh signed/company-dialer.aab signed --no-call-log --signed
+          cmp checked/web-files.sha256 signed/web-files.sha256
+          cmp checked/classes.txt signed/classes.txt
+          cmp checked/apk-permissions.txt signed/apk-permissions.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: company-dialer-signed-${{ github.run_number }}
+          path: |
+            signed/company-dialer.aab
+            signed/web-files.sha256
+            signed/*.txt
+            signed/bundle-manifest.xml
+          if-no-files-found: error
+          retention-days: 14

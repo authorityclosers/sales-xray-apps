@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dialer_action_start">#2DD4BF</color>
+    <color name="dialer_action_end">#22D3EE</color>
+    <color name="dialer_action_text">#0B0C0E</color>
+</resources>
