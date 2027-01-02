@@ -933,3 +933,16 @@ edit(sheet, `        },
       finish(saved, current.lead, after);`);
 edit(sheet, "    } finally {\n      busy.current = false;\n      setSaving(false);\n      onSaving?.(false);",
   "    } finally {\n      edit.finish();\n      busy.current = false;\n      setSaving(false);\n      onSaving?.(false);");
+
+// A tapped field on the after-call page keeps the focus, so the keyboard opens.
+// On its way there the focus is nowhere for a moment; look again before taking it.
+// Remove this edit when the pinned web source has the same change.
+edit("leads/wrap-up.tsx", `    if (document.activeElement === document.body)
+      box.current?.focus({ preventScroll: true });
+  });`, `    if (document.activeElement !== document.body) return;
+    const later = window.setTimeout(() => {
+      if (document.activeElement === document.body)
+        box.current?.focus({ preventScroll: true });
+    });
+    return () => window.clearTimeout(later);
+  });`);

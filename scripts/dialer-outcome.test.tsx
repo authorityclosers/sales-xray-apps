@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { CallOutcome } from "./lead-sheet";
+import { CallOutcome, useTyping } from "./lead-sheet";
+import { WrapUpFrame } from "./wrap-up";
 import type { LeadDetail } from "./leads-client";
 import { parseCall } from "./native-phone";
 
@@ -69,5 +70,42 @@ it("rechecks an open lead after account confirmation without publishing the acco
   } finally {
     setCallAccount(null);
     window.removeEventListener("sx:dial-account-ready", ready);
+  }
+});
+
+it("gives a tapped field the focus and keeps it on the page when a tapped answer goes", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(pointer: coarse)", addEventListener() {}, removeEventListener() {},
+  }));
+  function Lead({ answered }: { answered: boolean }) {
+    useTyping();
+    return <WrapUpFrame name="Lead">{answered ? <textarea /> : <button>Answer</button>}</WrapUpFrame>;
+  }
+  const settle = () => act(async () => new Promise(done => setTimeout(done, 20)));
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Lead answered={false} />));
+    expect(document.activeElement?.textContent).toBe("Answer");
+    await act(async () => root.render(<Lead answered />));
+    await settle();
+    const page = document.querySelector<HTMLElement>('[data-wrap-up] [role="dialog"]')!;
+    expect(document.activeElement).toBe(page);
+    // The order of a real tap: the old focus goes, the page hears of it with the
+    // focus nowhere, and the field gets it only if nothing else took it meanwhile.
+    const field = page.querySelector("textarea")!;
+    act(() => {
+      page.blur();
+      page.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: field }));
+    });
+    expect(document.activeElement).toBe(document.body);
+    field.focus();
+    await settle();
+    expect(document.activeElement).toBe(field);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
   }
 });
