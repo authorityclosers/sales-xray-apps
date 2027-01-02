@@ -350,7 +350,7 @@ edit("leads/native-phone.ts", "export async function pushStatus()", `export func
 export async function pushStatus()`);
 edit("account-navigation.tsx", 'import { forgetTyped } from "./leads/typed-text";', `import { closeDocument } from "./last-access";
 import { pushReset } from "./leads/native-phone";`);
-edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([forgetPerson(), pushReset(), flushed]);");
+edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([flushed, forgetPerson(), pushReset()]);");
 
 // The page can open before either store was prepared. Apply the same rules to
 // both queue readers, including a mirror that becomes readable after startup.
@@ -390,7 +390,7 @@ edit(queue, "parsed.filter(isWrite)", "companyWrites(parsed)");
 edit(queue, "value.filter(isWrite)", "companyWrites(value)");
 edit(queue, "        if (!item || item.state !== \"waiting\") continue;",
   '        if (!item || item.identity !== who || item.state !== "waiting") continue;');
-edit(queue, "          remove(item.id);\n          savedAt", "          rememberClosed(item.id);\n          remove(item.id);\n          savedAt");
+
 
 // A confirmed account sets the namespace in memory, even at storage quota.
 // No separate owner marker can be inherited by a later login.
@@ -421,7 +421,7 @@ export function forgetTyped() {
   } catch {}
 }
 `);
-edit("last-access.ts", "export function forgetAccess(): void {", "export function forgetAccess(): void {\n  claimTyped(null);");
+edit("last-access.ts", "export function forgetAccess(): void {", "export function forgetAccess(): void {\n  if (!leaving) claimTyped(null);");
 function scoped(path, name, original, kind, count) {
   const from = path.startsWith("shell/") ? "../../leads/typed-text" : "./typed-text";
   const source = readFileSync(join(app, path), "utf8");
@@ -463,7 +463,7 @@ for (const [path, name] of [
 const studio = "standalone-studio.tsx";
 const navigation = "account-navigation.tsx";
 edit("last-access.ts", 'import { claimTyped } from "./leads/typed-text";', `import { claimTyped } from "./leads/typed-text";
-import { stopWrites, writesMirrored } from "./sync/write-queue";
+import { stopWrites, finishWrites } from "./sync/write-queue";
 
 let confirmed: string | null = null;
 let leaving: Promise<void> | undefined;
@@ -474,17 +474,16 @@ export function closeDocument() {
     document.body.inert = true;
     window.dispatchEvent(new Event("sx:flush-drafts"));
     stopWrites();
-    forgetAccess();
-    leaving = Promise.race([
-      writesMirrored(),
-      new Promise<void>(resolve => window.setTimeout(resolve, 1000)),
-    ]);
+    leaving = finishWrites().finally(() => {
+      claimTyped(null);
+      forgetAccess();
+    });
   }
   return leaving;
 }
 
 export function replaceDocument(path = "/login/") {
-  if (!leaving) void closeDocument().then(() => window.location.replace(path));
+  if (!leaving) void closeDocument().finally(() => window.location.replace(path));
 }
 
 export function sameDocument(next: { person_id: string; session_id: string; selected_tenant_id: string | null } | null) {
@@ -607,6 +606,14 @@ edit(queue, "  return mirrorDb;", `  const opening = mirrorDb;
   if (!db && mirrorDb === opening) mirrorDb = null;
   return db;`);
 edit(queue, "function openMirror():", "async function openMirror():");
+edit(queue, `        const request = db
+          .transaction(MIRROR_STORE, "readonly")
+          .objectStore(MIRROR_STORE)
+          .get(MIRROR_KEY);`, `        const store = db.transaction(MIRROR_STORE, "readonly").objectStore(MIRROR_STORE);
+        const receipts = store.get("closed");
+        const request = store.get(MIRROR_KEY);`);
+edit(queue, "          const value: unknown = request.result;", `          if (!readReceipts(receipts.result)) return resolve(null);
+          const value: unknown = request.result;`);
 edit(queue, "resolve(Array.isArray(value) ? companyWrites(value) : null);",
   "resolve(value === undefined ? [] : Array.isArray(value) ? companyWrites(value) : null);");
 edit(queue, `    if (!db) return;
@@ -627,16 +634,17 @@ edit(queue, `    if (!db) return;
       try {
         const tx = db.transaction(MIRROR_STORE, "readwrite", { durability: "strict" });
         const store = tx.objectStore(MIRROR_STORE);
+        const receipts = store.get("closed");
         const read = store.get(MIRROR_KEY);
         read.onsuccess = () => {
           try {
             const value: unknown = read.result;
             if (value !== undefined && !Array.isArray(value)) return tx.abort();
-            const closed = closedIds();
+            if (!readReceipts(receipts.result)) return tx.abort();
             const known = new Set(list.map(row => row.id));
-            const missing = companyWrites(value ?? []).filter(row =>
-              !known.has(row.id) && !removed.has(row.id) && !closed.has(row.id));
-            store.put([...missing, ...list], MIRROR_KEY);
+            const missing = companyWrites(value ?? []).filter(row => !known.has(row.id));
+            store.put([...missing, ...list].filter(row => !removed.has(row.id)), MIRROR_KEY);
+            store.put([...removed], "closed");
           } catch { tx.abort(); }
         };
         tx.oncomplete = () => resolve(true);
@@ -645,7 +653,16 @@ edit(queue, `    if (!db) return;
     });`);
 edit(queue, "let mirrored: Promise<void> = Promise.resolve();", `let mirrored: Promise<void> = Promise.resolve();
 let committed = Promise.resolve(false);
-const removed = new Set<string>();`);
+const removed = new Map<string, number>();
+function readReceipts(value: unknown) {
+  if (value !== undefined && !Array.isArray(value)) return false;
+  for (const pair of value ?? []) {
+    if (!Array.isArray(pair) || typeof pair[0] !== "string" || !Number.isFinite(pair[1])) return false;
+    removed.set(pair[0], pair[1]);
+  }
+  for (const [id, at] of closedIds()) removed.set(id, at);
+  return true;
+}`);
 edit(queue, "  mirrored = mirrored.then(() => target.write(list)).catch(() => undefined);", `  committed = mirrored.then(async () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -664,9 +681,14 @@ edit(queue, "  mirrored = mirrored.then(() => target.write(list)).catch(() => un
 edit(queue, "    copy = await mirror.read();", "    copy = await mirror.read() ?? await mirror.read();");
 edit(queue, "(item) => !known.has(item.id) && !closed.has(item.id),",
   "(item) => !known.has(item.id) && !removed.has(item.id) && !closed.has(item.id),");
+edit(queue, "  if (!copy?.length) return;\n  const mine = items();", `  readReceipts(undefined);
+  const mine = items().filter(row => !removed.has(row.id));
+  if (mine.length !== items().length) store(mine);
+  if (!copy?.length) return;`);
+edit(queue, "  rememberClosed(id);\n  remove(id);", "  remove(id);");
 edit(queue, "function remove(id: string) {", `function remove(id: string) {
-  removed.add(id);`);
-edit(queue, "  if (response.ok) {\n    remove(id);", "  if (response.ok) {\n    rememberClosed(id);\n    remove(id);");
+  removed.set(id, Date.now());
+  rememberClosed(id);`);
 
 // The pending command may outlive this page. Only release the editor after
 // one of its two copies has actually succeeded.
@@ -698,3 +720,159 @@ edit(sheet, "      // Kept on this phone: the write queue holds the answer and i
         return;
       }
       // Kept on this phone: the write queue holds the answer and its note now,`);
+
+// While the editor still shows the words, a second tap retries the same
+// command. Release that editor once, even if the first request is still out
+// when this document closes.
+edit(queue, "let stopped = false;", `let stopped = false;
+type Editor = {
+  id: string; address: string; saved: () => void; rescue: () => boolean;
+  queued: boolean; held: boolean;
+};
+const editors = new Map<string, Editor>();
+const volatile = new Set<string>();
+
+export function startEdit(address: string | null, saved: () => void, rescue: () => boolean) {
+  if (stopped) return null;
+  if (address && editors.has(address)) {
+    if (editors.get(address)?.held) void retryStorage();
+    return null;
+  }
+  const edit: Editor = { address: address ?? "", id: crypto.randomUUID(), saved, rescue, queued:false, held:false };
+  if (address) editors.set(address, edit);
+  return { command:edit.id, finish() {
+    if (!edit.held && !stopped && editors.get(edit.address) === edit) editors.delete(edit.address);
+  }};
+}
+
+function releaseEditors() {
+  for (const edit of editors.values()) {
+    if (!(stopped || edit.held) || !edit.queued || volatile.has(edit.id)) continue;
+    editors.delete(edit.address);
+    edit.saved();
+  }
+}
+
+function stored(rows: readonly QueuedWrite[]) {
+  for (const row of rows) volatile.delete(row.id);
+  releaseEditors();
+}
+
+export async function finishWrites() {
+  const pause = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms));
+  const started = performance.now();
+  releaseEditors();
+  await Promise.race([writesMirrored(), pause(1000)]);
+  if (!volatile.size) return;
+  const line = document.createElement("p");
+  line.setAttribute("role", "status");
+  line.textContent = "Saving your changes…";
+  document.documentElement.append(line);
+  while (volatile.size && performance.now() - started < 8000) {
+    store(items());
+    if (volatile.size) await pause(250);
+  }
+  if (!volatile.size) return;
+  const safe = [...volatile].map(id => {
+    const edit = [...editors.values()].find(item => item.id === id);
+    return edit?.rescue() === true;
+  }).every(Boolean);
+  if (!safe) {
+    line.textContent = "Some changes couldn’t be saved on this phone.";
+    await pause(Math.max(0, 10000 - (performance.now() - started)));
+  }
+}`);
+edit(queue, "  const local = store([", `  const editor = [...editors.values()].find(entry => entry.id === command);
+  if (editor) {
+    editor.id = id;
+    editor.queued = true;
+  }
+  volatile.add(id);
+  const local = store([`);
+edit(queue, "  storageOk = kept;", `  if (kept) stored(next);
+  storageOk = kept || !volatile.size;`);
+edit(queue, "          if (!storageOk && cache === list) {", `          stored(list);
+          if (!storageOk && !volatile.size) {`);
+edit(queue, "  if (!kept || stopped || identity !== who)", `  if (!kept && editor) {
+    editor.held = true;
+    releaseEditors();
+  }
+  if (!kept || stopped || identity !== who)`);
+edit(queue, "  removed.set(id, Date.now());", `  volatile.delete(id);
+  removed.set(id, Date.now());`);
+edit(queue, "          if (awaited.has(item.id)) awaited.set(item.id, response);", `          stored([item]);
+          if (awaited.has(item.id)) awaited.set(item.id, response);`);
+edit(queue, "  cache = null;\n  snapshot = null;", `  cache = null;
+  stopped = false;
+  editors.clear();
+  volatile.clear();
+  removed.clear();
+  snapshot = null;`);
+
+edit(drafts, "export function draftAddress(", `export function rescueDraft(address: string | null, text: string) {
+  if (!address || !text.trim()) return false;
+  try {
+    if (localStorage.getItem(address) !== text) localStorage.setItem(address, text);
+    return localStorage.getItem(address) === text;
+  } catch { return false; }
+}
+
+export function draftAddress(`);
+edit(sheet, "import { draftAddress, keepDraft", "import { draftAddress, rescueDraft, keepDraft");
+edit(sheet, "import { unsentWrites, useWrites }", "import { startEdit, unsentWrites, useWrites }");
+edit(sheet, "    if (!filled || saving || busy.current) return;", `    if (!filled || saving || busy.current) return;
+    if (!latest.current.trim()) return;
+    const edit = startEdit(address,
+      () => setNote(wordsLeft(latest.current, note)),
+      () => rescueDraft(address, latest.current));
+    if (!edit) return;`);
+edit(sheet, "      onSaved(await addNote(leadId, note.trim()));", "      onSaved(await addNote(leadId, note.trim(), edit.command));");
+edit(sheet, `      busy.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className={styles.noteBox}`, `      edit.finish();
+      busy.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className={styles.noteBox}`);
+
+// Share the same completion path for an immediate and a later local save.
+const leadSource = readFileSync(join(app, sheet), "utf8");
+const answerBlock = leadSource.match(/      if \(failure instanceof LeadsError && failure.kept && current\) \{\n([^]*?)\n      \}\n      quick\?\.fallback\(\);/);
+if (!answerBlock?.[1].includes("answeredCallFor(keepIdentity, leadId)")) throw Error("Check saved answer");
+edit(sheet, answerBlock[0], `      if (failure instanceof LeadsError && failure.kept && current) {
+        savedHere();
+        if (onKept) return;
+      }
+      quick?.fallback();`);
+edit(sheet, `    try {
+      current = await (heard && isDial(heard)`, `    const savedHere = () => {
+      if (!current) return;
+${answerBlock[1].replace("held: failure.message === HELD_MESSAGE,", "held: false,").replace(/^  /gm, "")}
+    };
+    const edit = startEdit(address, savedHere, () => rescueDraft(address, note));
+    if (!edit) {
+      busy.current = false;
+      setSaving(false);
+      onSaving?.(false);
+      setQuickSaving(null);
+      return;
+    }
+    try {
+      current = await (heard && isDial(heard)`);
+edit(sheet, `        },
+      );
+      setKept(null);
+      finish(saved, current.lead, after);`, `        },
+        edit.command,
+      );
+      setKept(null);
+      finish(saved, current.lead, after);`);
+edit(sheet, "    } finally {\n      busy.current = false;\n      setSaving(false);\n      onSaving?.(false);",
+  "    } finally {\n      edit.finish();\n      busy.current = false;\n      setSaving(false);\n      onSaving?.(false);");

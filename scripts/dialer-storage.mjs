@@ -73,7 +73,8 @@ for (const first of ["a", "b"]) {
   const mirror = evaluate(read("sync/write-queue.ts") + "\n;INDEXED_MIRROR", env);
   env.indexedDB = {open(name) {
     assert.equal(name, "sx-company-writes");
-    const open = {result: {transaction: () => ({objectStore: () => ({get() {
+    const open = {result: {transaction: () => ({objectStore: () => ({get(key) {
+      if (key === "closed") return {result:[]};
       const read = {result: rows};
       queueMicrotask(() => read.onsuccess());
       return read;
@@ -114,7 +115,8 @@ function page(owner, storage = {}, disk = {}) {
   const indexedDB = {open() {
     const request = {result: {transaction(_store, mode) {
       const tx = {objectStore: () => ({
-        get() {
+        get(k) {
+          if (k === "closed") return {result:disk.closed};
           const result = {result: disk.rows};
           queueMicrotask(() => {
             if (disk[mode] > 0) {
@@ -125,8 +127,9 @@ function page(owner, storage = {}, disk = {}) {
           });
           return result;
         },
-        put(rows) {
-          const complete = () => { disk.rows = structuredClone(rows); tx.oncomplete(); };
+        put(rows, k) {
+          if (k === "closed") { tx.closed = structuredClone(rows); return; }
+          const complete = () => { disk.rows = structuredClone(rows); disk.closed = tx.closed; tx.oncomplete(); };
           if (disk.delay) disk.release = complete;
           else queueMicrotask(complete);
         },
@@ -138,14 +141,14 @@ function page(owner, storage = {}, disk = {}) {
   }};
   const timers = new Map();
   const visits = [];
-  const env = { localStorage, indexedDB, URL, Headers, AbortController, Event, onWorkspaceChange() {},
+  const env = { localStorage, indexedDB, URL, Headers, AbortController, Event, crypto, performance, onWorkspaceChange() {},
     location: { href:"https://app.salesxray.in/leads/", replace:path => visits.push(path) },
     document: {documentElement: {setAttribute() {}}, body:{}}, dispatchEvent() {},
     setTimeout(fn, ms) { timers.set(ms, fn); return ms; }, clearTimeout(ms) { timers.delete(ms); },
     fetch: async () => { throw Error("offline"); } };
   env.window = env;
   const module = (file, names) => evaluate(read(file) + "\n;({" + names + "})", env);
-  const q = module("sync/write-queue.ts", "sendWrite,loadWriteMirror,writesMirrored,setWriteIdentity,replayWrites,unsentWrites,discardWrite,resendWrite,writesNow,stopWrites");
+  const q = module("sync/write-queue.ts", "sendWrite,loadWriteMirror,writesMirrored,setWriteIdentity,replayWrites,unsentWrites,discardWrite,resendWrite,writesNow,stopWrites,finishWrites,startEdit");
   const typed = module("leads/typed-text.ts", "claimTyped,typedKey");
   Object.assign(env, typed, q);
   const drafts = module("leads/drafts.ts", "readDraft,keepDraft,wordsLeft,draftAddress");
@@ -260,3 +263,82 @@ await restart.q.writesMirrored();
 assert.deepEqual(delivered, ["first","second"]);
 assert.deepEqual(disk.rows, []);
 console.log("Verified durable saves and recovery after failed mirror reads");
+
+for (const mode of ["direct", "refused", "dismissed", "replayed"]) {
+  const {env,q,disk,storage} = page("a");
+  env.fetch = async () => ({ok:mode === "direct", status:mode === "refused" ? 422 : 503});
+  await q.sendWrite(url, post(mode));
+  if (mode === "dismissed" || mode === "replayed") {
+    env.fetch = async () => ({ok:mode === "replayed", status:409});
+    await q.replayWrites({force:true});
+    if (mode === "dismissed") q.discardWrite(mode);
+  }
+  await q.writesMirrored();
+  assert.equal(JSON.parse(storage[key + ":closed"])[0][0],mode);
+  assert.equal(disk.closed[0][0],mode);
+  assert.equal(disk.rows.length,0);
+  const stale = {id:mode, identity:"a:team", url, ...post(mode), at:1,nextAt:1,state:"waiting"};
+  const next = page("a", {[key]:JSON.stringify([stale])}, disk);
+  await next.q.loadWriteMirror();
+  assert.equal(next.q.unsentWrites().length,0);
+}
+console.log("Verified queue removal receipts in both stores");
+
+for (const path of [url,url.replace(/notes$/,"dispose")]) {
+  const {env,q,disk,timers} = page("a", {}, {full:true, delay:true});
+  const sends = [];
+  env.fetch = async (_url, init) => {
+    sends.push(JSON.parse(init.body).command_id);
+    return {ok:true};
+  };
+  let cleared = 0;
+  const start = () => q.startEdit("a:team:lead", () => { cleared++; }, () => false);
+  const edit = start();
+  const pending = q.sendWrite(path,post(edit.command));
+  await new Promise(setImmediate);
+  timers.get(2000)();
+  assert.equal((await pending).onDevice,false);
+  edit.finish();
+  assert.equal(cleared,0);
+  disk.full = false;
+  assert.equal(start(),null);
+  await q.replayWrites({force:true});
+  assert.deepEqual(sends,[edit.command]);
+  disk.delay = false;
+  disk.release();
+  await q.writesMirrored();
+  assert.equal(cleared,1);
+  assert.deepEqual(disk.rows,[]);
+}
+console.log("Verified one command and one editor completion after retry");
+
+for (const mode of ["stored", "recovered", "draft", "unavailable"]) {
+  const {env,q,module,disk,visits} = page("a",{}, {full:mode !== "stored",delay:true});
+  const access = module("last-access.ts","sameDocument");
+  access.sameDocument({person_id:"a",session_id:"s",selected_tenant_id:"team"});
+  let elapsed = 0, cleared = 0, rescued = 0;
+  const lines = [];
+  env.performance = {now:() => elapsed};
+  env.document.createElement = () => ({setAttribute(){}, set textContent(value) { lines.push(value); }});
+  env.document.documentElement.append = () => {};
+  env.setTimeout = (fn,ms) => {
+    if (ms <= 1000 || elapsed >= 8000) setImmediate(() => {
+      elapsed += ms;
+      if (mode === "recovered" && elapsed >= 2500) disk.full = false;
+      fn();
+    });
+  };
+  const edit = q.startEdit("a:team:lead", () => { cleared++; }, () => { rescued++; return mode === "draft"; });
+  env.fetch = () => new Promise(() => {});
+  void q.sendWrite(url,post(edit.command));
+  assert.equal(access.sameDocument(null),false);
+  assert.equal(env.document.body.inert,true);
+  assert.equal(visits.length,0);
+  for (let i=0;i<50 && !visits.length;i++) await new Promise(setImmediate);
+  assert.equal(visits.length,1);
+  assert.equal(cleared,Number(["stored","recovered"].includes(mode)));
+  assert.equal(rescued,1-cleared);
+  assert.equal(elapsed,{stored:1000,recovered:2500,draft:8000,unavailable:10000}[mode]);
+  assert.equal(lines.some(line => line.includes("couldn’t")),mode==="unavailable");
+}
+console.log("Verified bounded handoff, delayed recovery, draft fallback and warning");
