@@ -165,3 +165,9 @@ it("switches between light and dark in Settings", () => settings(async host => {
   await act(async () => row().click());
   expect(document.documentElement.dataset.theme).toBe("light");
 }));
+
+it("names account deletion once in Settings", () => settings(async host => {
+  expect(host.textContent?.match(/Delete account/g)).toHaveLength(1);
+  expect(host.querySelector('[data-sx-feature="account_delete_delete_account"]')?.textContent).toBe("Delete account");
+  expect(host.textContent).toContain("Close your account and delete its data.");
+}));

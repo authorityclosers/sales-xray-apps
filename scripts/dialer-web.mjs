@@ -985,3 +985,7 @@ edit(work, "        {links.map(([label, href]) => (", `        {theme && (
           </div>
         )}
         {links.map(([label, href]) => (`);
+
+// Settings: "Delete account" stands on its button, with what it does beside it.
+edit("account-delete.tsx", "            <span className={styles.rowLabel}>Delete account</span>",
+  "            {reveal ? null : <span className={styles.rowLabel}>Delete account</span>}");
