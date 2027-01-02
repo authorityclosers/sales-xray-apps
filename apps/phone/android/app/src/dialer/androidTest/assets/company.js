@@ -13,7 +13,7 @@
   const detail = { lead, phone: "0".repeat(8), email: null, owner_reason: null, next_action_note: null,
     fields: [], source_fields: [], events: [], can_edit: true, can_assign: false, reps: [], call_mode: "phone" };
   const real = window.fetch;
-  Object.defineProperty(navigator, "onLine", { get: () => true });
+  Object.defineProperty(navigator, "onLine", { get: () => !sessionStorage.testOffline });
   const json = (value, status = 200) => new Response(JSON.stringify(value), {
     status, headers: { "content-type": "application/json" }
   });

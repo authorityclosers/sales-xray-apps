@@ -17,7 +17,7 @@ for (const first of ["a", "b"]) {
     "sx-draft:lead": "earlier", "sx:task-titles": '["earlier"]',
     getItem(key) { return this[key] ?? null; }, setItem(key, value) { this[key] = value; }, removeItem(key) { delete this[key]; },
   };
-  const env = {localStorage, location: {href: "https://app.salesxray.in/dashboard/"}, URL, Headers, AbortController,
+  const env = {localStorage, crypto, location: {href: "https://app.salesxray.in/dashboard/"}, URL, Headers, AbortController,
     setTimeout, clearTimeout, sxClosedPerson: "another,closed", onWorkspaceChange() {}};
   env.window = env;
   const typed = evaluate(read("leads/typed-text.ts") + "\n;({claimTyped,forgetTyped,typedKey})", env);
@@ -270,7 +270,11 @@ console.log("Verified durable saves and recovery after failed mirror reads");
 
 for (const mode of ["direct", "refused", "dismissed", "replayed"]) {
   const {env,q,disk,storage} = page("a");
-  env.fetch = async () => ({ok:mode === "direct", status:mode === "refused" ? 422 : 503});
+  let stale;
+  env.fetch = async () => {
+    stale = JSON.parse(storage[key])[0];
+    return {ok:mode === "direct", status:mode === "refused" ? 422 : 503};
+  };
   await q.sendWrite(url, post(mode));
   if (mode === "dismissed" || mode === "replayed") {
     env.fetch = async () => ({ok:mode === "replayed", status:409});
@@ -278,10 +282,17 @@ for (const mode of ["direct", "refused", "dismissed", "replayed"]) {
     if (mode === "dismissed") q.discardWrite(mode);
   }
   await q.writesMirrored();
-  assert.equal(JSON.parse(storage[key + ":closed"])[0][0],mode);
-  assert.equal(disk.closed[0][0],mode);
+  assert.equal(stale.id,mode);
+  assert.ok(stale.localAttempt);
+  const receipt = mode + ":" + stale.localAttempt;
+  assert.equal(JSON.parse(storage[key + ":closed"])[0][0],receipt);
+  assert.equal(disk.closed[0][0],receipt);
   assert.equal(disk.rows.length,0);
-  const stale = {id:mode, identity:"a:team", url, ...post(mode), at:1,nextAt:1,state:"waiting"};
+  const legacy = {...stale};
+  delete legacy.localAttempt;
+  const old = page("a",{[key]:JSON.stringify([legacy])},{closed:[[mode,Date.now()]]});
+  await old.q.loadWriteMirror();
+  assert.equal(old.q.unsentWrites().length,0);
   const next = page("a", {[key]:JSON.stringify([stale])}, disk);
   await next.q.loadWriteMirror();
   assert.equal(next.q.unsentWrites().length,0);
@@ -346,3 +357,129 @@ for (const mode of ["stored", "recovered", "draft", "unavailable"]) {
   assert.equal(lines.some(line => line.includes("couldn’t")),mode==="unavailable");
 }
 console.log("Verified bounded handoff, delayed recovery, draft fallback and warning");
+
+// Simulate replacement by creating a new page over the same two stores.
+for (const denied of ["once", "always", "silent"]) {
+  const {env,module,storage,q} = page("a");
+  let attempts = 0, native = 0;
+  const marker = "sx.pending-logout";
+  const save = env.localStorage.setItem;
+  env.localStorage.setItem = (k,v) => {
+    if (k === marker && (++attempts === 1 || denied !== "once")) {
+      if (denied === "silent") return;
+      throw Error("full");
+    }
+    save(k,v);
+  };
+  const noop = () => {};
+  Object.assign(env,{sessionStorage:env.localStorage,forgetRedirectSignIn:noop,forgetSignInResult:noop,
+    forgetFreshSignIn:noop,dropEarlyReads:noop,rememberSubmission:noop,rememberPendingUpload:noop,
+    rememberDoor:noop,clearLegacySpeakerProfiles:noop,leaveIPhone:noop,pushReset:noop,
+    forgetPerson:()=>env.forgetAccess(), clearOfflineSession:async()=>{ native++; }});
+  Object.assign(env,module("last-access.ts","closeDocument,forgetAccess"));
+  Object.assign(env,module("company-signout.ts","deferLogout,pendingLogout"));
+  const nav=read("account-navigation.tsx");
+  const {leaveOffline}=evaluate(nav.slice(nav.indexOf("function forgetAccountHints()"),nav.indexOf("/**\n * Confirm the server"))+"\n;({leaveOffline})",env);
+  await q.sendWrite(url,post("unsent"));
+  await leaveOffline(null,false);
+  const fresh=page("a",storage);
+  const signout=fresh.module("company-signout.ts","pendingLogout");
+  assert.equal(signout.pendingLogout(),denied==="once");
+  assert.equal(native,denied==="once"?0:1);
+  assert.equal(fresh.q.unsentWrites()[0].id,"unsent");
+}
+console.log("Verified fresh sign-out after transient, permanent and silent storage failure");
+
+for (const status of [403,404]) for (const queued of [false,true]) {
+  const {env,storage,q,disk,module}=page("a");
+  if (queued) await q.sendWrite(url,post("ahead"));
+  let release;
+  env.fetch=async (_url,init)=>JSON.parse(init.body).command_id==="ahead"
+    ? new Response("{}") : new Promise(resolve=>{release=resolve;});
+  const pending=q.sendWrite(url,post("late"));
+  await new Promise(setImmediate);
+  const leaving=module("last-access.ts","closeDocument").closeDocument();
+  release(new Response("{}",{status}));
+  await pending;await leaving;await q.writesMirrored();
+  const next=page("b",storage,disk);
+  await next.q.loadWriteMirror();
+  assert.equal(next.q.unsentWrites().length,0);
+  next.enter("a");
+  const check=next.q.unsentWrites();
+  assert.equal(check.length,1);
+  assert.equal(check[0].state,"check");
+  assert.equal(check[0].status,status);
+  assert.equal(disk.rows[0].id,"late");
+}
+console.log("Verified owner review after hidden direct and awaited refusals");
+
+for (const status of [403,404]) {
+  const {env,storage,q,disk}=page("a");
+  const phone=url.replace(/notes$/,"calls/phone");
+  let stale;
+  env.fetch=async()=>{ stale=JSON.parse(storage[key])[0];return new Response("{}",{status}); };
+  const call={method:"POST",body:JSON.stringify({command_id:"same"})};
+  assert.equal((await q.sendWrite(phone,call)).kind,"refused");
+  await q.writesMirrored();
+  env.fetch=async()=>{throw Error("offline");};
+  assert.equal((await q.sendWrite(phone,call)).onDevice,true);
+  await q.writesMirrored();
+  assert.equal(disk.rows.length,1);
+  storage[key]=JSON.stringify([stale]);
+  const next=page("a",storage,disk);
+  await next.q.loadWriteMirror();
+  const sent=[];
+  next.env.fetch=async (_url,init)=>{sent.push(JSON.parse(init.body));return new Response("{}");};
+  await next.q.replayWrites({force:true});await next.q.writesMirrored();
+  assert.deepEqual(sent,[{command_id:"same"}]);
+  assert.equal(disk.rows.length,0);
+  const again=page("a",{[key]:JSON.stringify([stale])},disk);
+  await again.q.loadWriteMirror();
+  assert.equal(again.q.unsentWrites().length,0);
+}
+console.log("Verified new call attempt with original server command and old copies suppressed");
+
+// Use the request functions called by the forms with the same command on correction.
+const client = read("leads/leads-client.ts");
+function section(start, end) {
+  const i = client.indexOf(start), j = client.indexOf(end, i);
+  assert.ok(i >= 0 && j > i);
+  return client.slice(i,j);
+}
+const actions = section("export class LeadsError", "const FALLBACK")
+  + section("export const KEPT_MESSAGE", "const NO_ANSWER")
+  + section("async function request<T>", "/** The same request and body helpers")
+  + section("function newTask(", "/** A task a manager")
+  + section("export function addLead(", "export type LeadFields");
+for (const status of [422,409]) for (const form of ["lead","task","reminder"]) {
+  const {env,q,storage,disk} = page("a");
+  Object.assign(env,{API:"/v1/lead-desk", READ_WAIT_MS:20000, DOMException, inTime:x=>x,
+    dropAhead(){},forgetSharedReads(){}});
+  const api=evaluate(stripTypeScriptTypes(actions,{mode:"transform"})+"\n;({addLead,addTask,addOwnTask})",env);
+  const id=crypto.randomUUID();
+  const submit=text=>form==="lead" ? api.addLead({phone:text},id)
+    : form==="task" ? api.addTask(lead,{title:text},id) : api.addOwnTask({title:text},id);
+  let stale;
+  env.fetch=async()=>{ stale=JSON.parse(storage[key])[0]; return Response.json({detail:"Edit"},{status}); };
+  await assert.rejects(submit("before"),e=>e.status===status);
+  await q.writesMirrored();
+  env.fetch=async()=>{throw Error("offline");};
+  await assert.rejects(submit("corrected"),e=>e.kept===true);
+  await q.writesMirrored();
+  assert.equal(disk.rows.length,1,form+" after "+status);
+  const saved=JSON.parse(storage[key])[0];
+  assert.equal(saved.id,id);
+  storage[key]=JSON.stringify([stale]);
+  const next=page("a",storage,disk);
+  await next.q.loadWriteMirror();
+  const delivered=[];
+  next.env.fetch=async (path,init)=>{delivered.push([path,JSON.parse(init.body)]);return Response.json({});};
+  await next.q.replayWrites({force:true});await next.q.writesMirrored();
+  assert.deepEqual(delivered,[[saved.url,JSON.parse(saved.body)]]);
+  assert.equal(delivered[0][1].command_id,id);
+  assert.equal(delivered[0][1][form==="lead"?"phone":"title"],"corrected");
+  const last=page("a",{[key]:JSON.stringify([saved])},disk);
+  await last.q.loadWriteMirror();
+  assert.equal(last.q.unsentWrites().length,0);
+}
+console.log("Verified corrected leads, tasks and reminders across offline restart");

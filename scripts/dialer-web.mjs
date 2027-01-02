@@ -343,13 +343,17 @@ edit(work, 'import { AfterCallGuard } from "./after-call-guard";', `import { Aft
 import { PushKeeper } from "./push-keeper";`);
 edit(work, "      <AfterCallGuard", `      <PushKeeper accountKey={key} />
       <AfterCallGuard`);
-edit("leads/native-phone.ts", "export async function pushStatus()", `export function pushReset() {
+edit("leads/native-phone.ts", "export async function pushStatus()", `export function clearOfflineSession() {
+  return ask("clearOfflineSession", {}, 3000);
+}
+
+export function pushReset() {
   return ask("pushReset", {}, 3000).catch(() => undefined);
 }
 
 export async function pushStatus()`);
 edit("account-navigation.tsx", 'import { forgetTyped } from "./leads/typed-text";', `import { closeDocument } from "./last-access";
-import { pushReset } from "./leads/native-phone";`);
+import { clearOfflineSession, pushReset } from "./leads/native-phone";`);
 edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([flushed, forgetPerson(), pushReset()]);");
 
 // The page can open before either store was prepared. Apply the same rules to
@@ -545,13 +549,31 @@ edit(navigation, `  // Drafts, half-filled answers and what was opened last.
   forgetTyped();`, `  // Keep scoped drafts and open questions for their owner.
   const flushed = closeDocument();`);
 edit(navigation, "  deferLogout();", "  void closeDocument();\n  deferLogout();");
-edit(navigation, "    await clearDevice();\n  } finally {", `    await clearDevice();
+edit(navigation, "    await clearDevice();\n  } finally {", `    const clearing = clearDevice();
+    // forgetPerson releases the access cache before its first await.
+    if (!deferLogout()) {
+      try { await clearOfflineSession(); }
+      catch {
+        if (!deferLogout()) {
+          const retry = document.createElement("button");
+          retry.textContent = "Sign out could not finish. Try again";
+          retry.onclick = () => {
+            retry.remove();
+            void requestSalesXrayLogout(null, false, true).then(finishLogout, () => leaveOffline(null, false));
+          };
+          document.documentElement.append(retry);
+          return;
+        }
+      }
+    }
+    await clearing;
     window.location.replace("/login/");
   } finally {`);
-// If the phone was full, the offline sign-out marker may exist in memory
-// only. Carry the intent, never an account identifier, through replacement.
+// Retry after clearing the cache. A fresh window cannot see a memory-only
+// marker, so expire the session on this origin if the second write fails.
+edit("company-signout.ts", "    memoryOnly = false;", '    memoryOnly = localStorage.getItem(PENDING_LOGOUT) !== "1";');
 edit("company-signout.ts", "  window.dispatchEvent(new Event(changed));",
-  "  if (memoryOnly) window.name = PENDING_LOGOUT;");
+  "  if (memoryOnly) window.name = PENDING_LOGOUT;\n  return !memoryOnly;");
 edit("company-signout.ts", "export function pendingLogout() {", `export function pendingLogout() {
   if (window.name === PENDING_LOGOUT) return true;`);
 edit("company-signout.ts", "export function finishLogout() {", `export function finishLogout() {
@@ -571,6 +593,11 @@ edit(queue, "  const again = JSON.stringify(dueByNow(item, body));", `  if (swit
   const again = JSON.stringify(dueByNow(item, body));`);
 edit(queue, "export function discardWrite(id: string) {", `export function discardWrite(id: string) {
   if (switching || !identity || items().find(row => row.id === id)?.identity !== identity) return;`);
+
+// Once the editor is hidden, a rejected change needs a review card.
+edit(queue, '  remove(id);\n  return { kind: "refused", response };',
+  '  if (stopped) update(id, old => ({ ...old, state: "check", status: response.status }));\n  else remove(id);\n  return { kind: "refused", response };');
+edit(queue, "        if (awaited.has(item.id)) {", "        if (!stopped && awaited.has(item.id)) {");
 
 // Capture the fully scoped key in the editor's closure. A late response may
 // finish its own draft only while that exact editor still owns the words.
@@ -599,6 +626,18 @@ edit(sheet, "  // Saved, queued or skipped: nothing more to keep for this call."
     window.addEventListener("sx:flush-drafts", flush);
     return () => window.removeEventListener("sx:flush-drafts", flush);
   }, []);`);
+
+// A corrected entry can follow a refusal. Its command stays stable
+// for the server, but a receipt closes only the removed local attempt.
+edit(queue, "  id: string;\n  identity: string;", "  id: string;\n  localAttempt?: string;\n  identity: string;");
+edit(queue, "      id,\n      identity: who,", `      id,
+      localAttempt: twin ? twin.localAttempt : crypto.randomUUID(),
+      identity: who,`);
+edit(queue, "function rememberClosed(id: string) {", `function receiptKey(row: QueuedWrite) {
+  return row.localAttempt ? row.id + ":" + row.localAttempt : row.id;
+}
+
+function rememberClosed(id: string) {`);
 
 // Merge under the same strict transaction as the replacement. An aborted
 // startup read gives this document no authority to erase an unseen command.
@@ -643,9 +682,9 @@ edit(queue, `    if (!db) return;
             const value: unknown = read.result;
             if (value !== undefined && !Array.isArray(value)) return tx.abort();
             if (!readReceipts(receipts.result)) return tx.abort();
-            const known = new Set(list.map(row => row.id));
+            const known = new Set(list.filter(row => !removed.has(receiptKey(row))).map(row => row.id));
             const missing = companyWrites(value ?? []).filter(row => !known.has(row.id));
-            store.put([...missing, ...list].filter(row => !removed.has(row.id)), MIRROR_KEY);
+            store.put([...missing, ...list].filter(row => !removed.has(receiptKey(row))), MIRROR_KEY);
             store.put([...removed], "closed");
           } catch { tx.abort(); }
         };
@@ -682,15 +721,18 @@ edit(queue, "  mirrored = mirrored.then(() => target.write(list)).catch(() => un
   mirrored = committed.then(() => undefined);`);
 edit(queue, "    copy = await mirror.read();", "    copy = await mirror.read() ?? await mirror.read();");
 edit(queue, "(item) => !known.has(item.id) && !closed.has(item.id),",
-  "(item) => !known.has(item.id) && !removed.has(item.id) && !closed.has(item.id),");
+  "(item) => !known.has(item.id) && !removed.has(receiptKey(item)) && !closed.has(receiptKey(item)),");
 edit(queue, "  if (!copy?.length) return;\n  const mine = items();", `  readReceipts(undefined);
-  const mine = items().filter(row => !removed.has(row.id));
+  const mine = items().filter(row => !removed.has(receiptKey(row)));
   if (mine.length !== items().length) store(mine);
   if (!copy?.length) return;`);
 edit(queue, "  rememberClosed(id);\n  remove(id);", "  remove(id);");
 edit(queue, "function remove(id: string) {", `function remove(id: string) {
-  removed.set(id, Date.now());
-  rememberClosed(id);`);
+  const row = items().find(item => item.id === id);
+  if (!row) return;
+  const key = receiptKey(row);
+  removed.set(key, Date.now());
+  rememberClosed(key);`);
 
 // The pending command may outlive this page. Only release the editor after
 // one of its two copies has actually succeeded.
@@ -800,8 +842,8 @@ edit(queue, "  if (!kept || stopped || identity !== who)", `  if (!kept && edito
     releaseEditors();
   }
   if (!kept || stopped || identity !== who)`);
-edit(queue, "  removed.set(id, Date.now());", `  volatile.delete(id);
-  removed.set(id, Date.now());`);
+edit(queue, "  removed.set(key, Date.now());", `  volatile.delete(id);
+  removed.set(key, Date.now());`);
 edit(queue, "          if (awaited.has(item.id)) awaited.set(item.id, response);", `          stored([item]);
           if (awaited.has(item.id)) awaited.set(item.id, response);`);
 edit(queue, "  cache = null;\n  snapshot = null;", `  cache = null;
