@@ -355,6 +355,8 @@ edit("account-navigation.tsx", "  await forgetPerson();", "  await Promise.all([
 // The page can open before either store was prepared. Apply the same rules to
 // both queue readers, including a mirror that becomes readable after startup.
 const queue = "sync/write-queue.ts";
+// The server layout reads LAST_ACCESS_KEY. Keep the queue hook on the client.
+edit(queue, "/**\n * A seller's changes", '"use client";\n\n/**\n * A seller\'s changes');
 edit(queue, '"sx-writes:v1"', '"sx-company-writes:v1"');
 edit(queue, '"sx-writes"', '"sx-company-writes"');
 edit(queue, "function items(): QueuedWrite[] {", String.raw`function companyBody(url: string, body: RequestInit["body"]): RequestInit["body"] | false {

@@ -5,6 +5,10 @@ import {stripTypeScriptTypes} from "node:module";
 import vm from "node:vm";
 
 const read = file => readFileSync(process.argv[2] + "/" + file, "utf8");
+// The server reads the door marker through last-access. Its queue dependency
+// uses a React hook and must end the server import graph.
+assert.match(read("sync/write-queue.ts"), /^"use client";/);
+assert.doesNotMatch(read("last-access.ts"), /^"use client";/);
 function evaluate(source, env) {
   return vm.runInNewContext("{" + stripTypeScriptTypes(source.replace(/^import [^;]+;$/gm, "").replaceAll("export ", "")) + "}", env);
 }
