@@ -135,11 +135,15 @@ public class DialerUpdateTest {
             + "const base={identity:'" + writer + "',lead,method:'POST',at:Date.now(),attempts:1,status:0,"
             + "nextAt:Date.now()+600000,state:'waiting'};"
             + "const note='33333333-3333-4333-8333-333333333333';"
+            + "const rev=" + (older ? 5 : 6) + ",follow='44444444-4444-4444-8444-444444444444';"
             + "const writes=[{...base,id:'auto',url:'/v1/lead-desk/phone-log',body:'old'},"
             + "{...base,id:'broken',url:path+'/calls/phone',body:'old'},"
             + "{...base,id,url:path+'/calls/phone',label:'A logged call',body:JSON.stringify({command_id:id,duration_seconds:47})},"
-            + "{...base,id:note,url:path+'/notes',label:'A note',body:JSON.stringify({command_id:note,note:'edit'})}];"
+            + "{...base,id:note,url:path+'/notes',label:'A note',body:JSON.stringify({command_id:note,note:'edit',expected_revision:rev})},"
+            + "{...base,id:follow,url:path+'/follow-up',label:'A follow-up',body:JSON.stringify({command_id:follow,expected_revision:rev,at:new Date(Date.now()+86400000).toISOString()})}];"
             + "localStorage.setItem('sx-writes:v1',JSON.stringify(writes));"
+            // Model the exact split after the first change was sent, independently of disk flush timing.
+            + "for(const r of writes.slice(3))r.body=JSON.stringify({...JSON.parse(r.body),expected_revision:11-rev});"
             + "const db=indexedDB.open('sx-writes',1); db.onupgradeneeded=()=>db.result.createObjectStore('queue');"
             + "db.onsuccess=()=>{const tx=db.result.transaction('queue','readwrite');tx.objectStore('queue').put(writes,'list');"
             + "tx.oncomplete=()=>{db.result.close();window.seeded=true}}");
@@ -217,7 +221,8 @@ public class DialerUpdateTest {
             waitFor("document.getElementById('source')");
         }
         assertEquals("true", js("location.origin===" + JSONObject.quote(older ? PREVIOUS : SITE)
-            + " && JSON.parse(localStorage['sx-writes:v1']).length===4 && localStorage['sx-draft:lead']==='unfinished'"));
+            + " && JSON.parse(localStorage['sx-writes:v1']).length===5 && localStorage['sx-draft:lead']==='unfinished'"
+            + " && JSON.parse(JSON.parse(localStorage['sx-writes:v1'])[3].body).expected_revision===" + (older ? 5 : 6)));
     }
 
     private Intent open() {
@@ -545,7 +550,8 @@ public class DialerUpdateTest {
             js("indexedDB.databases().then(list=>window.hasOutbox=list.some(d=>d.name==='sx-outbox'));"
                 + "const db=indexedDB.open('sx-writes',1);db.onsuccess=()=>{const r=db.result.transaction('queue')"
                 + ".objectStore('queue').get('list');r.onsuccess=()=>{window.originalRows=r.result;db.result.close()}}");
-            waitFor("window.hasOutbox && window.originalRows?.length===4 && originalRows.some(r=>r.body.includes('duration_seconds'))");
+            waitFor("window.hasOutbox && window.originalRows?.length===5"
+                + " && originalRows.slice(3).every(r=>JSON.parse(r.body).expected_revision===" + (tracked ? 5 : 6) + ") && originalRows.some(r=>r.body.includes('duration_seconds'))");
         }
         if (!tracked) test.runOnMainSync(() -> {web.destroy();web=current;});
     }
@@ -558,7 +564,7 @@ public class DialerUpdateTest {
         assertEquals(!sent, "true".equals(js("!!localStorage['sx-company-writes:v1']")));
         js("const db=indexedDB.open('sx-company-writes',1);db.onsuccess=()=>{const q=db.result.transaction('queue').objectStore('queue');"
             + "const ids=q.get('imported'),rows=q.get('list');rows.onsuccess=()=>{window.receipts=ids.result;window.remaining=rows.result;db.result.close()}}");
-        waitFor("window.receipts?.length===2 && window.remaining?.length===" + (sent ? 0 : 2));
+        waitFor("window.receipts?.length===3 && window.remaining?.length===" + (sent ? 0 : 3));
     }
 
     @Test public void verifyUpdate() throws Exception {
@@ -619,10 +625,11 @@ public class DialerUpdateTest {
         assertEquals("true", js("(()=>{const db=indexedDB.open('sx-company-writes',1);"
             + "db.onsuccess=()=>{const r=db.result.transaction('queue').objectStore('queue').get('list');"
             + "r.onsuccess=()=>{window.mirror=r.result;db.result.close()}};return true})()"));
-        js("window.intact=rows=>rows?.length===2 && rows[0].id==='" + CALL_ID + "'"
+        js("window.intact=rows=>rows?.length===3 && rows[0].id==='" + CALL_ID + "'"
             + " && rows[0].url.endsWith('/calls/phone') && JSON.parse(rows[0].body).command_id===rows[0].id"
             + " && !('duration_seconds' in JSON.parse(rows[0].body)) && rows[1].url.endsWith('/notes')"
-            + " && JSON.parse(rows[1].body).note==='edit'");
+            + " && JSON.parse(rows[1].body).note==='edit' && rows[2].url.endsWith('/follow-up')"
+            + " && rows.slice(1).every(r=>JSON.parse(r.body).expected_revision===6)");
         waitFor("intact(JSON.parse(localStorage.getItem('sx-company-writes:v1')))");
         waitFor("intact(window.mirror)");
         assertEquals("true", js("intact(JSON.parse(localStorage.getItem('sx-company-writes:v1'))) && intact(window.mirror)"));
@@ -665,10 +672,11 @@ public class DialerUpdateTest {
             localPrompt(queuedLegacy());
         }
         if (!tracked && !queuedLegacy()) {
-            assertEquals("true", js("!sessionStorage.callRequests && !sessionStorage.savedNote"));
+            assertEquals("true", js("!sessionStorage.callRequests && !sessionStorage.savedNote && !sessionStorage.revisions"));
             return;
         }
         waitFor("sessionStorage.savedNote==='edit' && sessionStorage.callCount==='1' && !localStorage.getItem('sx-company-writes:v1')");
+        assertEquals("true", js("sessionStorage.revisions==='notes:6,follow-up:7,'"));
         if (tracked) {
             // The queued write already went. The pending question must reuse its command.
             js("document.querySelector('[data-sx-feature=wrap_up_no_answer]').click()");
@@ -999,6 +1007,73 @@ public class DialerUpdateTest {
         assertEquals(LEAD, start.getString("leadId"));
         assertTrue(start.getLong("startedMs") > 0);
         assertFalse(start.getString("appCallId").isEmpty());
+    }
+
+    private static final String EDITOR = "document.getElementById('lead-note-" + LEAD + "')";
+    private static final String OPEN_NOTE = "document.querySelector('button[aria-label=\"Add a note\"]')";
+
+    private void openNote() throws Exception {
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/leads/?lead=" + LEAD));
+        waitFor(OPEN_NOTE);
+        js(OPEN_NOTE + ".click()");
+        waitFor(EDITOR);
+    }
+
+    private void changeSeller(String next, String hidden, boolean button) throws Exception {
+        if (button) {
+            test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
+            String signOut = "Array.from(document.querySelectorAll('button')).find(b=>b.innerText.trim()==='Sign out')";
+            waitFor(signOut);
+            js("window.previousDocument=true;" + signOut + ".click()");
+        } else {
+            js("window.previousDocument=true;sessionStorage.testSeller='out';"
+                + "for(let n=0;n<3;n++)void fetch('/v1/me/workspaces')");
+        }
+        waitFor("!window.previousDocument && document.getElementById('company-login')");
+        assertEquals("false", js("document.body.textContent.includes('" + hidden + "')"));
+        String submit = "document.querySelector('[data-sx-feature=company_sign_in]')";
+        waitFor(submit + " && !" + submit + ".disabled");
+        js("document.getElementById('company-login').value='" + next + "';"
+            + "document.getElementById('company-password').value=crypto.randomUUID();" + submit + ".click()");
+        waitFor("sessionStorage.testSeller==='" + next + "' && location.pathname.startsWith('/dashboard')"
+            + " && document.querySelector('nav[aria-label=Main]')");
+    }
+
+    private void checkReviewNote(String marker) throws Exception {
+        waitFor("document.querySelector('[data-notice-stack]') && document.body.textContent.includes(\"wasn't saved\")");
+        js("document.querySelector('[data-sx-feature=shell_notice_center_open]')?.click()");
+        waitFor("document.querySelector('[data-notice-stack]')?.textContent.includes('" + marker + "')");
+    }
+
+    @Test public void sellerSessions() throws Exception {
+        launch();
+        confirmedMember("member");
+        for (String first : new String[]{"member", "other"}) {
+            String next = first.equals("member") ? "other" : "member";
+            String marker = "review-" + first;
+            String draft = "draft-" + first;
+            // Load an ordinary waiting change. Its replay receives a conflict.
+            test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
+            waitFor("document.body.innerText.includes('Usage analytics and crash reporting are off')");
+            js("sessionStorage.testSeller='" + first + "';(() => {const id=crypto.randomUUID();"
+                + "localStorage.setItem('sx-company-writes:v1',JSON.stringify([{id,identity:'" + first + ":fixture',"
+                + "label:'A note',at:Date.now(),attempts:0,nextAt:0,state:'waiting',status:null,method:'POST',"
+                + "lead:'" + LEAD + "',url:'/v1/lead-desk/leads/" + LEAD + "/notes',"
+                + "body:JSON.stringify({command_id:id,note:'" + marker + "'})}]))})()");
+            openNote();
+            js("(() => {const el=" + EDITOR + ";Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')"
+                + ".set.call(el,'" + draft + "');el.dispatchEvent(new Event('input',{bubbles:true}))})()");
+            waitFor("localStorage['sx-company:" + first + ":fixture:draft:note:" + LEAD + "']==='" + draft + "'");
+            waitFor("JSON.parse(localStorage['sx-company-writes:v1'])[0].state==='check'");
+            changeSeller(next, marker, first.equals("other"));
+            assertEquals("false", js("document.body.textContent.includes('" + marker + "')"));
+            openNote();
+            assertEquals("false", js(EDITOR + ".value==='" + draft + "' || document.body.textContent.includes('" + marker + "')"));
+            changeSeller(first, marker, false);
+            checkReviewNote(marker);
+            openNote();
+            assertEquals("true", js(EDITOR + ".value==='" + draft + "'"));
+        }
     }
 
     @Test public void differentSeller() throws Exception {

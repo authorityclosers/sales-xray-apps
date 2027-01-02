@@ -107,6 +107,8 @@ exercise incompatibleMirror
 adb shell pm clear "$package"
 exercise routes
 adb shell pm clear "$package"
+exercise sellerSessions
+adb shell pm clear "$package"
 exercise accountClosure
 adb shell pm clear "$package"
 exercise nativeActions
