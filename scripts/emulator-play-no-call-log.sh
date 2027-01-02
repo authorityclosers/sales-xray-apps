@@ -109,6 +109,19 @@ exercise routes
 adb shell pm clear "$package"
 exercise sellerSessions
 adb shell pm clear "$package"
+# Stop the process as soon as the signed-out page shows, and once ten seconds later.
+for seconds in 0 10; do
+  version=signout-$seconds
+  adb shell am instrument -w -e fixture "$version" -e class "$package.DialerUpdateTest#offlineSignOut" \
+    "$package.test/androidx.test.runner.AndroidJUnitRunner" > "$out/$version.txt" 2>&1 &
+  run=$!
+  timeout 180 adb logcat -m 1 -e "$version" -s DialerSignOut:I || { cat "$out/$version.txt"; exit 1; }
+  sleep "$seconds"
+  adb shell am force-stop "$package"
+  wait "$run" || true
+  exercise signedOutStart
+  adb shell pm clear "$package"
+done
 exercise accountClosure
 adb shell pm clear "$package"
 exercise nativeActions

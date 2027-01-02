@@ -1112,6 +1112,53 @@ public class DialerUpdateTest {
         assertEquals("true", js(EDITOR + ".value==='draft-other'"));
     }
 
+    // The script stops the process after this marker, at once or ten seconds later.
+    @Test public void offlineSignOut() throws Exception {
+        launch();
+        js("sessionStorage.testSeller='member'");
+        confirmedMember("member");
+        openNote();
+        js("(() => {const el=" + EDITOR + ";Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')"
+            + ".set.call(el,'draft-member');el.dispatchEvent(new Event('input',{bubbles:true}))})()");
+        waitFor("localStorage['sx-company:member:fixture:draft:note:" + LEAD + "']==='draft-member'"
+            + " && document.body.innerText.includes('Sample')");
+        // The earlier pages must be on disk. Only the sign-out itself is recent.
+        SystemClock.sleep(6000);
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
+        String leave = "Array.from(document.querySelectorAll('button')).find(b=>b.innerText.trim()==='Sign out')";
+        waitFor(leave);
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setCookie(SITE + "/", "__Host-ac_session=" + java.util.UUID.randomUUID() + "; Max-Age=3600; Path=/; Secure; HttpOnly");
+        cookies.flush();
+        assertTrue("fixture session present", String.valueOf(cookies.getCookie(SITE + "/")).contains("__Host-ac_session="));
+        js("sessionStorage.testOffline='1';window.previousDocument=true;" + leave + ".click()");
+        waitFor("!window.previousDocument && location.pathname.startsWith('/login')"
+            + " && document.body.innerText.includes('Signed out on this device')");
+        android.util.Log.i("DialerSignOut", InstrumentationRegistry.getArguments().getString("fixture"));
+        SystemClock.sleep(60000);
+        fail("The process was not stopped");
+    }
+
+    @Test public void signedOutStart() throws Exception {
+        String shown = "[document.body.innerText,...Array.from(document.querySelectorAll('input,textarea'),e=>e.value)]"
+            + ".some(text=>/Sample|Example|Seller|member/.test(text))";
+        // Like the server, this session is valid only while the phone still has its cookie.
+        boolean kept = String.valueOf(CookieManager.getInstance().getCookie(SITE + "/")).contains("__Host-ac_session=");
+        launch();
+        waitFor("document.getElementById('company-login')"
+            + " || /Check your internet connection|Signed out on this device/.test(document.body.innerText)");
+        assertEquals("false", js(shown));
+        js("sessionStorage.testSeller='" + (kept ? "member" : "out") + "'");
+        confirmedMember("member");
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/dashboard/"));
+        waitFor("document.getElementById('company-login')");
+        assertFalse("session retired", kept);
+        assertEquals("false", js(shown));
+        signInSeller("other", "draft-member");
+        openNote();
+        assertEquals("false", js(EDITOR + ".value.includes('draft-member')"));
+    }
+
     @Test public void differentSeller() throws Exception {
         lead("other");
         waitFor("document.querySelector('[aria-label=\"Call Sample\"]')");

@@ -359,13 +359,13 @@ for (const mode of ["stored", "recovered", "draft", "unavailable"]) {
 console.log("Verified bounded handoff, delayed recovery, draft fallback and warning");
 
 // Simulate replacement by creating a new page over the same two stores.
-for (const denied of ["once", "always", "silent"]) {
-  const {env,module,storage,q} = page("a");
-  let attempts = 0, native = 0;
+for (const denied of ["never", "once", "always", "silent"]) {
+  const {env,module,storage,q,visits} = page("a");
+  let attempts = 0, native = 0, ended;
   const marker = "sx.pending-logout";
   const save = env.localStorage.setItem;
   env.localStorage.setItem = (k,v) => {
-    if (k === marker && (++attempts === 1 || denied !== "once")) {
+    if (k === marker && denied !== "never" && (++attempts === 1 || denied !== "once")) {
       if (denied === "silent") return;
       throw Error("full");
     }
@@ -375,20 +375,93 @@ for (const denied of ["once", "always", "silent"]) {
   Object.assign(env,{sessionStorage:env.localStorage,forgetRedirectSignIn:noop,forgetSignInResult:noop,
     forgetFreshSignIn:noop,dropEarlyReads:noop,rememberSubmission:noop,rememberPendingUpload:noop,
     rememberDoor:noop,clearLegacySpeakerProfiles:noop,leaveIPhone:noop,pushReset:noop,
-    forgetPerson:()=>env.forgetAccess(), clearOfflineSession:async()=>{ native++; }});
+    forgetPerson:()=>env.forgetAccess(), clearOfflineSession:()=>{ native++; return new Promise(resolve=>{ ended=resolve; }); }});
   Object.assign(env,module("last-access.ts","closeDocument,forgetAccess"));
   Object.assign(env,module("company-signout.ts","deferLogout,pendingLogout"));
   const nav=read("account-navigation.tsx");
   const {leaveOffline}=evaluate(nav.slice(nav.indexOf("function forgetAccountHints()"),nav.indexOf("/**\n * Confirm the server"))+"\n;({leaveOffline})",env);
   await q.sendWrite(url,post("unsent"));
-  await leaveOffline(null,false);
+  const leaving=leaveOffline(null,false);
+  await new Promise(setImmediate);
+  assert.equal(native,1,"the phone ends the session");
+  assert.deepEqual(visits,[]);
+  ended();
+  await leaving;
+  assert.deepEqual(visits,["/login/"]);
   const fresh=page("a",storage);
   const signout=fresh.module("company-signout.ts","pendingLogout");
-  assert.equal(signout.pendingLogout(),denied==="once");
-  assert.equal(native,denied==="once"?0:1);
+  assert.equal(signout.pendingLogout(),["never","once"].includes(denied));
   assert.equal(fresh.q.unsentWrites()[0].id,"unsent");
 }
 console.log("Verified fresh sign-out after transient, permanent and silent storage failure");
+
+// The phone could not answer: the retry stays until a later try succeeds.
+for (const full of [true, false]) {
+  const {env,module,visits} = page("a");
+  const save = env.localStorage.setItem;
+  env.localStorage.setItem = (k,v) => { if (full && k === "sx.pending-logout") throw Error("full"); save(k,v); };
+  let working = false, native = 0, server = 0, status = 0;
+  const shown = [], noop = () => {};
+  env.document.createElement = () => {
+    const made = {style:{}, remove() { shown.splice(shown.indexOf(made),1); }};
+    return made;
+  };
+  env.document.documentElement.append = made => shown.push(made);
+  env.fetch = async () => { server++; if (!status) throw Error("offline"); return {status}; };
+  Object.assign(env,{sessionStorage:env.localStorage,forgetRedirectSignIn:noop,forgetSignInResult:noop,
+    forgetFreshSignIn:noop,dropEarlyReads:noop,rememberSubmission:noop,rememberPendingUpload:noop,
+    rememberDoor:noop,clearLegacySpeakerProfiles:noop,leaveIPhone:noop,pushReset:noop,forgetIPhoneAddress:noop,
+    navigator:{},AbortSignal,forgetPerson:()=>env.forgetAccess(),
+    clearOfflineSession:async()=>{ native++; if (!working) throw Error("failed"); }});
+  Object.assign(env,module("last-access.ts","closeDocument,forgetAccess"));
+  Object.assign(env,module("company-signout.ts","deferLogout,finishLogout"));
+  const nav=read("account-navigation.tsx");
+  const {leaveOffline,requestSalesXrayLogout}=evaluate(nav.slice(nav.indexOf("function forgetAccountHints()"),
+    nav.indexOf("/**\n * Server-confirmed"))+"\n;({leaveOffline,requestSalesXrayLogout})",env);
+  await leaveOffline(null,false);
+  assert.equal(shown.length,1,"a retry is offered");
+  assert.match(shown[0].style.cssText ?? "",/position:fixed;top:40%;left:16px;right:16px;/,"the retry is on the visible screen");
+  assert.deepEqual(visits,[]);
+  shown[0].onclick();
+  for (let i=0;i<20;i++) await new Promise(setImmediate);
+  assert.equal(shown.length,1);
+  assert.equal(native,2);
+  assert.deepEqual(visits,[]);
+  working = true;
+  shown[0].onclick();
+  for (let i=0;i<20;i++) await new Promise(setImmediate);
+  assert.equal(shown.length,0);
+  assert.deepEqual(visits,["/login/"]);
+  // A confirmed sign-out needs neither the phone nor the mark.
+  const before = native;
+  status = 204;
+  await requestSalesXrayLogout(null,false,true);
+  assert.equal(server,3);
+  assert.equal(native,before);
+}
+console.log("Verified sign-out retry and confirmed sign-out");
+
+// Once this document is closing, an upload no longer asks to stay.
+{
+  const source = read("hooks/upload-session.tsx");
+  const guard = source.match(/private readonly confirmLeave = (\(event: BeforeUnloadEvent\) => \{[^]*?\n  \});/)?.[1];
+  assert.ok(guard);
+  const {env,module,visits} = page("a");
+  const confirmLeave = evaluate("(" + guard + ")",env);
+  const stays = () => {
+    let asked = false;
+    confirmLeave({preventDefault() { asked = true; }});
+    return asked;
+  };
+  env.location.replace = path => { if (!stays()) visits.push(path); };
+  const access = module("last-access.ts","sameDocument");
+  access.sameDocument({person_id:"a",session_id:"s",selected_tenant_id:"team"});
+  assert.equal(stays(),true);
+  assert.equal(access.sameDocument(null),false);
+  for (let i=0;i<20;i++) await new Promise(setImmediate);
+  assert.deepEqual(visits,["/login/"],"the closing document is replaced");
+}
+console.log("Verified document replacement during an upload");
 
 for (const status of [403,404]) for (const queued of [false,true]) {
   const {env,storage,q,disk,module}=page("a");
@@ -438,6 +511,60 @@ for (const status of [403,404]) {
   assert.equal(again.q.unsentWrites().length,0);
 }
 console.log("Verified new call attempt with original server command and old copies suppressed");
+
+// A second copy of a request can still be out when its command is tried again.
+// Its answer belongs to the earlier local attempt only.
+for (const answer of [200,403,404,422,503,"timeout"]) for (const form of ["calls/phone","lead"]) {
+  const {env,storage,q,disk,timers}=page("a");
+  const path=form==="lead" ? "/v1/lead-desk/leads" : url.replace(/notes$/,form);
+  const body=phone=>({method:"POST",body:JSON.stringify({command_id:"same",...(form==="lead"?{phone}:{})})});
+  const replies=[];
+  env.fetch=()=>new Promise(resolve=>{replies.push(resolve);});
+  const first=q.sendWrite(path,body("before"));
+  await new Promise(setImmediate);
+  const replay=q.replayWrites({force:true});
+  await new Promise(setImmediate);
+  assert.equal(replies.length,2);
+  replies[0](new Response("{}",{status:form==="lead"?422:404}));
+  assert.equal((await first).kind,"refused");
+  env.fetch=async()=>{throw Error("offline");};
+  assert.equal((await q.sendWrite(path,body("corrected"))).onDevice,true);
+  const kept=storage[key];
+  if (answer==="timeout") timers.get(30000)();
+  else replies[1](new Response("{}",{status:answer}));
+  await replay;await q.writesMirrored();
+  assert.equal(storage[key],kept,form+" after a late "+answer);
+  assert.equal(JSON.stringify(disk.rows),kept);
+  if (form!=="lead") await q.sendWrite(url.replace(/notes$/,"dispose"),post("result"));
+  await q.writesMirrored();
+  const next=page("a",storage,disk);
+  await next.q.loadWriteMirror();
+  const sent=[];
+  next.env.fetch=async (_url,init)=>{sent.push(JSON.parse(init.body));return new Response("{}");};
+  await next.q.replayWrites({force:true});await next.q.writesMirrored();
+  assert.deepEqual(sent,form==="lead" ? [{command_id:"same",phone:"corrected"}]
+    : [{command_id:"same"},{command_id:"result",note:"result"}]);
+  assert.deepEqual(disk.rows,[]);
+}
+// An accepted copy of a change that has already left still moves the next one on.
+{
+  const {env,q}=page("a");
+  const edit=id=>({method:"POST",body:JSON.stringify({command_id:id,note:id,expected_revision:5})});
+  const replies=[], sent=[];
+  env.fetch=(_url,init)=>new Promise(resolve=>{sent.push(JSON.parse(init.body));replies.push(resolve);});
+  const first=q.sendWrite(url,edit("one"));
+  await new Promise(setImmediate);
+  const second=q.sendWrite(url,edit("two"));
+  await new Promise(setImmediate);
+  for (const reply of replies.slice()) { reply(Response.json({lead:{revision:6}})); await new Promise(setImmediate); }
+  assert.equal((await first).kind,"sent");
+  for (let i=0;i<20 && sent.length<3;i++) await new Promise(setImmediate);
+  assert.equal(sent[2].command_id,"two");
+  assert.equal(sent[2].expected_revision,6);
+  replies[2](Response.json({}));
+  assert.equal((await second).kind,"sent");
+}
+console.log("Verified late answers stay with their own local attempt");
 
 // Use the request functions called by the forms with the same command on correction.
 const client = read("leads/leads-client.ts");

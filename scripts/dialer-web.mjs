@@ -551,24 +551,26 @@ edit(navigation, `  // Drafts, half-filled answers and what was opened last.
 edit(navigation, "  deferLogout();", "  void closeDocument();\n  deferLogout();");
 edit(navigation, "    await clearDevice();\n  } finally {", `    const clearing = clearDevice();
     // forgetPerson releases the access cache before its first await.
-    if (!deferLogout()) {
-      try { await clearOfflineSession(); }
-      catch {
-        if (!deferLogout()) {
-          const retry = document.createElement("button");
-          retry.textContent = "Sign out could not finish. Try again";
-          retry.onclick = () => {
-            retry.remove();
-            void requestSalesXrayLogout(null, false, true).then(finishLogout, () => leaveOffline(null, false));
-          };
-          document.documentElement.append(retry);
-          return;
-        }
-      }
+    deferLogout();
+    // The phone ends the session before the signed-out page opens.
+    try { await clearOfflineSession(); }
+    catch {
+      const retry = document.createElement("button");
+      retry.textContent = "Sign out could not finish. Try again";
+      retry.style.cssText = "position:fixed;top:40%;left:16px;right:16px;padding:16px;z-index:2147483647";
+      retry.onclick = () => {
+        retry.remove();
+        void requestSalesXrayLogout(null, false, true).then(finishLogout, () => leaveOffline(null, false));
+      };
+      document.documentElement.append(retry);
+      return;
     }
     await clearing;
     window.location.replace("/login/");
   } finally {`);
+// The closing document has already decided. Its upload no longer asks to stay.
+edit("hooks/upload-session.tsx", "  private readonly confirmLeave = (event: BeforeUnloadEvent) => {",
+  "  private readonly confirmLeave = (event: BeforeUnloadEvent) => {\n    if (document.body.inert) return;");
 // Retry after clearing the cache. A fresh window cannot see a memory-only
 // marker, so expire the session on this origin if the second write fails.
 edit("company-signout.ts", "    memoryOnly = false;", '    memoryOnly = localStorage.getItem(PENDING_LOGOUT) !== "1";');
@@ -638,6 +640,17 @@ edit(queue, "function rememberClosed(id: string) {", `function receiptKey(row: Q
 }
 
 function rememberClosed(id: string) {`);
+
+// A replay answer applies only to the local attempt that was sent.
+edit(queue, "        let reply: { response: Response; text: string | null };", `        const replaced = () => items().some(row => row.id === item.id && row.localAttempt !== item.localAttempt);
+        let reply: { response: Response; text: string | null };`);
+edit(queue, "          later(item.id, 0);\n          break;", "          if (!replaced()) later(item.id, 0);\n          break;");
+edit(queue, "        const { response } = reply;\n", `        const { response } = reply;
+        if (replaced()) {
+          if (keepFor(response.status)) break;
+          continue;
+        }
+`);
 
 // Merge under the same strict transaction as the replacement. An aborted
 // startup read gives this document no authority to erase an unseen command.
