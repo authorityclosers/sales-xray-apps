@@ -946,3 +946,17 @@ edit("leads/wrap-up.tsx", `    if (document.activeElement === document.body)
     });
     return () => window.clearTimeout(later);
   });`);
+
+// This version times no call. A call in the company's history may carry a length
+// from elsewhere; the after-call page never repeats it as this phone's own.
+edit(sheet, `      {heard &&
+      heard.confirmation !== "dialer" &&
+      heard.confirmation !== "lead_start" ? (
+        <PhoneCallEvidence key={keepKey} call={heard} />
+      ) : null}
+`, "");
+edit(sheet, `          line={
+            after?.heard?.connected === true && !unanswered(after.heard)
+              ? \`Talked \${talkTime(after.heard.durationSeconds ?? 0)} · just now\`
+              : null
+          }`, "          line={null}");

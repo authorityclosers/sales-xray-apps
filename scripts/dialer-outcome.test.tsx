@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { CallOutcome, useTyping } from "./lead-sheet";
+import { CallOutcome, LeadSheet, useTyping } from "./lead-sheet";
 import { WrapUpFrame } from "./wrap-up";
 import type { LeadDetail } from "./leads-client";
 import { parseCall } from "./native-phone";
@@ -107,5 +107,39 @@ it("gives a tapped field the focus and keeps it on the page when a tapped answer
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
+  }
+});
+
+it("never says how long a call from the company's history was as if this phone had timed it", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  Element.prototype.scrollIntoView = () => undefined;
+  const id = "11111111-1111-4111-8111-111111111111";
+  const call = (direction: string, seconds: number) => ({
+    kind: "call", event_id: "call", at: new Date(Date.now() - 60_000).toISOString(), via: "phone", direction,
+    duration_seconds: seconds, confirmation: "call_log", connected: true, outcome: "connected", actor_name: "Seller",
+  });
+  for (const event of [call("outgoing", 253), call("incoming", 41), { ...call("outgoing", 253), confirmation: null }]) {
+    vi.stubGlobal("fetch", async (url: string) => String(url).split("?")[0].endsWith("/leads/" + id)
+      ? Response.json({
+        lead: { lead_id: id, name: "Lead", revision: 1, stage: "new", stage_label: "New", attempts: 1, calls: 1,
+          source: "manual", source_label: "Added by hand", created_at: new Date().toISOString(), next_action_at: null },
+        fields: [], source_fields: [], events: [event], reps: [], can_edit: true, call_mode: "phone",
+      }) : Response.json({}, { status: 404 }));
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(
+        <LeadSheet leadId={id} me={null} onClose={() => undefined} onChanged={() => undefined} />
+      ));
+      await act(async () => new Promise(done => setTimeout(done, 20)));
+      // The question is still asked, with its answer chosen.
+      const page = document.querySelector("[data-wrap-up]");
+      expect(page?.textContent).toContain("What happens next?");
+      expect(page?.textContent).not.toMatch(/phone says|talked for|talked \d|4\s?min|41\s?s|just now/i);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
   }
 });
