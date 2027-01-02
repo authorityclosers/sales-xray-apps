@@ -1001,6 +1001,66 @@ public class DialerUpdateTest {
         assertFalse(start.getString("appCallId").isEmpty());
     }
 
+    private static final String EDITOR = "document.getElementById('lead-note-" + LEAD + "')";
+    private static final String OPEN_NOTE = "document.querySelector('button[aria-label=\"Add a note\"]')";
+
+    private void openNote() throws Exception {
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/leads/?lead=" + LEAD));
+        waitFor(OPEN_NOTE);
+        js(OPEN_NOTE + ".click()");
+        waitFor(EDITOR);
+    }
+
+    private void expireAndEnter(String next, String hidden) throws Exception {
+        js("window.previousDocument=true;sessionStorage.testSeller='out';"
+            + "for(let n=0;n<3;n++)void fetch('/v1/me/workspaces')");
+        waitFor("!window.previousDocument && document.getElementById('company-login')");
+        assertEquals("false", js("document.body.textContent.includes('" + hidden + "')"));
+        String submit = "document.querySelector('[data-sx-feature=company_sign_in]')";
+        waitFor(submit + " && !" + submit + ".disabled");
+        js("document.getElementById('company-login').value='" + next + "';"
+            + "document.getElementById('company-password').value=crypto.randomUUID();" + submit + ".click()");
+        waitFor("sessionStorage.testSeller==='" + next + "' && location.pathname.startsWith('/dashboard')"
+            + " && document.querySelector('nav[aria-label=Main]')");
+    }
+
+    private void checkReviewNote(String marker) throws Exception {
+        waitFor("document.querySelector('[data-notice-stack]') && document.body.textContent.includes(\"wasn't saved\")");
+        js("document.querySelector('[data-sx-feature=shell_notice_center_open]')?.click()");
+        waitFor("document.querySelector('[data-notice-stack]')?.textContent.includes('" + marker + "')");
+    }
+
+    @Test public void sellerSessions() throws Exception {
+        launch();
+        confirmedMember("member");
+        for (String first : new String[]{"member", "other"}) {
+            String next = first.equals("member") ? "other" : "member";
+            String marker = "review-" + first;
+            String draft = "draft-" + first;
+            // Load an ordinary waiting change. Its replay receives a conflict.
+            test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
+            waitFor("document.body.innerText.includes('Usage analytics and crash reporting are off')");
+            js("sessionStorage.testSeller='" + first + "';(() => {const id=crypto.randomUUID();"
+                + "localStorage.setItem('sx-company-writes:v1',JSON.stringify([{id,identity:'" + first + ":fixture',"
+                + "label:'A note',at:Date.now(),attempts:0,nextAt:0,state:'waiting',status:null,method:'POST',"
+                + "lead:'" + LEAD + "',url:'/v1/lead-desk/leads/" + LEAD + "/notes',"
+                + "body:JSON.stringify({command_id:id,note:'" + marker + "'})}]))})()");
+            openNote();
+            js("(() => {const el=" + EDITOR + ";Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')"
+                + ".set.call(el,'" + draft + "');el.dispatchEvent(new Event('input',{bubbles:true}))})()");
+            waitFor("localStorage['sx-company:" + first + ":fixture:draft:note:" + LEAD + "']==='" + draft + "'");
+            waitFor("JSON.parse(localStorage['sx-company-writes:v1'])[0].state==='check'");
+            expireAndEnter(next, marker);
+            assertEquals("false", js("document.body.textContent.includes('" + marker + "')"));
+            openNote();
+            assertEquals("false", js(EDITOR + ".value==='" + draft + "' || document.body.textContent.includes('" + marker + "')"));
+            expireAndEnter(first, marker);
+            checkReviewNote(marker);
+            openNote();
+            assertEquals("true", js(EDITOR + ".value==='" + draft + "'"));
+        }
+    }
+
     @Test public void differentSeller() throws Exception {
         lead("other");
         waitFor("document.querySelector('[aria-label=\"Call Sample\"]')");
