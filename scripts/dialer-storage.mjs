@@ -97,3 +97,166 @@ for (const first of ["a", "b"]) {
   assert.equal(queue.unsentWrites().length, 1);
 }
 console.log("Verified scoped replay and draft isolation without preparation");
+
+// Exercise the actual exported queue and editor callbacks in separate documents.
+const key = "sx-company-writes:v1";
+const lead = "11111111-1111-4111-8111-111111111111";
+const url = "/v1/lead-desk/leads/" + lead + "/notes";
+const post = id => ({method:"POST", body:JSON.stringify({command_id:id, note:id})});
+function page(owner, storage = {}, disk = {}) {
+  const localStorage = {
+    getItem(k) { return storage[k] ?? null; },
+    setItem(k, v) { if (disk.full && k === key) throw Error("full"); storage[k] = v; },
+    removeItem(k) { delete storage[k]; },
+  };
+  // A transaction exposes its writes only at completion. Allow individual
+  // reads to abort and a write to remain outstanding across a navigation.
+  const indexedDB = {open() {
+    const request = {result: {transaction(_store, mode) {
+      const tx = {objectStore: () => ({
+        get() {
+          const result = {result: disk.rows};
+          queueMicrotask(() => {
+            if (disk[mode] > 0) {
+              disk[mode]--;
+              result.onerror?.();
+              tx.onabort?.();
+            } else result.onsuccess();
+          });
+          return result;
+        },
+        put(rows) {
+          const complete = () => { disk.rows = structuredClone(rows); tx.oncomplete(); };
+          if (disk.delay) disk.release = complete;
+          else queueMicrotask(complete);
+        },
+      })};
+      return tx;
+    }}};
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  }};
+  const timers = new Map();
+  const visits = [];
+  const env = { localStorage, indexedDB, URL, Headers, AbortController, Event, onWorkspaceChange() {},
+    location: { href:"https://app.salesxray.in/leads/", replace:path => visits.push(path) },
+    document: {documentElement: {setAttribute() {}}, body:{}}, dispatchEvent() {},
+    setTimeout(fn, ms) { timers.set(ms, fn); return ms; }, clearTimeout(ms) { timers.delete(ms); },
+    fetch: async () => { throw Error("offline"); } };
+  env.window = env;
+  const module = (file, names) => evaluate(read(file) + "\n;({" + names + "})", env);
+  const q = module("sync/write-queue.ts", "sendWrite,loadWriteMirror,writesMirrored,setWriteIdentity,replayWrites,unsentWrites,discardWrite,resendWrite,writesNow,stopWrites");
+  const typed = module("leads/typed-text.ts", "claimTyped,typedKey");
+  Object.assign(env, typed, q);
+  const drafts = module("leads/drafts.ts", "readDraft,keepDraft,wordsLeft,draftAddress");
+  Object.assign(env, drafts);
+  function enter(person) {
+    typed.claimTyped(person, "team");
+    q.setWriteIdentity(person + ":team");
+  }
+  enter(owner);
+  return {q, env, enter, module, timers, visits, storage, disk};
+}
+
+for (const first of ["a","b"]) {
+  const second = first === "a" ? "b" : "a";
+  const person = {person_id:first, session_id:"one", selected_tenant_id:"team"};
+  for (const next of [null, {...person,person_id:second}, {...person,selected_tenant_id:"other"}, {...person,session_id:"two"}]) {
+    const {module, visits, env, timers, q} = page(first, {}, {delay:true});
+    const {sameDocument} = module("last-access.ts", "sameDocument");
+    assert.ok(sameDocument(null) && sameDocument(null) && sameDocument(person) && sameDocument(person));
+    await q.sendWrite(url, post("pending"));
+    for (let i=0;i<3;i++) assert.equal(sameDocument(next), false);
+    assert.equal(env.document.body.inert, true);
+    assert.equal(visits.length, 0);
+    timers.get(1000)();
+    await new Promise(setImmediate);
+    assert.equal(visits.length, 1);
+    assert.equal(q.unsentWrites().length, 0);
+  }
+
+  const {q, env, enter} = page(first);
+  await q.sendWrite(url, {method:"POST", body: JSON.stringify({command_id:"note", note:"text", expected_revision:1})});
+  env.fetch = async () => ({ok:false, status:409});
+  await q.replayWrites({force:true});
+  await q.writesMirrored();
+  assert.equal(q.unsentWrites()[0].state, "check");
+  let release;
+  env.fetch = () => new Promise(resolve => { release = resolve; });
+  const resending = q.resendWrite("note");
+  enter(second);
+  release(Response.json({lead:{revision:2}}));
+  assert.equal(await resending, false);
+  await assert.rejects(q.sendWrite(url, post("note")));
+  q.discardWrite("note");
+  assert.equal(await q.resendWrite("note"), false);
+  enter(first);
+  assert.equal(q.unsentWrites()[0].id, "note");
+  assert.equal(q.unsentWrites()[0].state, "check");
+
+  for (const result of ["late", "timeout", "no further typing", "accepted"]) {
+    const {env, enter, q, timers} = page(first);
+    const draft = "note:" + lead;
+    const address = env.draftAddress(draft);
+    env.keepDraft(draft, "first");
+    let reply;
+    env.fetch = () => new Promise(resolve => { reply = resolve; });
+    const save = q.sendWrite(url, post("first"));
+    const latest = result === "no further typing" ? "first" : "first more";
+    env.keepDraft(draft, latest);
+    enter(second);
+    env.keepDraft(draft, "second");
+    if (result === "timeout") timers.get(10000)();
+    else reply({ok:result === "accepted", status:result === "accepted" ? 200 : 503});
+    await save;
+    env.keepDraft(draft, env.wordsLeft(latest, "first"), address);
+    assert.equal(env.readDraft(draft), "second");
+    enter(first);
+    assert.equal(env.readDraft(draft), latest);
+  }
+}
+console.log("Verified document replacement, queue ownership and late draft completions in both orders");
+
+for (const type of ["notes", "dispose", "calls/phone"]) {
+  const {q, timers, disk} = page("a", {}, {full:true, delay:true});
+  const send = () => q.sendWrite(url.replace(/notes$/,type), post(type));
+  const pending = send();
+  await new Promise(setImmediate);
+  assert.ok(disk.release && timers.has(2000));
+  timers.get(2000)();
+  assert.equal((await pending).onDevice, false);
+  assert.equal(q.writesNow().storageFull, true);
+  assert.equal(disk.rows, undefined);
+  disk.delay = false;
+  disk.release();
+  await q.writesMirrored();
+  assert.equal(q.writesNow().storageFull, false);
+  assert.equal((await send()).onDevice, true);
+  await q.writesMirrored();
+  assert.equal(disk.rows.length, 1);
+}
+const disk = {full:true};
+const firstPage = page("a", {}, disk);
+assert.equal((await firstPage.q.sendWrite(url,post("first"))).onDevice, true);
+await firstPage.q.writesMirrored();
+assert.equal(disk.rows[0].id, "first");
+Object.assign(disk, {full:false, readonly:2, readwrite:1});
+const secondPage = page("a", {}, disk);
+await secondPage.q.loadWriteMirror();
+assert.equal(secondPage.q.unsentWrites().length, 0);
+await secondPage.q.sendWrite(url,post("second"));
+await secondPage.q.writesMirrored();
+assert.equal(disk.readwrite, 0);
+assert.deepEqual(disk.rows.map(row => row.id), ["first","second"]);
+const restart = page("a", secondPage.storage, disk);
+await restart.q.loadWriteMirror();
+const delivered = [];
+restart.env.fetch = async (_url, init) => {
+  delivered.push(JSON.parse(init.body).command_id);
+  return {ok:true};
+};
+await restart.q.replayWrites({force:true});
+await restart.q.writesMirrored();
+assert.deepEqual(delivered, ["first","second"]);
+assert.deepEqual(disk.rows, []);
+console.log("Verified durable saves and recovery after failed mirror reads");
