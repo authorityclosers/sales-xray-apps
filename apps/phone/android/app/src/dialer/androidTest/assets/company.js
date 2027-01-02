@@ -28,6 +28,10 @@
         sessionStorage.testSeller = JSON.parse(options.body).email;
         return json({ authenticated: true });
       }
+      if (path === "/v1/auth/logout") {
+        sessionStorage.testSeller = "out";
+        return new Response(null, {status:204});
+      }
       if (sessionStorage.testSeller === "out")
         return new Response("{}", {status: 401, headers: {"x-sx-session-ended": "1"}});
       if (path === "/v1/organisation/invites") return json({invites: []});

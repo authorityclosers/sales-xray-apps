@@ -1019,9 +1019,16 @@ public class DialerUpdateTest {
         waitFor(EDITOR);
     }
 
-    private void expireAndEnter(String next, String hidden) throws Exception {
-        js("window.previousDocument=true;sessionStorage.testSeller='out';"
-            + "for(let n=0;n<3;n++)void fetch('/v1/me/workspaces')");
+    private void changeSeller(String next, String hidden, boolean button) throws Exception {
+        if (button) {
+            test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
+            String signOut = "Array.from(document.querySelectorAll('button')).find(b=>b.innerText.trim()==='Sign out')";
+            waitFor(signOut);
+            js("window.previousDocument=true;" + signOut + ".click()");
+        } else {
+            js("window.previousDocument=true;sessionStorage.testSeller='out';"
+                + "for(let n=0;n<3;n++)void fetch('/v1/me/workspaces')");
+        }
         waitFor("!window.previousDocument && document.getElementById('company-login')");
         assertEquals("false", js("document.body.textContent.includes('" + hidden + "')"));
         String submit = "document.querySelector('[data-sx-feature=company_sign_in]')";
@@ -1058,11 +1065,11 @@ public class DialerUpdateTest {
                 + ".set.call(el,'" + draft + "');el.dispatchEvent(new Event('input',{bubbles:true}))})()");
             waitFor("localStorage['sx-company:" + first + ":fixture:draft:note:" + LEAD + "']==='" + draft + "'");
             waitFor("JSON.parse(localStorage['sx-company-writes:v1'])[0].state==='check'");
-            expireAndEnter(next, marker);
+            changeSeller(next, marker, first.equals("other"));
             assertEquals("false", js("document.body.textContent.includes('" + marker + "')"));
             openNote();
             assertEquals("false", js(EDITOR + ".value==='" + draft + "' || document.body.textContent.includes('" + marker + "')"));
-            expireAndEnter(first, marker);
+            changeSeller(first, marker, false);
             checkReviewNote(marker);
             openNote();
             assertEquals("true", js(EDITOR + ".value==='" + draft + "'"));
