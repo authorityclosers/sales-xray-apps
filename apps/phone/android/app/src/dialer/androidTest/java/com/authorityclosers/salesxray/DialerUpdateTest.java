@@ -1079,6 +1079,25 @@ public class DialerUpdateTest {
             openNote();
             assertEquals("true", js(EDITOR + ".value==='" + draft + "'"));
         }
+
+        // A full web store must not leave a persistent session for the next window.
+        test.runOnMainSync(() -> web.loadUrl(SITE + "/settings/"));
+        String leave = "Array.from(document.querySelectorAll('button')).find(b=>b.innerText.trim()==='Sign out')";
+        waitFor(leave);
+        CookieManager cookies = CookieManager.getInstance();
+        String name = "__Host-ac_session=";
+        cookies.setCookie(SITE + "/", name + java.util.UUID.randomUUID() + "; Max-Age=3600; Path=/; Secure; HttpOnly");
+        cookies.flush();
+        assertTrue("fixture session present", String.valueOf(cookies.getCookie(SITE + "/")).contains(name));
+        js("sessionStorage.testOffline='1';window.previousDocument=true;"
+            + "const originalSet=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){"
+            + "if(k==='sx.pending-logout')throw Error('full');return originalSet.call(this,k,v)};"
+            + leave + ".click()");
+        waitFor("!window.previousDocument && location.pathname.startsWith('/login')"
+            + " && document.body.innerText.includes('Signed out on this device')");
+        assertFalse("session retired", String.valueOf(cookies.getCookie(SITE + "/")).contains(name));
+        assertEquals("true", js("JSON.parse(localStorage['sx-company-writes:v1']).some(r=>r.identity==='other:fixture'"
+            + " && JSON.parse(r.body).note==='review-other')"));
     }
 
     @Test public void differentSeller() throws Exception {

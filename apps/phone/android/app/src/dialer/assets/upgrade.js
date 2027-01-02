@@ -52,11 +52,12 @@
           tx.oncomplete = () => resolve();
           const target = tx.objectStore(table);
           const receipt = name === current ? target.get("imported") : null;
+          const removed = name === current ? target.get("closed") : null;
           const read = name === "sx-outbox" ? target.count() : target.get("list");
           read.onsuccess = () => {
             try {
               checkTime();
-              operation(read.result, target, receipt?.result);
+              operation(read.result, target, receipt?.result, removed?.result);
             } catch (error) {
               tx.abort();
               reject(error);
@@ -188,12 +189,14 @@
   const local = list(freshKey);
   let next;
   if (commands.size || people.size || (names.has(current) && !retire)) {
-    await database(current, "queue", true, (copy = [], queue, receipt = []) => {
+    await database(current, "queue", true, (copy = [], queue, receipt = [], removed = []) => {
       if (!Array.isArray(copy) || !Array.isArray(receipt)) throw Error("invalid destination");
       const imported = new Set(receipt);
+      for (const pair of removed) if (Array.isArray(pair) && Number.isFinite(pair[1])) closed.add(pair[0]);
       const live = new Map();
       for (const item of [...local, ...copy]) {
-        if (belongs(item?.identity) || closed.has(item?.id)) continue;
+        const key = item?.callAttempt ? item.id + ":" + item.callAttempt : item?.id;
+        if (belongs(item?.identity) || closed.has(key)) continue;
         const earlier = live.get(item?.id);
         if (!earlier || !valid(earlier)) live.set(item?.id, item);
       }
